@@ -1,0 +1,79 @@
+import { Menu, Moon, Plus, Sun } from 'lucide-react';
+import type { WorkspaceView } from './Sidebar';
+import { SessionResetTimer } from './SessionResetTimer';
+
+interface TopBarProps {
+  isAdmin: boolean;
+  activeView: WorkspaceView;
+  activeConversationTitle: string;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  onOpenMobileMenu: () => void;
+  onPrimaryAction: () => void;
+  onResetSession?: () => void;
+}
+
+export function TopBar({
+  isAdmin,
+  activeView,
+  activeConversationTitle,
+  darkMode,
+  onToggleDarkMode,
+  onOpenMobileMenu,
+  onPrimaryAction,
+  onResetSession,
+}: TopBarProps) {
+  const viewBreadcrumbs: Record<WorkspaceView, string> = {
+    chat: `Chat / ${activeConversationTitle}`,
+    memory: 'Memory Notes',
+    audits: 'Website Audits',
+    greetings: 'Greetings & Facts',
+  };
+
+  const effectiveView: WorkspaceView =
+    isAdmin || activeView === 'memory' ? activeView : 'chat';
+
+  return (
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-zinc-200 bg-white px-4 dark:border-zinc-800 dark:bg-zinc-900 md:px-6">
+      <div className="flex min-w-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          aria-label="Open navigation menu"
+          className="rounded-lg p-2 text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800 md:hidden"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+        <div className="truncate font-display text-sm font-semibold tracking-tight text-zinc-800 dark:text-zinc-100">
+          {viewBreadcrumbs[effectiveView]}
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <SessionResetTimer onResetSession={onResetSession} />
+
+        <button
+          type="button"
+          onClick={onToggleDarkMode}
+          aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+          className="rounded-lg border border-zinc-200 p-2 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+        >
+          {darkMode ? (
+            <Sun className="h-4 w-4" />
+          ) : (
+            <Moon className="h-4 w-4" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onPrimaryAction}
+          className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition-all hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 whitespace-nowrap shrink-0"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>New Chat</span>
+        </button>
+      </div>
+    </header>
+  );
+}

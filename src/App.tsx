@@ -1,0 +1,1178 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
+import { AdminAccessModal } from './components/AdminAccessModal';
+import { AuthView } from './components/AuthView';
+import { ChatView, type ForceRouteMode } from './components/ChatView';
+import { GreetingsFactsView } from './components/GreetingsFactsView';
+import { MemoryNotesView } from './components/MemoryNotesView';
+import { ProjectAuditsTab } from './components/ProjectAuditsTab';
+import { Sidebar, type WorkspaceView } from './components/Sidebar';
+import { TopBar } from './components/TopBar';
+import {
+  AUTH_PATH,
+  extractConversationIdFromPathname,
+  pathForView,
+  resolveViewFromPathname,
+} from './utils/routes';
+import {
+  getFreshFirebaseIdToken,
+  isFirebaseConfigured,
+  signInWithGooglePopup,
+  signOutFirebase,
+  testFirestoreConnection,
+} from './firebase/client';
+import {
+  deleteConversationFromFirestore,
+  deleteGreetingQuoteFromFirestore,
+  deleteMemoryNoteFromFirestore,
+  deleteProjectProfileFromFirestore,
+  fetchFirestoreFacts,
+  fetchFirestoreGreetingQuotes,
+  loadConversationsFromFirestore,
+  loadMemoryNotesFromFirestore,
+  loadProjectProfilesFromFirestore,
+  persistGreetingQuoteToFirestore,
+  persistVerifiedFactToFirestore,
+  seedDefaultGreetingsToFirestore,
+  submitAdminAccessRequestToFirestore,
+  syncAdminAccessRequestStatusInFirestore,
+  syncConversationMessageToFirestore,
+  syncFirebaseUserProfile,
+  syncMemoryNoteToFirestore,
+  syncProjectProfileToFirestore,
+} from './firebase/firestoreService';
+import type {
+  AdminAccessOverview,
+  AdminInviteSummary,
+  AssistantStateSnapshot,
+  AuditRecommendationFocus,
+  AuthStatusResponse,
+  ChatMessage,
+  GreetingCategory,
+  GreetingQuote,
+  MemoryCategory,
+  ProjectWebsiteProfile,
+  VerifiedFact,
+} from './types/assistant';
+
+const TOKEN_STORAGE_KEY = 'kestrel_auth_token';
+
+function readStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+}
+
+export default function App() {
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [snapshot, setSnapshot] = useState<AssistantStateSnapshot | null>(null);
+  const [cloudFacts, setCloudFacts] = useState<VerifiedFact[]>([]);
+  const [cloudGreetings, setCloudGreetings] = useState<GreetingQuote[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pathnameRef = useRef(location.pathname);
+  pathnameRef.current = location.pathname;
+
+  const [activeConversationId, setActiveConversationId] = useState<string>('');
+  const [isSending, setIsSending] = useState(false);
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [streamingReplyText, setStreamingReplyText] = useState<string | null>(null);
+  const [lastFailedSend, setLastFailedSend] = useState<{
+    text: string;
+    forceRoute: ForceRouteMode;
+  } | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState(true);
+  const [adminAccessModalOpen, setAdminAccessModalOpen] = useState(false);
+  const [adminAccessOpenedFromSignOut, setAdminAccessOpenedFromSignOut] =
+    useState(false);
+  const [adminAccessOverview, setAdminAccessOverview] =
+    useState<AdminAccessOverview | null>(null);
+  const [loadingAdminOverview, setLoadingAdminOverview] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (isFirebaseConfigured) {
+      testFirestoreConnection();
+    }
+  }, []);
+
+  const applyAuthenticatedSnapshot = useCallback(
+    (token: string, nextSnapshot: AssistantStateSnapshot) => {
+      writeStoredToken(token);
+      setAuthToken(token);
+      setSnapshot(nextSnapshot);
+      const currentPath = pathnameRef.current.toLowerCase();
+      const routeConvId = extractConversationIdFromPathname(pathnameRef.current);
+      const fallbackId = nextSnapshot.conversations[0]?.id ?? '';
+      const resolvedConvId =
+        routeConvId && nextSnapshot.conversations.some((c) => c.id === routeConvId)
+          ? routeConvId
+          : fallbackId;
+      setActiveConversationId((current) =>
+        resolvedConvId ||
+        (nextSnapshot.conversations.some((c) => c.id === current)
+          ? current
+          : fallbackId),
+      );
+      if (
+        currentPath === '/' ||
+        currentPath === '/auth' ||
+        currentPath === '/login'
+      ) {
+        navigate(pathForView('chat', resolvedConvId), { replace: true });
+      }
+      setChatError(null);
+    },
+    [navigate],
+  );
+
+  const clearLocalSession = useCallback(() => {
+    writeStoredToken(null);
+    setAuthToken(null);
+    setSnapshot(null);
+    setCloudFacts([]);
+    setCloudGreetings([]);
+    setAdminAccessModalOpen(false);
+    setAdminAccessOpenedFromSignOut(false);
+    setAdminAccessOverview(null);
+    setActiveConversationId('');
+    setLastFailedSend(null);
+    setChatError(null);
+    navigate(AUTH_PATH, { replace: true });
+  }, [navigate]);
+
+  const renewFirebaseSession = useCallback(async (): Promise<{
+    token: string;
+    snapshot: AssistantStateSnapshot;
+  } | null> => {
+    if (!isFirebaseConfigured) return null;
+    const idToken = await getFreshFirebaseIdToken();
+    if (!idToken) return null;
+    try {
+      const res = await fetch('/api/auth/firebase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (typeof data.token === 'string' && data.snapshot) {
+        writeStoredToken(data.token);
+        setAuthToken(data.token);
+        setSnapshot(data.snapshot);
+        return {
+          token: data.token,
+          snapshot: data.snapshot as AssistantStateSnapshot,
+        };
+      }
+    } catch {
+      // Renewal failed; caller handles sign-out fallback
+    }
+    return null;
+  }, []);
+
+  const fetchAuthStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/status');
+      if (res.ok) {
+        const data = (await res.json()) as AuthStatusResponse;
+        setAuthStatus(data);
+      }
+
+      const stored = readStoredToken();
+      if (stored) {
+        const stateRes = await fetch('/api/state', {
+          headers: { Authorization: `Bearer ${stored}` },
+        });
+        if (stateRes.ok) {
+          const restoredSnapshot =
+            (await stateRes.json()) as AssistantStateSnapshot;
+          applyAuthenticatedSnapshot(stored, restoredSnapshot);
+          setLoadError(null);
+          return;
+        }
+        writeStoredToken(null);
+      }
+
+      const renewed = await renewFirebaseSession();
+      if (renewed) {
+        applyAuthenticatedSnapshot(renewed.token, renewed.snapshot);
+      }
+      setLoadError(null);
+    } catch {
+      setLoadError('Unable to reach Kestrel server.');
+    } finally {
+      setLoading(false);
+    }
+  }, [applyAuthenticatedSnapshot, renewFirebaseSession]);
+
+  useEffect(() => {
+    fetchAuthStatus();
+  }, [fetchAuthStatus]);
+
+  const authFetch = useCallback(
+    async (input: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers || {});
+      if (authToken) {
+        headers.set('Authorization', `Bearer ${authToken}`);
+      }
+      const response = await fetch(input, { ...init, headers });
+      if (response.status === 401) {
+        const renewed = await renewFirebaseSession();
+        if (renewed) {
+          const retryHeaders = new Headers(init.headers || {});
+          retryHeaders.set('Authorization', `Bearer ${renewed.token}`);
+          return fetch(input, { ...init, headers: retryHeaders });
+        }
+        clearLocalSession();
+      }
+      return response;
+    },
+    [authToken, renewFirebaseSession, clearLocalSession],
+  );
+
+  const handleSignIn = async (email: string, password: string) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Sign in failed.');
+    }
+    applyAuthenticatedSnapshot(data.token, data.snapshot);
+  };
+
+  const handleRegister = async (
+    name: string,
+    email: string,
+    password: string,
+  ) => {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, email, password }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Account creation failed.');
+    }
+    applyAuthenticatedSnapshot(data.token, data.snapshot);
+  };
+
+  const handleGoogleSignIn = async () => {
+    const cred = await signInWithGooglePopup();
+    const idToken = await cred.user.getIdToken();
+    const res = await fetch('/api/auth/firebase', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Google sign in failed.');
+    }
+
+    const nextSnapshot = data.snapshot as AssistantStateSnapshot;
+
+    try {
+      await syncFirebaseUserProfile(
+        cred.user.uid,
+        nextSnapshot.user.name,
+        nextSnapshot.user.email,
+      );
+      const [firestoreConvs, firestoreFacts, firestoreMemories, firestoreGreetings] =
+        await Promise.all([
+          loadConversationsFromFirestore(cred.user.uid),
+          fetchFirestoreFacts(),
+          loadMemoryNotesFromFirestore(cred.user.uid),
+          fetchFirestoreGreetingQuotes(),
+        ]);
+      if (firestoreFacts.length > 0) {
+        setCloudFacts(firestoreFacts);
+      }
+      if (firestoreGreetings.length > 0) {
+        setCloudGreetings(firestoreGreetings);
+      }
+      if (nextSnapshot.user.role === 'admin') {
+        const existingGreetingIds = new Set(firestoreGreetings.map((g) => g.id));
+        seedDefaultGreetingsToFirestore(cred.user.uid, existingGreetingIds).catch(
+          () => {},
+        );
+        const firestoreProjects = await loadProjectProfilesFromFirestore().catch(
+          () => [] as ProjectWebsiteProfile[],
+        );
+        if (firestoreProjects.length > 0) {
+          const fsIds = new Set(firestoreProjects.map((p) => p.id));
+          nextSnapshot.projectProfiles = [
+            ...firestoreProjects,
+            ...(nextSnapshot.projectProfiles || []).filter((p) => !fsIds.has(p.id)),
+          ];
+        } else if (nextSnapshot.projectProfiles?.length) {
+          for (const proj of nextSnapshot.projectProfiles) {
+            syncProjectProfileToFirestore(cred.user.uid, proj).catch(() => {});
+          }
+        }
+      }
+      if (firestoreMemories.length > 0) {
+        const existingMemIds = new Set(firestoreMemories.map((m) => m.id));
+        nextSnapshot.memoryNotes = [
+          ...firestoreMemories,
+          ...(nextSnapshot.memoryNotes || []).filter((m) => !existingMemIds.has(m.id)),
+        ];
+      }
+      if (firestoreConvs.length > 0) {
+        const mergedIds = new Set(firestoreConvs.map((c) => c.id));
+        nextSnapshot.conversations = [
+          ...firestoreConvs,
+          ...nextSnapshot.conversations.filter((c) => !mergedIds.has(c.id)),
+        ];
+      }
+    } catch {
+      // Keep active session running if Firestore sync fails
+    }
+
+    applyAuthenticatedSnapshot(data.token, nextSnapshot);
+  };
+
+  const handleAdminLogin = async (passcode: string) => {
+    const res = await fetch('/api/auth/admin-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Admin sign in failed.');
+    }
+    applyAuthenticatedSnapshot(data.token, data.snapshot);
+  };
+
+  const handleAdminClaim = async (passcode: string) => {
+    const res = await fetch('/api/auth/admin-claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passcode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to set admin passcode.');
+    }
+    await fetchAuthStatus();
+    applyAuthenticatedSnapshot(data.token, data.snapshot);
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await authFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local session regardless
+    }
+    try {
+      if (snapshot?.user.authProvider === 'firebase') {
+        await signOutFirebase();
+      }
+    } catch {
+      // Ignore Firebase sign-out cleanup errors
+    }
+    clearLocalSession();
+  };
+
+  const isAdmin = snapshot?.user.role === 'admin';
+  const isFirebaseUser = snapshot?.user.authProvider === 'firebase';
+  const hydratedFirebaseUidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const uid = snapshot?.user?.id;
+    if (!authToken || !isFirebaseUser || !uid) {
+      hydratedFirebaseUidRef.current = null;
+      return;
+    }
+    if (hydratedFirebaseUidRef.current === uid) return;
+    hydratedFirebaseUidRef.current = uid;
+
+    Promise.all([
+      fetchFirestoreFacts(),
+      fetchFirestoreGreetingQuotes(),
+      loadMemoryNotesFromFirestore(uid),
+    ])
+      .then(([facts, greetings, memories]) => {
+        if (facts.length > 0) setCloudFacts(facts);
+        if (greetings.length > 0) setCloudGreetings(greetings);
+        if (isAdmin) {
+          seedDefaultGreetingsToFirestore(
+            uid,
+            new Set(greetings.map((g) => g.id)),
+          ).catch(() => {});
+          loadProjectProfilesFromFirestore()
+            .then((cloudProjects) => {
+              if (cloudProjects.length > 0) {
+                setSnapshot((prev) => {
+                  if (!prev) return prev;
+                  const ids = new Set(cloudProjects.map((p) => p.id));
+                  return {
+                    ...prev,
+                    projectProfiles: [
+                      ...cloudProjects,
+                      ...(prev.projectProfiles || []).filter((p) => !ids.has(p.id)),
+                    ],
+                  };
+                });
+              }
+            })
+            .catch(() => {});
+        }
+        if (memories.length > 0) {
+          setSnapshot((prev) => {
+            if (!prev) return prev;
+            const ids = new Set(memories.map((m) => m.id));
+            return {
+              ...prev,
+              memoryNotes: [
+                ...memories,
+                ...(prev.memoryNotes || []).filter((m) => !ids.has(m.id)),
+              ],
+            };
+          });
+        }
+      })
+      .catch(() => {
+        // Keep active session running if Firestore read is offline or restricted
+      });
+  }, [authToken, isFirebaseUser, isAdmin, snapshot?.user?.id]);
+
+  const routeConversationId = useMemo(
+    () => extractConversationIdFromPathname(location.pathname),
+    [location.pathname],
+  );
+
+  const activeConversation = useMemo(() => {
+    if (!snapshot) return null;
+    if (routeConversationId) {
+      const matched = snapshot.conversations.find(
+        (c) => c.id === routeConversationId,
+      );
+      if (matched) return matched;
+    }
+    return (
+      snapshot.conversations.find((c) => c.id === activeConversationId) ??
+      snapshot.conversations[0] ??
+      null
+    );
+  }, [snapshot, routeConversationId, activeConversationId]);
+
+  useEffect(() => {
+    if (
+      routeConversationId &&
+      snapshot?.conversations.some((c) => c.id === routeConversationId)
+    ) {
+      setActiveConversationId(routeConversationId);
+    }
+  }, [routeConversationId, snapshot?.conversations]);
+
+  const handleNewChat = async () => {
+    setChatError(null);
+    setLastFailedSend(null);
+    try {
+      const res = await authFetch('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'New Chat' }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSnapshot(data.snapshot);
+        setActiveConversationId(data.conversation.id);
+        navigate(pathForView('chat', data.conversation.id));
+      }
+    } catch {
+      setChatError('Could not create a new conversation.');
+    }
+  };
+
+  const handleDeleteConversation = async (id: string) => {
+    try {
+      const res = await authFetch(`/api/conversations/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setSnapshot(data.snapshot);
+        if (id === activeConversation?.id || id === activeConversationId) {
+          const nextId = data.snapshot.conversations[0]?.id ?? '';
+          setActiveConversationId(nextId);
+          if (location.pathname.startsWith('/chat')) {
+            navigate(pathForView('chat', nextId), { replace: true });
+          }
+        }
+        if (isFirebaseUser) {
+          deleteConversationFromFirestore(id).catch(() => {});
+        }
+      }
+    } catch {
+      setChatError('Could not delete conversation.');
+    }
+  };
+
+  const handleSendMessage = async (
+    text: string,
+    forceRoute: ForceRouteMode,
+  ) => {
+    if (!activeConversation) return;
+    setIsSending(true);
+    setPendingUserText(text);
+    setStreamingReplyText('');
+    setLastFailedSend(null);
+    setChatError(null);
+    try {
+      const res = await authFetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: activeConversation.id,
+          message: text,
+          forceRoute: isAdmin ? forceRoute : 'auto',
+          extraVerifiedFacts: cloudFacts.slice(0, 20),
+          extraGreetingQuotes: cloudGreetings.slice(0, 30),
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Request failed');
+      }
+
+      let finalPayload: {
+        conversation?: AssistantStateSnapshot['conversations'][0];
+        userMessage?: ChatMessage;
+        assistantMessage?: ChatMessage;
+        updatedProjectProfiles?: ProjectWebsiteProfile[];
+        snapshot?: AssistantStateSnapshot;
+      } | null = null;
+
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let accumulated = '';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const events = buffer.split('\n\n');
+          buffer = events.pop() || '';
+          for (const rawEvent of events) {
+            const line = rawEvent
+              .split('\n')
+              .find((l) => l.startsWith('data: '));
+            if (!line) continue;
+            try {
+              const parsed = JSON.parse(line.slice(6));
+              if (parsed.type === 'delta' && typeof parsed.text === 'string') {
+                accumulated += parsed.text;
+                setStreamingReplyText(accumulated);
+              } else if (parsed.type === 'done' && parsed.payload) {
+                finalPayload = parsed.payload;
+              }
+            } catch {
+              // Ignore malformed partial chunk
+            }
+          }
+        }
+      } else {
+        finalPayload = await res.json();
+      }
+
+      if (!finalPayload?.snapshot) {
+        throw new Error('Incomplete response received from Kestrel.');
+      }
+
+      setSnapshot(finalPayload.snapshot);
+
+      if (isFirebaseUser && snapshot?.user) {
+        if (
+          finalPayload.userMessage &&
+          finalPayload.assistantMessage &&
+          finalPayload.conversation
+        ) {
+          syncConversationMessageToFirestore(
+            snapshot.user.id,
+            finalPayload.conversation.id,
+            finalPayload.conversation.title,
+            finalPayload.userMessage,
+            finalPayload.assistantMessage,
+          ).catch(() => {});
+        }
+        if (finalPayload.snapshot.memoryNotes?.length) {
+          for (const note of finalPayload.snapshot.memoryNotes.slice(0, 5)) {
+            syncMemoryNoteToFirestore(snapshot.user.id, note).catch(() => {});
+          }
+        }
+        if (isAdmin && finalPayload.updatedProjectProfiles?.length) {
+          for (const proj of finalPayload.updatedProjectProfiles) {
+            syncProjectProfileToFirestore(snapshot.user.id, proj).catch(() => {});
+          }
+        }
+      }
+    } catch (err) {
+      setLastFailedSend({ text, forceRoute });
+      setChatError(
+        err instanceof Error ? err.message : 'Unable to send message.',
+      );
+    } finally {
+      setIsSending(false);
+      setPendingUserText(null);
+      setStreamingReplyText(null);
+    }
+  };
+
+  const handleCreateVerifiedFact = async (input: {
+    topic: string;
+    category: string;
+    summary: string;
+    sourceUrls: string[];
+  }) => {
+    const res = await authFetch('/api/ai-database/facts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to add verified fact');
+    }
+    setSnapshot(data.snapshot);
+    if (isFirebaseUser && snapshot?.user && data.fact) {
+      persistVerifiedFactToFirestore(snapshot.user.id, data.fact).catch(() => {});
+    }
+  };
+
+  const handleDeleteVerifiedFact = async (id: string) => {
+    const res = await authFetch(
+      `/api/ai-database/facts/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
+    if (res.ok) {
+      const data = await res.json();
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  const handleCreateMemoryNote = async (
+    content: string,
+    category: MemoryCategory,
+  ) => {
+    const res = await authFetch('/api/memory-notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, category }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to save memory note.');
+    }
+    setSnapshot(data.snapshot);
+    if (isFirebaseUser && snapshot?.user && data.note) {
+      syncMemoryNoteToFirestore(snapshot.user.id, data.note).catch(() => {});
+    }
+  };
+
+  const handleUpdateMemoryNote = async (
+    id: string,
+    content: string,
+    category: MemoryCategory,
+  ) => {
+    const res = await authFetch(`/api/memory-notes/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, category }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to update memory note.');
+    }
+    setSnapshot(data.snapshot);
+    if (isFirebaseUser && snapshot?.user && data.note) {
+      syncMemoryNoteToFirestore(snapshot.user.id, data.note).catch(() => {});
+    }
+  };
+
+  const handleDeleteMemoryNote = async (id: string) => {
+    const res = await authFetch(`/api/memory-notes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setSnapshot(data.snapshot);
+      if (isFirebaseUser) {
+        deleteMemoryNoteFromFirestore(id).catch(() => {});
+      }
+    }
+  };
+
+  const handleCreateGreetingQuote = async (input: {
+    category: GreetingCategory;
+    triggers: string[];
+    quoteText: string;
+    replyTemplate: string;
+  }) => {
+    const res = await authFetch('/api/greetings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to save greeting quote.');
+    }
+    setSnapshot(data.snapshot);
+    if (data.quote) {
+      setCloudGreetings((prev) => [data.quote, ...prev]);
+      if (isFirebaseUser && snapshot?.user) {
+        persistGreetingQuoteToFirestore(snapshot.user.id, data.quote).catch(
+          () => {},
+        );
+      }
+    }
+  };
+
+  const handleDeleteGreetingQuote = async (id: string) => {
+    const res = await authFetch(`/api/greetings/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setSnapshot(data.snapshot);
+      setCloudGreetings((prev) => prev.filter((g) => g.id !== id));
+      if (isFirebaseUser) {
+        deleteGreetingQuoteFromFirestore(id).catch(() => {});
+      }
+    }
+  };
+
+  const handleSaveProjectProfile = async (input: {
+    id?: string;
+    name: string;
+    url: string;
+    description: string;
+    fedData: string;
+    recommendationChoices: AuditRecommendationFocus[];
+    customGuidance: string;
+  }) => {
+    const res = await authFetch('/api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to save project website settings.');
+    }
+    setSnapshot(data.snapshot);
+    if (isFirebaseUser && snapshot?.user && data.project) {
+      syncProjectProfileToFirestore(snapshot.user.id, data.project).catch(
+        () => {},
+      );
+    }
+  };
+
+  const handleDeleteProjectProfile = async (id: string) => {
+    const res = await authFetch(`/api/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setSnapshot(data.snapshot);
+      if (isFirebaseUser) {
+        deleteProjectProfileFromFirestore(id).catch(() => {});
+      }
+    }
+  };
+
+  const handleAuditProjects = async (projectId?: string) => {
+    const res = await authFetch('/api/projects/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(projectId ? { projectId } : {}),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Website audit failed.');
+    }
+    setSnapshot(data.snapshot);
+    if (isFirebaseUser && snapshot?.user && Array.isArray(data.auditedProjects)) {
+      for (const proj of data.auditedProjects) {
+        syncProjectProfileToFirestore(snapshot.user.id, proj).catch(() => {});
+      }
+    }
+  };
+
+  const headAdminEmail =
+    authStatus?.headAdminEmail || 'anshumansribeast@gmail.com';
+
+  const fetchAdminAccessOverview = useCallback(async () => {
+    if (!authToken || !isAdmin) return;
+    setLoadingAdminOverview(true);
+    try {
+      const res = await authFetch('/api/admin/access');
+      if (res.ok) {
+        const data = (await res.json()) as AdminAccessOverview;
+        setAdminAccessOverview(data);
+      }
+    } catch {
+      // Ignore background admin overview load failure
+    } finally {
+      setLoadingAdminOverview(false);
+    }
+  }, [authToken, isAdmin, authFetch]);
+
+  const handleOpenAdminAccess = (openedFromSignOut = false) => {
+    setAdminAccessOpenedFromSignOut(openedFromSignOut);
+    setAdminAccessModalOpen(true);
+    if (isAdmin) {
+      fetchAdminAccessOverview();
+    }
+  };
+
+  const handleSubmitUserAccessRequest = async (reason: string) => {
+    const res = await authFetch('/api/admin/access/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to submit admin access request.');
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+    if (isFirebaseUser && snapshot?.user && data.request) {
+      submitAdminAccessRequestToFirestore(snapshot.user.id, data.request).catch(
+        () => {},
+      );
+    }
+  };
+
+  const handlePublicRequestAdminAccess = async (input: {
+    name: string;
+    email: string;
+    reason: string;
+  }): Promise<{ headAdminEmail: string }> => {
+    const res = await fetch('/api/auth/request-admin-access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to submit admin access request.');
+    }
+    return {
+      headAdminEmail:
+        typeof data.headAdminEmail === 'string'
+          ? data.headAdminEmail
+          : headAdminEmail,
+    };
+  };
+
+  const handleRedeemAdminCode = async (input: {
+    name?: string;
+    email: string;
+    specialCode: string;
+    password: string;
+  }) => {
+    const fetcher = authToken ? authFetch : fetch;
+    const res = await fetcher('/api/auth/redeem-admin-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Invalid Special Access Code.');
+    }
+    applyAuthenticatedSnapshot(data.token, data.snapshot);
+    setAdminAccessModalOpen(false);
+    setAdminAccessOpenedFromSignOut(false);
+  };
+
+  const handleGrantAdminInvite = async (input: {
+    email: string;
+    name?: string;
+    requestId?: string;
+  }): Promise<{ invite: AdminInviteSummary; specialCode: string }> => {
+    const res = await authFetch('/api/admin/access/grant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to grant Admin access.');
+    }
+    if (data.overview) {
+      setAdminAccessOverview(data.overview);
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+    if (isFirebaseUser && input.requestId) {
+      syncAdminAccessRequestStatusInFirestore(
+        input.requestId,
+        'approved',
+        snapshot?.user.email || headAdminEmail,
+      ).catch(() => {});
+    }
+    return {
+      invite: data.invite as AdminInviteSummary,
+      specialCode: String(data.specialCode || ''),
+    };
+  };
+
+  const handleRevokeAdmin = async (input: {
+    inviteId?: string;
+    userId?: string;
+  }) => {
+    const res = await authFetch('/api/admin/access/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to revoke Admin access.');
+    }
+    if (data.overview) {
+      setAdminAccessOverview(data.overview);
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-zinc-50 text-sm text-zinc-600 dark:bg-zinc-950 dark:text-zinc-400">
+        Loading Kestrel...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-zinc-50 px-4 text-center dark:bg-zinc-950">
+        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+          {loadError}
+        </p>
+        <button
+          type="button"
+          onClick={fetchAuthStatus}
+          className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800"
+        >
+          Retry Connection
+        </button>
+      </div>
+    );
+  }
+
+  if (!authToken || !snapshot) {
+    const authElement = (
+      <AuthView
+        authStatus={authStatus}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onSignIn={handleSignIn}
+        onRegister={handleRegister}
+        onGoogleSignIn={
+          isFirebaseConfigured ? handleGoogleSignIn : undefined
+        }
+        onAdminLogin={handleAdminLogin}
+        onAdminClaim={handleAdminClaim}
+        onRedeemAdminCode={handleRedeemAdminCode}
+        onRequestAdminAccess={handlePublicRequestAdminAccess}
+      />
+    );
+
+    return (
+      <Routes>
+        <Route path="/auth" element={authElement} />
+        <Route path="/login" element={<Navigate to="/auth" replace />} />
+        <Route path="*" element={authElement} />
+      </Routes>
+    );
+  }
+
+  const effectiveView: WorkspaceView = resolveViewFromPathname(
+    location.pathname,
+    isAdmin,
+  );
+
+  const activeGreetings =
+    cloudGreetings.length > 0 ? cloudGreetings : snapshot.greetingQuotes ?? [];
+
+  const chatPath = pathForView('chat', activeConversation?.id);
+
+  const chatViewElement = (
+    <ChatView
+      isAdmin={isAdmin}
+      userName={snapshot.user.name}
+      messages={activeConversation?.messages ?? []}
+      isSending={isSending}
+      pendingUserText={pendingUserText}
+      streamingReplyText={streamingReplyText}
+      errorMessage={chatError}
+      canRetry={Boolean(lastFailedSend)}
+      onRetry={
+        lastFailedSend
+          ? () =>
+              handleSendMessage(
+                lastFailedSend.text,
+                lastFailedSend.forceRoute,
+              )
+          : undefined
+      }
+      onSendMessage={handleSendMessage}
+    />
+  );
+
+  const memoryViewElement = (
+    <MemoryNotesView
+      notes={snapshot.memoryNotes ?? []}
+      onCreateNote={handleCreateMemoryNote}
+      onUpdateNote={handleUpdateMemoryNote}
+      onDeleteNote={handleDeleteMemoryNote}
+    />
+  );
+
+  const auditsViewElement = (
+    <ProjectAuditsTab
+      projects={snapshot.projectProfiles ?? []}
+      onSaveProject={handleSaveProjectProfile}
+      onDeleteProject={handleDeleteProjectProfile}
+      onAuditProjects={handleAuditProjects}
+    />
+  );
+
+  const greetingsViewElement = (
+    <GreetingsFactsView
+      userName={snapshot.user.name}
+      greetingQuotes={activeGreetings}
+      verifiedFacts={snapshot.verifiedFacts ?? []}
+      onCreateGreetingQuote={handleCreateGreetingQuote}
+      onDeleteGreetingQuote={handleDeleteGreetingQuote}
+      onCreateVerifiedFact={handleCreateVerifiedFact}
+      onDeleteVerifiedFact={handleDeleteVerifiedFact}
+    />
+  );
+
+  return (
+    <div className="flex h-screen w-full overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+      <Sidebar
+        user={snapshot.user}
+        activeView={effectiveView}
+        conversations={snapshot.conversations}
+        activeConversationId={activeConversation?.id ?? ''}
+        onSelectConversation={setActiveConversationId}
+        onNewChat={handleNewChat}
+        onDeleteConversation={handleDeleteConversation}
+        onSignOut={handleSignOut}
+        onOpenAdminAccess={handleOpenAdminAccess}
+        adminCount={adminAccessOverview?.totalAdminsCount ?? snapshot.adminCount}
+        memoryNoteCount={snapshot.memoryNotes?.length ?? 0}
+        projectCount={snapshot.projectProfiles?.length ?? 0}
+        greetingCount={activeGreetings.length}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <TopBar
+          isAdmin={isAdmin}
+          activeView={effectiveView}
+          activeConversationTitle={activeConversation?.title ?? 'New Chat'}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          onPrimaryAction={handleNewChat}
+          onResetSession={handleNewChat}
+        />
+
+        <main className="min-h-0 flex-1 overflow-hidden">
+          <Routes>
+            <Route path="/" element={<Navigate to={chatPath} replace />} />
+            <Route path="/auth" element={<Navigate to={chatPath} replace />} />
+            <Route path="/login" element={<Navigate to={chatPath} replace />} />
+            <Route path="/chat" element={chatViewElement} />
+            <Route path="/chat/:conversationId" element={chatViewElement} />
+            <Route path="/memory" element={memoryViewElement} />
+            <Route
+              path="/audits"
+              element={
+                isAdmin ? auditsViewElement : <Navigate to={chatPath} replace />
+              }
+            />
+            <Route
+              path="/greetings"
+              element={
+                isAdmin ? greetingsViewElement : <Navigate to={chatPath} replace />
+              }
+            />
+            <Route path="*" element={<Navigate to={chatPath} replace />} />
+          </Routes>
+        </main>
+      </div>
+
+      <AdminAccessModal
+        isOpen={adminAccessModalOpen}
+        openedFromSignOut={adminAccessOpenedFromSignOut}
+        user={snapshot.user}
+        headAdminEmail={headAdminEmail}
+        overview={adminAccessOverview}
+        userAccessRequest={snapshot.userAccessRequest}
+        loadingOverview={loadingAdminOverview}
+        onClose={() => {
+          setAdminAccessModalOpen(false);
+          setAdminAccessOpenedFromSignOut(false);
+        }}
+        onSignOut={handleSignOut}
+        onSubmitAccessRequest={handleSubmitUserAccessRequest}
+        onRedeemAdminCode={handleRedeemAdminCode}
+        onGrantAdminInvite={handleGrantAdminInvite}
+        onRevokeAdmin={handleRevokeAdmin}
+        onRefreshOverview={fetchAdminAccessOverview}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,1126 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import {
+  constantTimeStringEqual,
+  hashPassword,
+  issueSessionToken,
+  revokeSessionToken,
+  verifyFirebaseIdToken,
+  verifyPassword,
+  verifySessionToken,
+} from './server/auth.ts';
+import { embedText } from './server/gemini.ts';
+import { executeKestrelChatTurn } from './server/chatOrchestrator.ts';
+import { HEAD_ADMIN_EMAIL } from './server/adminAccess.ts';
+import {
+  ADMIN_USER_ID,
+  claimAdminPasscode,
+  createGreetingQuote,
+  createMemoryNote,
+  createUserAccount,
+  deleteGreetingQuote,
+  deleteMemoryNote,
+  deleteProjectProfile,
+  deleteVerifiedFact,
+  findUserByEmail,
+  findUserById,
+  getAdminAccessOverview,
+  getAdminAuthStatus,
+  getAdminPasscodeHash,
+  getAdminProfile,
+  getSnapshotForUser,
+  getStore,
+  grantAdminInvite,
+  listGreetingQuotes,
+  listMemoryNotesForOwner,
+  listProjectProfiles,
+  persistStore,
+  redeemAdminInvite,
+  revokeAdminAccessOrInvite,
+  saveProjectAuditReport,
+  submitAdminAccessRequest,
+  updateMemoryNote,
+  upsertFirebaseUserAccount,
+  upsertProjectProfile,
+  upsertVerifiedFact,
+} from './server/store.ts';
+import {
+  AUDIT_FOCUS_OPTIONS,
+  runLiveWebsiteAudit,
+  validatePublicAuditUrl,
+} from './server/websiteAuditor.ts';
+import type {
+  AuditRecommendationFocus,
+  AuthUser,
+  GreetingCategory,
+  GreetingQuote,
+  MemoryCategory,
+  ProjectWebsiteProfile,
+  VerifiedFact,
+} from './src/types/assistant.ts';
+import {
+  validatePasswordInput,
+  validateRegistrationInput,
+} from './src/utils/authValidation.ts';
+
+dotenv.config();
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+interface AuthenticatedRequest extends Request {
+  authUser?: AuthUser;
+  authToken?: string;
+}
+
+function getBearerToken(req: Request): string {
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    return header.slice(7).trim();
+  }
+  return '';
+}
+
+function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): void {
+  const token = getBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  const verified = verifySessionToken(token);
+  if (!verified) {
+    res.status(401).json({ error: 'Session expired or invalid. Please sign in.' });
+    return;
+  }
+  const isOwnerSession =
+    verified.user.id === ADMIN_USER_ID ||
+    verified.user.email.toLowerCase() === HEAD_ADMIN_EMAIL;
+
+  if (!isOwnerSession) {
+    const dbUser = findUserById(verified.user.id);
+    if (!dbUser) {
+      res.status(401).json({ error: 'Account no longer exists.' });
+      return;
+    }
+    const syncedRole = dbUser.role === 'admin' ? 'admin' : 'user';
+    verified.user = {
+      ...verified.user,
+      name: dbUser.name,
+      email: dbUser.email,
+      role: syncedRole,
+      adminTier: syncedRole === 'admin' ? dbUser.adminTier || 'granted' : undefined,
+      isHeadAdmin: false,
+    };
+  } else if (verified.user.role === 'admin') {
+    verified.user = {
+      ...verified.user,
+      adminTier: 'head',
+      isHeadAdmin: true,
+    };
+  }
+
+  req.authUser = verified.user;
+  req.authToken = token;
+  next();
+}
+
+function requireAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): void {
+  requireAuth(req, res, () => {
+    if (req.authUser?.role !== 'admin') {
+      res.status(403).json({
+        error: 'Administrator access is required for this resource.',
+      });
+      return;
+    }
+    next();
+  });
+}
+
+function requireHeadAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): void {
+  requireAdmin(req, res, () => {
+    const isHead =
+      req.authUser?.isHeadAdmin === true ||
+      req.authUser?.id === ADMIN_USER_ID ||
+      req.authUser?.email.toLowerCase() === HEAD_ADMIN_EMAIL;
+    if (!isHead) {
+      res.status(403).json({
+        error: 'Only the Head Admin can grant or revoke Administrator access.',
+      });
+      return;
+    }
+    next();
+  });
+}
+
+async function createApp() {
+  const app = express();
+  app.use(express.json({ limit: '12mb' }));
+
+  app.get('/api/auth/status', (_req, res) => {
+    res.json(getAdminAuthStatus());
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const { name, email, password } = req.body ?? {};
+    if (
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string'
+    ) {
+      res.status(400).json({ error: 'Name, email, and password are required.' });
+      return;
+    }
+
+    const validation = validateRegistrationInput(name, email, password);
+    if (!validation.valid || !validation.name || !validation.email) {
+      res.status(400).json({ error: validation.error || 'Invalid account details.' });
+      return;
+    }
+
+    if (findUserByEmail(validation.email)) {
+      res.status(409).json({ error: 'An account with this email already exists.' });
+      return;
+    }
+
+    const user = createUserAccount(
+      validation.name,
+      validation.email,
+      hashPassword(password),
+    );
+    const token = issueSessionToken(user);
+    res.status(201).json({
+      token,
+      user,
+      snapshot: getSnapshotForUser(user),
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { email, password } = req.body ?? {};
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+    const existing = findUserByEmail(email);
+    if (!existing || !verifyPassword(password, existing.passwordHash)) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const isAdminUser = existing.role === 'admin';
+    const isHead =
+      isAdminUser && existing.email.toLowerCase() === HEAD_ADMIN_EMAIL;
+    const user: AuthUser = {
+      id: existing.id,
+      name: existing.name,
+      email: existing.email,
+      role: isAdminUser ? 'admin' : 'user',
+      ...(isAdminUser
+        ? {
+            adminTier: isHead ? ('head' as const) : existing.adminTier || ('granted' as const),
+            isHeadAdmin: isHead,
+          }
+        : {}),
+      authProvider: existing.authProvider || 'local',
+      createdAt: existing.createdAt,
+    };
+    const token = issueSessionToken(user);
+    res.json({
+      token,
+      user,
+      snapshot: getSnapshotForUser(user),
+    });
+  });
+
+  app.post('/api/auth/firebase', async (req, res) => {
+    try {
+      const { idToken } = req.body ?? {};
+      if (typeof idToken !== 'string' || !idToken.trim()) {
+        res.status(400).json({ error: 'Firebase ID token is required.' });
+        return;
+      }
+      const verified = await verifyFirebaseIdToken(idToken.trim());
+      if (!verified) {
+        res.status(401).json({ error: 'Invalid Firebase token or project not configured.' });
+        return;
+      }
+      if (!verified.emailVerified) {
+        res.status(403).json({ error: 'A verified email address is required.' });
+        return;
+      }
+      const user = upsertFirebaseUserAccount({
+        uid: verified.uid,
+        name: verified.name,
+        email: verified.email,
+      });
+      const token = issueSessionToken(user);
+      res.json({
+        token,
+        user,
+        snapshot: getSnapshotForUser(user),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Firebase authentication failed.';
+      res.status(401).json({ error: msg });
+    }
+  });
+
+  app.post('/api/auth/admin-claim', (req, res) => {
+    const status = getAdminAuthStatus();
+    if (status.adminConfiguredViaEnv || status.adminClaimed) {
+      res.status(403).json({
+        error: 'Admin passcode has already been configured.',
+      });
+      return;
+    }
+    const { passcode } = req.body ?? {};
+    const passError = validatePasswordInput(passcode);
+    if (passError) {
+      res.status(400).json({ error: passError });
+      return;
+    }
+
+    const claimed = claimAdminPasscode(hashPassword(passcode));
+    if (!claimed) {
+      res.status(403).json({
+        error: 'Admin passcode has already been configured.',
+      });
+      return;
+    }
+
+    const adminUser = getAdminProfile();
+    const token = issueSessionToken(adminUser);
+    res.status(201).json({
+      token,
+      user: adminUser,
+      snapshot: getSnapshotForUser(adminUser),
+    });
+  });
+
+  app.post('/api/auth/admin-login', (req, res) => {
+    const { passcode } = req.body ?? {};
+    if (typeof passcode !== 'string' || !passcode) {
+      res.status(400).json({ error: 'Admin passcode is required.' });
+      return;
+    }
+
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    let authorized = false;
+
+    if (envPasscode) {
+      authorized = constantTimeStringEqual(passcode, envPasscode);
+    } else {
+      const storedHash = getAdminPasscodeHash();
+      if (!storedHash) {
+        res.status(400).json({
+          error: 'Admin passcode is not set yet. Claim admin access first.',
+        });
+        return;
+      }
+      authorized = verifyPassword(passcode, storedHash);
+    }
+
+    if (!authorized) {
+      res.status(401).json({ error: 'Incorrect admin passcode.' });
+      return;
+    }
+
+    const adminUser = getAdminProfile();
+    const token = issueSessionToken(adminUser);
+    res.json({
+      token,
+      user: adminUser,
+      snapshot: getSnapshotForUser(adminUser),
+    });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = getBearerToken(req);
+    if (token) {
+      revokeSessionToken(token);
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({ user: req.authUser });
+  });
+
+  app.get('/api/state', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json(getSnapshotForUser(req.authUser!));
+  });
+
+  const validGreetingCategories = new Set<GreetingCategory>([
+    'greeting',
+    'how_are_you',
+    'morning',
+    'afternoon',
+    'evening',
+    'night',
+    'thanks',
+    'farewell',
+  ]);
+
+  function sanitizeExtraGreetings(raw: unknown): GreetingQuote[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(
+        (g): g is GreetingQuote =>
+          Boolean(g) &&
+          typeof g.id === 'string' &&
+          typeof g.quoteText === 'string' &&
+          typeof g.replyTemplate === 'string' &&
+          Array.isArray(g.triggers) &&
+          g.triggers.length > 0 &&
+          validGreetingCategories.has(g.category),
+      )
+      .slice(0, 40);
+  }
+
+  app.post('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const { conversationId, message, extraVerifiedFacts, extraGreetingQuotes } =
+      req.body ?? {};
+    if (typeof message !== 'string' || message.trim().length === 0) {
+      res.status(400).json({ error: 'Message text is required.' });
+      return;
+    }
+
+    const trimmed = message.trim();
+    if (trimmed.length > 16000) {
+      res.status(400).json({ error: 'Message exceeds 16,000 character limit.' });
+      return;
+    }
+
+    const targetConvId =
+      typeof conversationId === 'string' && conversationId.trim()
+        ? conversationId.trim()
+        : `conv-${crypto.randomUUID().slice(0, 8)}`;
+
+    const sanitizedExtraFacts: VerifiedFact[] = Array.isArray(extraVerifiedFacts)
+      ? extraVerifiedFacts
+          .filter(
+            (f): f is VerifiedFact =>
+              Boolean(f) &&
+              typeof f.id === 'string' &&
+              typeof f.topic === 'string' &&
+              typeof f.summary === 'string' &&
+              Array.isArray(f.sourceUrls) &&
+              f.sourceUrls.length > 0,
+          )
+          .slice(0, 25)
+      : [];
+
+    const outcome = await executeKestrelChatTurn({
+      authUser,
+      conversationId: targetConvId,
+      userText: trimmed,
+      extraVerifiedFacts: sanitizedExtraFacts,
+      extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+    });
+
+    res.json({
+      conversation: outcome.conversation,
+      userMessage: outcome.userMessage,
+      assistantMessage: outcome.assistantMessage,
+      extractedMemories: outcome.extractedMemories,
+      updatedProjectProfiles: outcome.updatedProjectProfiles,
+      snapshot: outcome.snapshot,
+    });
+  });
+
+  app.post('/api/chat/stream', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const { conversationId, message, extraVerifiedFacts, extraGreetingQuotes } =
+      req.body ?? {};
+    if (typeof message !== 'string' || message.trim().length === 0) {
+      res.status(400).json({ error: 'Message text is required.' });
+      return;
+    }
+
+    const trimmed = message.trim();
+    if (trimmed.length > 16000) {
+      res.status(400).json({ error: 'Message exceeds 16,000 character limit.' });
+      return;
+    }
+
+    const targetConvId =
+      typeof conversationId === 'string' && conversationId.trim()
+        ? conversationId.trim()
+        : `conv-${crypto.randomUUID().slice(0, 8)}`;
+
+    const sanitizedExtraFacts: VerifiedFact[] = Array.isArray(extraVerifiedFacts)
+      ? extraVerifiedFacts
+          .filter(
+            (f): f is VerifiedFact =>
+              Boolean(f) &&
+              typeof f.id === 'string' &&
+              typeof f.topic === 'string' &&
+              typeof f.summary === 'string' &&
+              Array.isArray(f.sourceUrls) &&
+              f.sourceUrls.length > 0,
+          )
+          .slice(0, 25)
+      : [];
+
+    const outcome = await executeKestrelChatTurn({
+      authUser,
+      conversationId: targetConvId,
+      userText: trimmed,
+      extraVerifiedFacts: sanitizedExtraFacts,
+      extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+    });
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    const fullText = outcome.assistantMessage.content;
+    const chunks = fullText.match(/\S+\s*/g) || [fullText];
+    let clientDisconnected = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
+    });
+
+    for (const piece of chunks) {
+      if (clientDisconnected) break;
+      res.write(`data: ${JSON.stringify({ type: 'delta', text: piece })}\n\n`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    if (!clientDisconnected) {
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'done',
+          payload: {
+            conversation: outcome.conversation,
+            userMessage: outcome.userMessage,
+            assistantMessage: outcome.assistantMessage,
+            extractedMemories: outcome.extractedMemories,
+            updatedProjectProfiles: outcome.updatedProjectProfiles,
+            snapshot: outcome.snapshot,
+          },
+        })}\n\n`,
+      );
+      res.end();
+    }
+  });
+
+  const validMemoryCategories = new Set<MemoryCategory>([
+    'identity',
+    'preference',
+    'project',
+    'goal',
+    'note',
+  ]);
+
+  app.get('/api/memory-notes', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      memoryNotes: listMemoryNotesForOwner(req.authUser!.id),
+    });
+  });
+
+  app.post('/api/memory-notes', requireAuth, (req: AuthenticatedRequest, res) => {
+    const { content, category } = req.body ?? {};
+    if (typeof content !== 'string' || content.trim().length < 2) {
+      res.status(400).json({ error: 'Memory note content is required.' });
+      return;
+    }
+    const safeCategory: MemoryCategory = validMemoryCategories.has(category)
+      ? category
+      : 'note';
+    const note = createMemoryNote(req.authUser!.id, content, safeCategory);
+    res.status(201).json({
+      note,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.put('/api/memory-notes/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const { content, category } = req.body ?? {};
+    if (typeof content !== 'string' || content.trim().length < 2) {
+      res.status(400).json({ error: 'Updated memory note content is required.' });
+      return;
+    }
+    const safeCategory: MemoryCategory | undefined = validMemoryCategories.has(category)
+      ? category
+      : undefined;
+    const updated = updateMemoryNote(req.authUser!.id, req.params.id, {
+      content,
+      category: safeCategory,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Memory note not found.' });
+      return;
+    }
+    res.json({
+      note: updated,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.delete('/api/memory-notes/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const deleted = deleteMemoryNote(req.authUser!.id, req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Memory note not found.' });
+      return;
+    }
+    res.json({ snapshot: getSnapshotForUser(req.authUser!) });
+  });
+
+  app.get('/api/greetings', requireAuth, (_req, res) => {
+    res.json({ greetingQuotes: listGreetingQuotes() });
+  });
+
+  app.post('/api/greetings', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const { category, triggers, quoteText, replyTemplate } = req.body ?? {};
+    if (
+      typeof quoteText !== 'string' ||
+      quoteText.trim().length < 4 ||
+      typeof replyTemplate !== 'string' ||
+      replyTemplate.trim().length < 4
+    ) {
+      res.status(400).json({
+        error: 'Both a quote text and reply template (min 4 chars) are required.',
+      });
+      return;
+    }
+
+    const cleanCategory: GreetingCategory = validGreetingCategories.has(category)
+      ? category
+      : 'how_are_you';
+
+    const cleanTriggers = Array.isArray(triggers)
+      ? triggers
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean)
+          .slice(0, 16)
+      : [];
+
+    if (cleanTriggers.length === 0) {
+      res.status(400).json({
+        error: 'At least one greeting trigger phrase (e.g. "how are you") is required.',
+      });
+      return;
+    }
+
+    const quote = createGreetingQuote({
+      category: cleanCategory,
+      triggers: cleanTriggers,
+      quoteText: quoteText.trim(),
+      replyTemplate: replyTemplate.trim(),
+      createdByUid: req.authUser!.id,
+    });
+
+    res.status(201).json({
+      quote,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.delete('/api/greetings/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const removed = deleteGreetingQuote(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Greeting quote not found.' });
+      return;
+    }
+    res.json({ snapshot: getSnapshotForUser(req.authUser!) });
+  });
+
+  const validAuditFocuses = new Set<AuditRecommendationFocus>(
+    AUDIT_FOCUS_OPTIONS.map((o) => o.id),
+  );
+
+  app.get('/api/projects', requireAdmin, (_req, res) => {
+    res.json({ projectProfiles: listProjectProfiles() });
+  });
+
+  app.post('/api/projects', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const {
+      id,
+      name,
+      url,
+      description,
+      fedData,
+      recommendationChoices,
+      customGuidance,
+    } = req.body ?? {};
+
+    if (typeof url !== 'string' || !url.trim()) {
+      res.status(400).json({ error: 'Project website URL or domain is required.' });
+      return;
+    }
+
+    const urlCheck = validatePublicAuditUrl(url);
+    if (!urlCheck.valid || !urlCheck.normalizedUrl || !urlCheck.hostname) {
+      res.status(400).json({ error: urlCheck.error || 'Invalid public website URL.' });
+      return;
+    }
+
+    const cleanChoices: AuditRecommendationFocus[] = Array.isArray(recommendationChoices)
+      ? Array.from(
+          new Set(
+            recommendationChoices.filter((c): c is AuditRecommendationFocus =>
+              validAuditFocuses.has(c),
+            ),
+          ),
+        ).slice(0, 6)
+      : ['seo', 'design_ux', 'performance', 'security', 'accessibility'];
+
+    const existing = listProjectProfiles().find(
+      (p) =>
+        (typeof id === 'string' && p.id === id) ||
+        p.domain.toLowerCase() === urlCheck.hostname,
+    );
+
+    const safeId =
+      existing?.id ||
+      (typeof id === 'string' && /^[a-zA-Z0-9_-]{2,80}$/.test(id.trim())
+        ? id.trim()
+        : `proj-${urlCheck.hostname.replace(/[^a-zA-Z0-9]/g, '-').slice(0, 50)}`);
+
+    const saved: ProjectWebsiteProfile = upsertProjectProfile({
+      id: safeId,
+      ownerId: req.authUser!.id,
+      name:
+        typeof name === 'string' && name.trim()
+          ? name.trim().slice(0, 80)
+          : `${urlCheck.hostname} (${urlCheck.hostname})`,
+      domain: urlCheck.hostname,
+      url: urlCheck.normalizedUrl,
+      description:
+        typeof description === 'string'
+          ? description.trim().slice(0, 400)
+          : existing?.description || `Owner web project at ${urlCheck.hostname}`,
+      fedData:
+        typeof fedData === 'string'
+          ? fedData.trim().slice(0, 12000)
+          : existing?.fedData || '',
+      recommendationChoices:
+        cleanChoices.length > 0
+          ? cleanChoices
+          : ['seo', 'design_ux', 'performance', 'security'],
+      customGuidance:
+        typeof customGuidance === 'string'
+          ? customGuidance.trim().slice(0, 1000)
+          : existing?.customGuidance || '',
+      lastAudit: existing?.lastAudit,
+      updatedAt: new Date().toISOString(),
+    });
+
+    res.status(existing ? 200 : 201).json({
+      project: saved,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.delete('/api/projects/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const removed = deleteProjectProfile(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Project website profile not found.' });
+      return;
+    }
+    res.json({ snapshot: getSnapshotForUser(req.authUser!) });
+  });
+
+  app.post('/api/projects/audit', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const { projectId } = req.body ?? {};
+    const allProjects = listProjectProfiles();
+    const targets =
+      typeof projectId === 'string' && projectId.trim()
+        ? allProjects.filter((p) => p.id === projectId.trim())
+        : allProjects;
+
+    if (targets.length === 0) {
+      res.status(404).json({ error: 'No matching project website found to audit.' });
+      return;
+    }
+
+    const auditedProjects: ProjectWebsiteProfile[] = await Promise.all(
+      targets.map(async (proj) => {
+        const report = await runLiveWebsiteAudit(proj);
+        return saveProjectAuditReport(proj.id, report) || {
+          ...proj,
+          lastAudit: report,
+        };
+      }),
+    );
+
+    res.json({
+      auditedProjects,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.post(
+    '/api/conversations',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const store = getStore();
+      const title =
+        typeof req.body?.title === 'string' && req.body.title.trim()
+          ? req.body.title.trim().slice(0, 60)
+          : 'New Chat';
+      const conv = {
+        id: `conv-${crypto.randomUUID().slice(0, 8)}`,
+        ownerId: authUser.id,
+        title,
+        updatedAt: new Date().toISOString(),
+        messages: [],
+      };
+      store.conversations.unshift(conv);
+      persistStore();
+      res.json({
+        conversation: conv,
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
+  app.delete(
+    '/api/conversations/:id',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const store = getStore();
+      const target = store.conversations.find(
+        (c) => c.id === req.params.id && c.ownerId === authUser.id,
+      );
+      if (!target) {
+        res.status(404).json({ error: 'Conversation not found.' });
+        return;
+      }
+
+      store.conversations = store.conversations.filter(
+        (c) => c.id !== target.id,
+      );
+
+      const remainingOwned = store.conversations.filter(
+        (c) => c.ownerId === authUser.id,
+      );
+      if (remainingOwned.length === 0) {
+        store.conversations.unshift({
+          id: `conv-${crypto.randomUUID().slice(0, 8)}`,
+          ownerId: authUser.id,
+          title: 'New Chat',
+          updatedAt: new Date().toISOString(),
+          messages: [],
+        });
+      }
+      persistStore();
+      res.json({ snapshot: getSnapshotForUser(authUser) });
+    },
+  );
+
+  app.get('/api/ai-database', requireAuth, (_req, res) => {
+    const store = getStore();
+    res.json({
+      verifiedFacts: store.verifiedFacts.map((f) => ({
+        ...f,
+        embedding: undefined,
+      })),
+    });
+  });
+
+  app.post('/api/ai-database/facts', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const { topic, summary, category, sourceUrls, sourceTitles } = req.body ?? {};
+    if (
+      typeof topic !== 'string' ||
+      topic.trim().length < 2 ||
+      typeof summary !== 'string' ||
+      summary.trim().length < 8
+    ) {
+      res.status(400).json({ error: 'Topic and verified summary are required.' });
+      return;
+    }
+
+    const validUrls: string[] = Array.isArray(sourceUrls)
+      ? sourceUrls
+          .filter((u): u is string => typeof u === 'string')
+          .map((u) => u.trim())
+          .filter((u) => {
+            try {
+              const parsed = new URL(u);
+              return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+            } catch {
+              return false;
+            }
+          })
+          .slice(0, 8)
+      : [];
+
+    if (validUrls.length === 0) {
+      res.status(400).json({
+        error: 'At least one confirmed HTTP/HTTPS source URL is required.',
+      });
+      return;
+    }
+
+    const cleanTitles = validUrls.map((url, idx) => {
+      const candidate = Array.isArray(sourceTitles) ? sourceTitles[idx] : undefined;
+      return typeof candidate === 'string' && candidate.trim()
+        ? candidate.trim().slice(0, 140)
+        : url;
+    });
+
+    const cleanTopic = topic.trim().slice(0, 240);
+    const cleanSummary = summary.trim().slice(0, 8000);
+    const embedding = await embedText(`${cleanTopic}\n${cleanSummary}`);
+    const now = new Date().toISOString();
+
+    const fact = upsertVerifiedFact({
+      id: `fact-${crypto.randomUUID().slice(0, 10)}`,
+      topic: cleanTopic,
+      summary: cleanSummary,
+      category:
+        typeof category === 'string' && category.trim()
+          ? category.trim().slice(0, 60)
+          : 'Confirmed News',
+      sourceUrls: validUrls,
+      sourceTitles: cleanTitles,
+      embedding,
+      confidence: 0.96,
+      verifiedAt: now,
+      updatedAt: now,
+    });
+
+    res.status(201).json({
+      fact: { ...fact, embedding: undefined },
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.delete('/api/ai-database/facts/:id', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const removed = deleteVerifiedFact(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Verified fact not found.' });
+      return;
+    }
+    res.json({ snapshot: getSnapshotForUser(req.authUser!) });
+  });
+
+  app.get(
+    '/api/admin/access',
+    requireAdmin,
+    (_req: AuthenticatedRequest, res: Response) => {
+      res.json(getAdminAccessOverview());
+    },
+  );
+
+  app.post(
+    '/api/admin/access/request',
+    requireAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const authUser = req.authUser!;
+      if (authUser.role === 'admin') {
+        res.status(400).json({
+          error: 'Your account already has Kestrel Admin Workspace access.',
+        });
+        return;
+      }
+      const { reason } = req.body ?? {};
+      const cleanReason =
+        typeof reason === 'string' && reason.trim()
+          ? reason.trim().slice(0, 500)
+          : 'Requesting Kestrel Admin Workspace access.';
+
+      const request = submitAdminAccessRequest({
+        requesterUid: authUser.id,
+        requesterName: authUser.name,
+        requesterEmail: authUser.email,
+        reason: cleanReason,
+      });
+
+      res.status(201).json({
+        request,
+        headAdminEmail: HEAD_ADMIN_EMAIL,
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
+  app.post('/api/auth/request-admin-access', (req, res) => {
+    const { name, email, reason } = req.body ?? {};
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      res.status(400).json({ error: 'A valid email address is required.' });
+      return;
+    }
+    const cleanName =
+      typeof name === 'string' && name.trim()
+        ? name.trim().slice(0, 80)
+        : email.trim().split('@')[0] || 'User';
+    const cleanReason =
+      typeof reason === 'string' && reason.trim()
+        ? reason.trim().slice(0, 500)
+        : 'Requesting Kestrel Admin Workspace access.';
+
+    const request = submitAdminAccessRequest({
+      requesterName: cleanName,
+      requesterEmail: email.trim().toLowerCase(),
+      reason: cleanReason,
+    });
+
+    res.status(201).json({
+      request,
+      headAdminEmail: HEAD_ADMIN_EMAIL,
+    });
+  });
+
+  app.post(
+    '/api/admin/access/grant',
+    requireHeadAdmin,
+    (req: AuthenticatedRequest, res: Response) => {
+      const { email, name, requestId } = req.body ?? {};
+      if (
+        typeof email !== 'string' ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+      ) {
+        res
+          .status(400)
+          .json({ error: 'A valid user email is required to grant access.' });
+        return;
+      }
+
+      const normalized = email.trim().toLowerCase();
+      if (normalized === HEAD_ADMIN_EMAIL) {
+        res.status(400).json({
+          error: 'The Head Admin account already holds full owner access.',
+        });
+        return;
+      }
+
+      const { invite, specialCode } = grantAdminInvite({
+        targetEmail: normalized,
+        targetName: typeof name === 'string' ? name : undefined,
+        requestId: typeof requestId === 'string' ? requestId : undefined,
+        grantedByEmail: req.authUser?.email || HEAD_ADMIN_EMAIL,
+      });
+
+      res.status(201).json({
+        invite,
+        specialCode,
+        overview: getAdminAccessOverview(),
+        snapshot: getSnapshotForUser(req.authUser!),
+      });
+    },
+  );
+
+  app.post(
+    '/api/admin/access/revoke',
+    requireHeadAdmin,
+    (req: AuthenticatedRequest, res: Response) => {
+      const { inviteId, userId } = req.body ?? {};
+      if (typeof inviteId !== 'string' && typeof userId !== 'string') {
+        res.status(400).json({ error: 'Provide an inviteId or userId to revoke.' });
+        return;
+      }
+      if (userId === ADMIN_USER_ID) {
+        res.status(400).json({ error: 'Head Admin access cannot be revoked.' });
+        return;
+      }
+
+      const changed = revokeAdminAccessOrInvite({
+        inviteId: typeof inviteId === 'string' ? inviteId : undefined,
+        userId: typeof userId === 'string' ? userId : undefined,
+      });
+
+      if (!changed) {
+        res.status(404).json({ error: 'No matching grant or pending code found.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        overview: getAdminAccessOverview(),
+        snapshot: getSnapshotForUser(req.authUser!),
+      });
+    },
+  );
+
+  app.post('/api/auth/redeem-admin-code', (req, res) => {
+    const { email, specialCode, password, name } = req.body ?? {};
+    if (
+      typeof email !== 'string' ||
+      typeof specialCode !== 'string' ||
+      typeof password !== 'string'
+    ) {
+      res.status(400).json({
+        error: 'Email, Special Access Code, and password are required.',
+      });
+      return;
+    }
+
+    const existingToken = getBearerToken(req);
+    const verifiedSession = existingToken ? verifySessionToken(existingToken) : null;
+
+    const result = redeemAdminInvite({
+      email,
+      specialCode,
+      password,
+      name: typeof name === 'string' ? name : undefined,
+      signedInUserId: verifiedSession?.user.id,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    const token = issueSessionToken(result.user);
+
+    res.json({
+      token,
+      user: result.user,
+      snapshot: getSnapshotForUser(result.user),
+    });
+  });
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Production build not found. Run npm run build.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Kestrel server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+createApp();

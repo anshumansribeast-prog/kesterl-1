@@ -1,0 +1,564 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "email", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted marker document designating a Head or Granted administrator UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["head", "granted"]
+        },
+        "grantedByEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "AdminAccessRequest": {
+      "title": "AdminAccessRequest",
+      "description": "User-submitted request for Kestrel Admin Workspace access reviewed by Head Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requesterName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "requesterEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "revoked"]
+        },
+        "reviewedByEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "requesterUid",
+        "requesterName",
+        "requesterEmail",
+        "reason",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "User-owned Kestrel chat conversation header.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "title", "createdAt", "updatedAt"]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "Individual message inside a user-owned conversation subcollection.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "conversationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 32000
+        },
+        "verificationStatus": {
+          "type": "string",
+          "enum": [
+            "verified_web",
+            "verified_database",
+            "unverified_fallback",
+            "conversational",
+            "website_artifact",
+            "none"
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "description": "Bounded list of confirmed source objects (max 12)."
+        },
+        "artifact": {
+          "type": "object",
+          "description": "Optional generated website artifact metadata and HTML."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "conversationId", "ownerId", "role", "content", "createdAt"]
+    },
+    "VerifiedFact": {
+      "title": "VerifiedFact",
+      "description": "Curated and web-confirmed factual / news knowledge entry with source citations and semantic vector embedding.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public_verified"]
+        },
+        "sourceUrls": {
+          "type": "array",
+          "description": "Confirmed publisher or primary URLs (1 to 8)."
+        },
+        "sourceTitles": {
+          "type": "array",
+          "description": "Titles matching confirmed source URLs (1 to 8)."
+        },
+        "embedding": {
+          "type": "array",
+          "description": "Optional Gemini embedding vector (max 3072 floats)."
+        },
+        "confidence": {
+          "type": "number"
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "topic",
+        "summary",
+        "category",
+        "visibility",
+        "sourceUrls",
+        "sourceTitles",
+        "createdByUid",
+        "verifiedAt",
+        "updatedAt"
+      ]
+    },
+    "TrainingDocument": {
+      "title": "TrainingDocument",
+      "description": "Admin-only personal training data document with semantic embedding vector.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["manual", "file", "learned_from_web"]
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded tag list (max 12)."
+        },
+        "embedding": {
+          "type": "array",
+          "description": "Optional Gemini embedding vector (max 3072 floats)."
+        },
+        "charCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "category",
+        "content",
+        "sourceType",
+        "tags",
+        "charCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemoryNote": {
+      "title": "MemoryNote",
+      "description": "User-owned long-term Kestrel memory note (name, preference, project, goal, or note).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["identity", "preference", "project", "goal", "note"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "content", "category", "createdAt", "updatedAt"]
+    },
+    "GreetingQuote": {
+      "title": "GreetingQuote",
+      "description": "Admin-curated casual greetings, 'how are you' quotes, and personalized reply templates synced via Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "greeting",
+            "how_are_you",
+            "morning",
+            "afternoon",
+            "evening",
+            "night",
+            "thanks",
+            "farewell"
+          ]
+        },
+        "triggers": {
+          "type": "array",
+          "description": "Normalized greeting trigger phrases (1 to 16)."
+        },
+        "quoteText": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "replyTemplate": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public_greeting"]
+        },
+        "createdByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "triggers",
+        "quoteText",
+        "replyTemplate",
+        "visibility",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectWebsiteProfile": {
+      "title": "ProjectWebsiteProfile",
+      "description": "Admin-owned website project configuration, fed project data, audit recommendation choices, and latest audit summary synced via Firestore.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "domain": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "fedData": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "recommendationChoices": {
+          "type": "array",
+          "description": "Bounded list of selected audit focus categories (1 to 6)."
+        },
+        "customGuidance": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "lastAudit": {
+          "type": "object",
+          "description": "Optional latest WebsiteAuditReport snapshot."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "domain",
+        "url",
+        "description",
+        "fedData",
+        "recommendationChoices",
+        "customGuidance",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConnectionTest": {
+      "title": "ConnectionTest",
+      "description": "Startup Firestore server connectivity check record.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User account profiles keyed by Firebase Auth UID."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted administrator marker records."
+    },
+    "/admin_access_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AdminAccessRequest" },
+      "description": "User requests for Kestrel Admin Workspace access."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Per-user private conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ConversationMessage" },
+      "description": "Messages belonging to a parent conversation."
+    },
+    "/memory_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/MemoryNote" },
+      "description": "Per-user private long-term memory notes."
+    },
+    "/greeting_quotes/{greetingId}": {
+      "schema": { "$ref": "#/entities/GreetingQuote" },
+      "description": "Shared casual greetings and 'how are you' quotes."
+    },
+    "/ai_verified_facts/{factId}": {
+      "schema": { "$ref": "#/entities/VerifiedFact" },
+      "description": "Verified facts and confirmed news AI database with citations and semantic vectors."
+    },
+    "/training_docs/{docId}": {
+      "schema": { "$ref": "#/entities/TrainingDocument" },
+      "description": "Admin-only private training documents."
+    },
+    "/project_profiles/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectWebsiteProfile" },
+      "description": "Admin-only project website profiles, fed context data, and recommendation choices."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionTest" },
+      "description": "Read-only connection verification path."
+    }
+  }
+}

@@ -1,0 +1,580 @@
+import { useEffect, useRef, useState } from 'react';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  ArrowUp,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Copy,
+  ExternalLink,
+  Globe,
+  Layout,
+  Loader2,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  ChatMessage,
+  PipelineTrace,
+  WebsiteArtifact,
+} from '../types/assistant';
+import { WebsitePreviewPane } from './WebsitePreviewPane';
+
+export type ForceRouteMode = 'auto' | 'website_builder';
+
+interface ChatViewProps {
+  isAdmin: boolean;
+  userName: string;
+  messages: ChatMessage[];
+  isSending: boolean;
+  pendingUserText?: string | null;
+  streamingReplyText?: string | null;
+  errorMessage: string | null;
+  canRetry?: boolean;
+  onRetry?: () => void;
+  onSendMessage: (text: string, forceRoute: ForceRouteMode) => Promise<void>;
+}
+
+const REGULAR_STARTER_PROMPTS: {
+  title: string;
+  prompt: string;
+  hint: string;
+  icon: typeof Sparkles;
+}[] = [
+  {
+    title: 'Say hello & check in',
+    prompt: 'Hi Kestrel, how are you today?',
+    hint: 'Natural conversation personalized with your name & greetings',
+    icon: Sparkles,
+  },
+  {
+    title: 'Explain a concept cleanly',
+    prompt: 'Explain how HTTPS and TLS certificates protect web traffic in plain language.',
+    hint: 'Clear explanations without jargon overload',
+    icon: Globe,
+  },
+  {
+    title: 'Write or review code',
+    prompt: 'Write a clean TypeScript helper that debounces async search requests safely.',
+    hint: 'Practical TypeScript snippets & architecture advice',
+    icon: Code2,
+  },
+  {
+    title: 'Build a live website',
+    prompt:
+      'Create a clean personal portfolio website for an independent software engineer with a project showcase and contact section.',
+    hint: 'Generates interactive HTML with split-pane live preview',
+    icon: Layout,
+  },
+];
+
+const ADMIN_STARTER_PROMPTS: {
+  title: string;
+  prompt: string;
+  hint: string;
+  icon: typeof Sparkles;
+}[] = [
+  {
+    title: 'Audit my project websites',
+    prompt: 'Audit my websites cosmso.punah.pro and semicolon.punah.pro',
+    hint: 'Scans both websites using live checks + your fed briefs & choices',
+    icon: Globe,
+  },
+  {
+    title: 'Build a live website',
+    prompt:
+      'Create a clean personal portfolio website for an independent software engineer with a project showcase and contact section.',
+    hint: 'Opens interactive split-pane live HTML preview & code view',
+    icon: Layout,
+  },
+  {
+    title: 'Remember a project goal',
+    prompt: 'Remember that I am focused on shipping faster user interfaces this month.',
+    hint: 'Automatically saves facts into your persistent Memory Notes',
+    icon: Brain,
+  },
+  {
+    title: 'Write TypeScript code',
+    prompt: 'Write a clean TypeScript helper that debounces async search requests safely.',
+    hint: 'Focused engineering help that stays on your active topic',
+    icon: Code2,
+  },
+];
+
+function safeExternalUrl(uri: string): string | null {
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function TraceBanner({ trace }: { trace: PipelineTrace }) {
+  const [expanded, setExpanded] = useState(false);
+
+  const routeLabel =
+    trace.route === 'conversational'
+      ? 'Direct Conversation'
+      : trace.route === 'verified_database'
+        ? 'Verified Records & Context'
+        : trace.route === 'website_builder'
+          ? 'Website Artifact Builder'
+          : 'Website Project Audit';
+
+  return (
+    <div className="mb-3 border-b border-zinc-200 pb-2.5 dark:border-zinc-800">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium text-teal-700 dark:text-teal-400">
+            {routeLabel}
+          </span>
+          {trace.matchedDocs.length > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">
+                {(trace.confidenceScore * 100).toFixed(0)}% context match (
+                {trace.matchedDocs.map((d) => d.title).join(', ')})
+              </span>
+            </>
+          )}
+        </div>
+
+        {trace.steps.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1 text-xs text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 whitespace-nowrap"
+          >
+            <span>Context details</span>
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {expanded && (
+        <div className="mt-2.5 space-y-1.5 rounded-xl bg-zinc-50 p-3 text-xs dark:bg-zinc-950/60">
+          {trace.steps.map((step, i) => (
+            <div key={i} className="flex items-start gap-2">
+              <span className="font-mono text-zinc-400 tabular-nums">
+                0{i + 1}.
+              </span>
+              <div>
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                  {step.label}:
+                </span>{' '}
+                <span className="text-zinc-600 dark:text-zinc-400">
+                  {step.detail}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ChatView({
+  isAdmin,
+  userName,
+  messages,
+  isSending,
+  pendingUserText,
+  streamingReplyText,
+  errorMessage,
+  canRetry,
+  onRetry,
+  onSendMessage,
+}: ChatViewProps) {
+  const [draft, setDraft] = useState('');
+  const [forceRoute, setForceRoute] = useState<ForceRouteMode>('auto');
+  const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(
+    null,
+  );
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (last?.role === 'assistant' && last.artifact) {
+      setActiveArtifact((prev) =>
+        prev?.id === last.artifact?.id ? prev : last.artifact ?? null,
+      );
+    } else if (
+      activeArtifact &&
+      !messages.some((m) => m.artifact?.id === activeArtifact.id)
+    ) {
+      setActiveArtifact(null);
+    }
+  }, [messages, activeArtifact]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, isSending, streamingReplyText]);
+
+  const handleSubmit = async (textOverride?: string) => {
+    const text = (textOverride ?? draft).trim();
+    if (!text || isSending) {
+      return;
+    }
+    if (!textOverride) {
+      setDraft('');
+    }
+    await onSendMessage(text, isAdmin ? forceRoute : 'auto');
+  };
+
+  const handleCopyMessage = async (msgId: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMessageId(msgId);
+      setTimeout(() => setCopiedMessageId(null), 1600);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  const firstName = userName.trim().split(/\s+/)[0] || 'there';
+  const starterPrompts = isAdmin ? ADMIN_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
+  const hasMessages = messages.length > 0 || Boolean(pendingUserText);
+  const lastMessage = messages[messages.length - 1];
+
+  const followUpSuggestions =
+    !isSending && lastMessage?.role === 'assistant'
+      ? lastMessage.artifact
+        ? [
+            'Refine the layout spacing and typography',
+            'Add an interactive FAQ section to the webpage',
+          ]
+        : lastMessage.trace?.route === 'project_audit'
+          ? [
+              'Audit cosmso.punah.pro in detail',
+              'Summarize top priority fixes first',
+            ]
+          : [
+              'Tell me more detail about that',
+              'Summarize that in 3 short bullet points',
+            ]
+      : [];
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
+          <div className="mx-auto max-w-3xl">
+            {!hasMessages ? (
+              <div className="animate-kestrel-in py-8 md:py-14">
+                <div className="mb-3 inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+                  <Sparkles className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                  <span>
+                    {isAdmin ? 'Kestrel Admin Workspace' : `Welcome back, ${firstName}`}
+                  </span>
+                </div>
+
+                <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 md:text-3xl [text-wrap:balance]">
+                  {isAdmin
+                    ? `Ready when you are, ${firstName}.`
+                    : `Hello, ${firstName}. What are we building today?`}
+                </h1>
+                <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  {isAdmin
+                    ? 'Chat naturally with persistent Memory Notes, generate live interactive websites, or run tailored audits across cosmso.punah.pro and semicolon.punah.pro.'
+                    : 'Ask questions across multi-turn conversations, save personal Memory Notes, write clean TypeScript, or build a webpage with live preview.'}
+                </p>
+
+                <div className="mt-8 grid gap-3 sm:grid-cols-2">
+                  {starterPrompts.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.title}
+                        type="button"
+                        onClick={() => handleSubmit(item.prompt)}
+                        className="group flex flex-col items-start rounded-2xl border border-zinc-200 bg-white p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-teal-600/40 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-teal-500/40"
+                      >
+                        <div className="mb-2.5 flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 transition-colors group-hover:bg-teal-50 group-hover:text-teal-700 dark:bg-zinc-800 dark:text-zinc-300 dark:group-hover:bg-teal-950/60 dark:group-hover:text-teal-400">
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <span className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                          {item.title}
+                        </span>
+                        <span className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                          {item.hint}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-5 pb-4">
+                {messages.map((msg) => {
+                  if (msg.role === 'user') {
+                    return (
+                      <div key={msg.id} className="animate-kestrel-in flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl border border-teal-700/20 bg-teal-700 px-4 py-3 text-sm leading-relaxed text-white shadow-xs dark:border-teal-500/20 dark:bg-teal-800">
+                          {msg.content}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <article
+                      key={msg.id}
+                      className="animate-kestrel-in rounded-2xl border border-zinc-200 bg-white p-5 transition-colors dark:border-zinc-800 dark:bg-zinc-900"
+                    >
+                      {isAdmin &&
+                        msg.trace &&
+                        msg.trace.route !== 'conversational' && (
+                          <TraceBanner trace={msg.trace} />
+                        )}
+
+                      <div className="prose prose-sm max-w-none text-zinc-800 dark:prose-invert dark:text-zinc-200 [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:text-zinc-100 [&_code]:font-mono">
+                        <Markdown remarkPlugins={[remarkGfm]}>
+                          {msg.content}
+                        </Markdown>
+                      </div>
+
+                      {(() => {
+                        const messageSources =
+                          msg.sources && msg.sources.length > 0
+                            ? msg.sources
+                            : isAdmin && msg.trace?.sources
+                              ? msg.trace.sources
+                              : [];
+                        if (messageSources.length === 0) return null;
+
+                        return (
+                          <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                              <Globe className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                              <span>Verified Sources</span>
+                            </div>
+                            <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
+                              {messageSources.map((src, sIdx) => {
+                                const validHref = safeExternalUrl(src.uri);
+                                if (!validHref) return null;
+                                return (
+                                  <li key={`${src.uri}-${sIdx}`}>
+                                    <a
+                                      href={validHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-teal-700 underline-offset-2 hover:underline dark:text-teal-400"
+                                    >
+                                      <span className="max-w-[240px] truncate">
+                                        {src.title}
+                                      </span>
+                                      <ExternalLink className="h-3 w-3 shrink-0" />
+                                    </a>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        );
+                      })()}
+
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {msg.artifact && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveArtifact(msg.artifact!)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/30 bg-teal-50/70 px-3 py-1.5 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100/70 dark:border-teal-500/30 dark:bg-teal-950/40 dark:text-teal-300 dark:hover:bg-teal-950/70 whitespace-nowrap"
+                            >
+                              <Layout className="h-3.5 w-3.5" />
+                              <span>Open Live Preview: {msg.artifact.title}</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyMessage(msg.id, msg.content)}
+                            aria-label="Copy response"
+                            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 whitespace-nowrap"
+                          >
+                            {copiedMessageId === msg.id ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+
+                {followUpSuggestions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {followUpSuggestions.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => handleSubmit(suggestion)}
+                        className="rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-600 transition-all hover:border-teal-600/50 hover:text-teal-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-teal-500/50 dark:hover:text-teal-300"
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {pendingUserText && (
+                  <div className="flex justify-end">
+                    <div className="max-w-[85%] rounded-2xl border border-teal-700/20 bg-teal-700 px-4 py-3 text-sm leading-relaxed text-white dark:border-teal-500/20 dark:bg-teal-800">
+                      {pendingUserText}
+                    </div>
+                  </div>
+                )}
+
+                {isSending && streamingReplyText ? (
+                  <article
+                    aria-live="polite"
+                    className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+                  >
+                    <div className="prose prose-sm max-w-none text-zinc-800 dark:prose-invert dark:text-zinc-200 [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:text-zinc-100 [&_code]:font-mono">
+                      <Markdown remarkPlugins={[remarkGfm]}>
+                        {streamingReplyText}
+                      </Markdown>
+                    </div>
+                  </article>
+                ) : isSending ? (
+                  <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white px-5 py-4 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+                    <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
+                    <span>Thinking...</span>
+                  </div>
+                ) : null}
+
+                <div ref={scrollEndRef} />
+              </div>
+            )}
+          </div>
+        </div>
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mx-auto mb-2 w-full max-w-3xl px-4 md:px-8"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+              <span className="flex-1">{errorMessage}</span>
+              {canRetry && onRetry && !isSending && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 dark:border-red-800 dark:bg-red-950 dark:text-red-200 dark:hover:bg-red-900/60 whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Retry</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="border-t border-zinc-200 bg-zinc-50 px-4 py-3.5 dark:border-zinc-800 dark:bg-zinc-950 md:px-8">
+          <div className="mx-auto max-w-3xl">
+            {isAdmin && (
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="group"
+                  aria-label="Assistant mode"
+                  className="flex items-center gap-1 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800"
+                >
+                  {(
+                    [
+                      { id: 'auto', label: 'Smart Assistant' },
+                      { id: 'website_builder', label: 'Website Builder' },
+                    ] as const
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setForceRoute(mode.id)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                        forceRoute === mode.id
+                          ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
+                          : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="hidden text-[11px] text-zinc-400 sm:inline">
+                  Enter to send · Shift+Enter for new line
+                </span>
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubmit();
+              }}
+              className="flex items-end gap-2 rounded-2xl border border-zinc-300 bg-white p-2.5 shadow-xs transition-colors focus-within:border-teal-700 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-teal-500"
+            >
+              <textarea
+                rows={2}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSubmit();
+                  }
+                }}
+                aria-label="Message Kestrel"
+                placeholder={
+                  isAdmin
+                    ? 'Ask Kestrel anything, audit cosmso.punah.pro, or describe a website to build...'
+                    : 'Message Kestrel...'
+                }
+                className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100"
+              />
+
+              <button
+                type="submit"
+                disabled={isSending || !draft.trim()}
+                aria-label="Send message"
+                className="rounded-xl bg-teal-700 p-2.5 text-white transition-all hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+
+      {activeArtifact && (
+        <WebsitePreviewPane
+          artifact={activeArtifact}
+          onClose={() => setActiveArtifact(null)}
+        />
+      )}
+    </div>
+  );
+}

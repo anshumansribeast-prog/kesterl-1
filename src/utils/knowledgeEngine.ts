@@ -1,0 +1,232 @@
+import type { VerifiedFact } from '../types/assistant.ts';
+
+const STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'can', 'do', 'does',
+  'for', 'from', 'had', 'has', 'have', 'how', 'i', 'in', 'is', 'it',
+  'its', 'me', 'my', 'of', 'on', 'or', 'our', 'please', 'should', 'tell',
+  'that', 'the', 'their', 'there', 'these', 'they', 'this', 'to', 'up',
+  'was', 'we', 'what', 'when', 'where', 'which', 'who', 'why', 'will',
+  'with', 'you', 'your', 'about', 'into', 'than', 'then', 'could', 'would',
+]);
+
+export function tokenize(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s._-]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.replace(/^[._-]+|[._-]+$/g, ''))
+    .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length === 0 || a.length !== b.length) {
+    return 0;
+  }
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const va = a[i];
+    const vb = b[i];
+    if (!Number.isFinite(va) || !Number.isFinite(vb)) {
+      return 0;
+    }
+    dot += va * vb;
+    normA += va * va;
+    normB += vb * vb;
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  if (denom <= 0) {
+    return 0;
+  }
+  const sim = dot / denom;
+  return Math.max(0, Math.min(1, Number(sim.toFixed(4))));
+}
+
+export function extractUrlsFromText(text: string): string[] {
+  const matches = text.match(/https?:\/\/[^\s<>()]+/gi) ?? [];
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of matches) {
+    const trimmed = raw.replace(/[.,;:!?)'"]+$/, '');
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        const normalized = parsed.toString();
+        if (!seen.has(normalized)) {
+          seen.add(normalized);
+          cleaned.push(normalized);
+        }
+      }
+    } catch {
+      // Skip invalid URLs
+    }
+  }
+  return cleaned.slice(0, 5);
+}
+
+export function detectWebsiteIntent(query: string): boolean {
+  const q = query.toLowerCase();
+  if (
+    /\b(audit|review|inspect|check|scan|analyze|analyse|diagnose|feed)\b/.test(
+      q,
+    ) ||
+    /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/.test(q)
+  ) {
+    return false;
+  }
+  const hasBuildVerb =
+    /\b(create|build|make|design|generate|code|write|develop|craft)\b/.test(q);
+  const hasWebTarget =
+    /\b(website|web page|webpage|landing page|portfolio|web app|html|homepage|site)\b/.test(
+      q,
+    );
+  return hasBuildVerb && hasWebTarget;
+}
+
+export function detectConversationalIntent(query: string): boolean {
+  const q = query.toLowerCase().trim().replace(/[!?.]+$/g, '');
+  if (!q || q.length > 80) {
+    return false;
+  }
+  return /^(?:(?:hi|hello|hey|yo|sup|good morning|good afternoon|good evening)(?:[,\s]+(?:there|kestrel|ai|assistant))*)?(?:[,\s]*(?:how are you|how are u|how's it going|hows it going|how r u|what's up|whats up|who are you|what can you do))?$|^thanks(?:\s+(?:kestrel|there|ai|assistant))?$|^thank you(?:\s+(?:kestrel|there|ai|assistant))?$|^(?:ok|okay|cool|nice|bye|goodbye)(?:\s+(?:kestrel|there|ai|assistant))?$/.test(
+    q,
+  );
+}
+
+export function detectNewsOrTimeSensitiveIntent(query: string): boolean {
+  const q = query.toLowerCase();
+  return /\b(news|latest|breaking|today|yesterday|this week|this month|current|headline|headlines|recent|update|updates|confirm|confirmed|verify|election|score|match|winner|won|price|stock|release|launched|announced|happened)\b/.test(
+    q,
+  );
+}
+
+export function scoreVerifiedFactMatch(
+  query: string,
+  fact: VerifiedFact,
+  queryEmbedding?: number[],
+): number {
+  const queryTokens = Array.from(new Set(tokenize(query)));
+  let lexicalScore = 0;
+
+  if (queryTokens.length > 0) {
+    const titleTokens = new Set(tokenize(fact.topic));
+    const categoryTokens = new Set(tokenize(fact.category));
+    const tagTokens = new Set(fact.sourceTitles.flatMap((tag) => tokenize(tag)));
+    const contentTokens = new Set(tokenize(fact.summary));
+
+    let weightedHits = 0;
+    for (const token of queryTokens) {
+      if (titleTokens.has(token)) {
+        weightedHits += 1.5;
+      } else if (tagTokens.has(token) || categoryTokens.has(token)) {
+        weightedHits += 1.25;
+      } else if (contentTokens.has(token)) {
+        weightedHits += 1.0;
+      } else {
+        const hasPartial = Array.from(contentTokens).some(
+          (ct) =>
+            ct.length >= 4 &&
+            token.length >= 4 &&
+            (ct.startsWith(token.slice(0, 4)) || token.startsWith(ct.slice(0, 4))),
+        );
+        if (hasPartial) {
+          weightedHits += 0.55;
+        }
+      }
+    }
+
+    const normalizedQuery = query.toLowerCase().trim();
+    const normalizedBody = `${fact.topic} ${fact.summary}`.toLowerCase();
+    let phraseBoost = 0;
+    if (normalizedQuery.length >= 8 && normalizedBody.includes(normalizedQuery)) {
+      phraseBoost = 0.25;
+    }
+
+    lexicalScore = Math.min(
+      1,
+      weightedHits / Math.max(queryTokens.length, 1) + phraseBoost,
+    );
+  }
+
+  if (
+    queryEmbedding &&
+    fact.embedding &&
+    fact.embedding.length === queryEmbedding.length
+  ) {
+    const semanticScore = cosineSimilarity(queryEmbedding, fact.embedding);
+    const blended = Math.max(
+      lexicalScore,
+      lexicalScore * 0.55 + semanticScore * 0.65,
+    );
+    return Math.min(1, Number(blended.toFixed(3)));
+  }
+
+  return Math.min(1, Number(lexicalScore.toFixed(3)));
+}
+
+export function findMatchingVerifiedFacts(
+  query: string,
+  facts: VerifiedFact[],
+  queryEmbedding?: number[],
+  minScore = 0.32,
+): { fact: VerifiedFact; score: number }[] {
+  return facts
+    .filter((f) => Array.isArray(f.sourceUrls) && f.sourceUrls.length > 0)
+    .map((fact) => ({
+      fact,
+      score: scoreVerifiedFactMatch(query, fact, queryEmbedding),
+    }))
+    .filter((entry) => entry.score >= minScore)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4);
+}
+
+export function extractHtmlArtifact(
+  markdownText: string,
+): { title: string; html: string } | null {
+  const htmlFenceRegex = /```html\s*\n([\s\S]*?)```/i;
+  const match = markdownText.match(htmlFenceRegex);
+  if (!match || !match[1]) {
+    return null;
+  }
+
+  const rawHtml = match[1].trim();
+  if (
+    !rawHtml.includes('<html') &&
+    !rawHtml.includes('<!DOCTYPE') &&
+    !rawHtml.includes('<body') &&
+    !rawHtml.includes('<main') &&
+    !rawHtml.includes('<section')
+  ) {
+    return null;
+  }
+
+  const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const h1Match = rawHtml.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const cleanTitle = (
+    titleMatch?.[1] ||
+    h1Match?.[1]?.replace(/<[^>]+>/g, '') ||
+    'Generated Website'
+  )
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&mdash;/g, '—')
+    .replace(/&ndash;/g, '–')
+    .trim()
+    .slice(0, 64);
+
+  const completeHtml =
+    rawHtml.toLowerCase().includes('<!doctype') ||
+    rawHtml.toLowerCase().includes('<html')
+      ? rawHtml
+      : `<!doctype html>\n<html lang="en">\n<head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>${cleanTitle}</title></head>\n<body>\n${rawHtml}\n</body>\n</html>`;
+
+  return {
+    title: cleanTitle || 'Generated Website',
+    html: completeHtml,
+  };
+}
