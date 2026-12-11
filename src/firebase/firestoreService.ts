@@ -187,6 +187,19 @@ export async function persistVerifiedFactToFirestore(
   }
 }
 
+export async function deleteVerifiedFactFromFirestore(
+  factId: string,
+): Promise<void> {
+  if (!db || !auth?.currentUser?.emailVerified) return;
+  const safeId = sanitizeId(factId, 'fact');
+  const docPath = `ai_verified_facts/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'ai_verified_facts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
 export async function loadConversationsFromFirestore(
   uid: string,
 ): Promise<Conversation[]> {

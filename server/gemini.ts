@@ -1,7 +1,33 @@
-import { GoogleGenAI } from '@google/genai';
+import {
+  type GenerateContentParameters,
+  type GenerateContentResponse,
+  GoogleGenAI,
+  Type,
+} from '@google/genai';
+import type { ChatMessage, GroundingSource } from '../src/types/assistant.ts';
+import {
+  DAILY_QUOTA_COOLDOWN_MS,
+  DEFAULT_COOLDOWN_MS,
+  extractReadableError,
+  FAST_LITE_MODEL,
+  isDailyQuotaError,
+  isQuotaError,
+  isTransientOrQuotaError,
+  pickModelOrder,
+  PRIMARY_MODEL,
+  recordModelCooldown,
+} from '../src/utils/modelRouter.ts';
+import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
+
+const modelCooldowns = new Map<string, number>();
+let googleSearchToolBlockedUntil = 0;
+
+export function hasGeminiApiKey(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY?.trim());
+}
 
 function getClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
@@ -15,13 +41,78 @@ function getClient(): GoogleGenAI {
   });
 }
 
+async function generateWithModelFallback(
+  buildParams: (model: string) => GenerateContentParameters,
+  preferredModel: string = PRIMARY_MODEL,
+): Promise<{ response: GenerateContentResponse; modelUsed: string }> {
+  const ai = getClient();
+  const candidates = pickModelOrder({
+    preferredModel,
+    secondaryModel: FAST_LITE_MODEL,
+    cooldownMap: modelCooldowns,
+  });
+
+  let lastError: unknown;
+  for (const model of candidates) {
+    try {
+      const response = await ai.models.generateContent(buildParams(model));
+      return { response, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      if (isTransientOrQuotaError(err)) {
+        const ttl = isDailyQuotaError(err)
+          ? DAILY_QUOTA_COOLDOWN_MS
+          : DEFAULT_COOLDOWN_MS;
+        recordModelCooldown(modelCooldowns, model, Date.now(), ttl);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
+function extractGroundingSourcesFromResponse(response: {
+  candidates?: Array<{
+    groundingMetadata?: {
+      groundingChunks?: Array<{
+        web?: { uri?: string; title?: string };
+      }>;
+    };
+  }>;
+}): GroundingSource[] {
+  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
+  if (!Array.isArray(chunks)) return [];
+  const seen = new Set<string>();
+  const out: GroundingSource[] = [];
+  for (const chunk of chunks) {
+    const rawUri = chunk?.web?.uri?.trim();
+    if (!rawUri) continue;
+    try {
+      const parsed = new URL(rawUri);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
+      const cleanUri = parsed.toString();
+      if (seen.has(cleanUri)) continue;
+      seen.add(cleanUri);
+      const rawTitle = chunk?.web?.title?.trim();
+      out.push({
+        title: (rawTitle || parsed.hostname).slice(0, 140),
+        uri: cleanUri,
+      });
+    } catch {
+      // Ignore malformed URI
+    }
+  }
+  return out.slice(0, 8);
+}
+
 export async function embedText(text: string): Promise<number[] | undefined> {
   const clean = text.trim().slice(0, 6000);
-  if (!clean || !process.env.GEMINI_API_KEY?.trim()) {
+  if (!clean || !hasGeminiApiKey()) {
     return undefined;
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const ai = getClient();
     const result = await ai.models.embedContent({
@@ -36,9 +127,369 @@ export async function embedText(text: string): Promise<number[] | undefined> {
       return values;
     }
   } catch {
-    // Gracefully fall back to lexical scoring if embedding quota, timeout, or network fails
+    // Gracefully fall back to lexical scoring if embedding quota or timeout occurs
   } finally {
     clearTimeout(timer);
   }
   return undefined;
+}
+
+export interface ChatGptStyleReplyResult {
+  text: string;
+  sources: GroundingSource[];
+  modelUsed: string;
+  groundedFromGoogle: boolean;
+}
+
+export async function generateChatGptStyleReply(input: {
+  systemInstruction: string;
+  history: ChatMessage[];
+  userText: string;
+  enableGoogleSearch?: boolean;
+}): Promise<ChatGptStyleReplyResult> {
+  const recentHistory = input.history
+    .filter((m) => m.content && m.content.trim().length > 0)
+    .slice(-14)
+    .map((m) => ({
+      role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
+      parts: [{ text: m.content.slice(0, 8000) }],
+    }));
+
+  const contents = [
+    ...recentHistory,
+    {
+      role: 'user' as const,
+      parts: [{ text: input.userText }],
+    },
+  ];
+
+  const enableSearch = input.enableGoogleSearch !== false;
+
+  if (enableSearch && Date.now() >= googleSearchToolBlockedUntil) {
+    try {
+      const { response, modelUsed } = await generateWithModelFallback((model) => ({
+        model,
+        contents,
+        config: {
+          systemInstruction: input.systemInstruction,
+          tools: [{ googleSearch: {} }],
+        },
+      }));
+      const text = (response.text || '').trim();
+      if (text) {
+        const sources = extractGroundingSourcesFromResponse(
+          response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
+        );
+        return {
+          text,
+          sources,
+          modelUsed,
+          groundedFromGoogle: sources.length > 0,
+        };
+      }
+    } catch (err) {
+      if (isQuotaError(err) || isDailyQuotaError(err)) {
+        googleSearchToolBlockedUntil = Date.now() + 5 * 60 * 1000;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  // Fallback when built-in googleSearch tool hits quota: gather real Wikipedia & Google News RSS evidence
+  const evidence = enableSearch
+    ? await fetchWikipediaAndGoogleEvidence(input.userText)
+    : { contextText: '', sources: [] };
+
+  const enrichedSystemInstruction = evidence.contextText
+    ? `${input.systemInstruction}\n\nLIVE WEB & REFERENCE EVIDENCE:\n${evidence.contextText}\n\nUse verified facts from the evidence above and your own expertise to deliver an accurate, well-structured answer.`
+    : input.systemInstruction;
+
+  const { response, modelUsed } = await generateWithModelFallback((model) => ({
+    model,
+    contents,
+    config: {
+      systemInstruction: enrichedSystemInstruction,
+    },
+  }));
+
+  const text = (response.text || '').trim();
+  if (!text) {
+    throw new Error('Model returned an empty response.');
+  }
+
+  return {
+    text,
+    sources: evidence.sources,
+    modelUsed,
+    groundedFromGoogle: evidence.sources.length > 0,
+  };
+}
+
+export async function generateWebsiteHtmlWithGemini(input: {
+  prompt: string;
+  recentContext?: string;
+}): Promise<{ title: string; html: string; replyText: string; modelUsed: string }> {
+  const { response, modelUsed } = await generateWithModelFallback((model) => ({
+    model,
+    contents: [
+      `Build a complete, polished, self-contained single-file HTML5 website matching this request:\n\n"${input.prompt}"\n${
+        input.recentContext ? `\nRecent conversation context:\n${input.recentContext}` : ''
+      }`,
+    ],
+    config: {
+      systemInstruction:
+        'You are a senior frontend designer and engineer. Return JSON with fields: title (short site title), replyText (brief helpful 1-2 sentence explanation), and html (complete standalone <!DOCTYPE html> document with embedded <style> and optional vanilla <script>, responsive layout, high contrast typography, and zero external CDN links).',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          replyText: { type: Type.STRING },
+          html: { type: Type.STRING },
+        },
+        required: ['title', 'replyText', 'html'],
+      },
+    },
+  }));
+
+  const raw = (response.text || '').trim();
+  const parsed = JSON.parse(raw) as {
+    title?: string;
+    replyText?: string;
+    html?: string;
+  };
+
+  if (!parsed.html || !parsed.html.includes('<')) {
+    throw new Error('Website generator returned invalid HTML.');
+  }
+
+  return {
+    title: (parsed.title || 'Generated Website').trim().slice(0, 80),
+    replyText:
+      (parsed.replyText || '').trim() ||
+      `I built a custom responsive webpage for **${parsed.title || 'your request'}** and opened it in the preview pane.`,
+    html: parsed.html,
+    modelUsed,
+  };
+}
+
+export interface VerifiedResearchResult {
+  verified: boolean;
+  topic: string;
+  category: string;
+  summary: string;
+  confidence: number;
+  sources: GroundingSource[];
+  rejectionReason?: string;
+}
+
+export async function researchAndVerifyTopicFromGoogle(input: {
+  topic: string;
+  category: string;
+  existingSummary?: string;
+  liveNewsContext?: string;
+}): Promise<VerifiedResearchResult> {
+  let stage1Notes = '';
+  let sources: GroundingSource[] = [];
+
+  // Stage 1A: Try native Gemini Google Search grounding when tool quota allows
+  if (Date.now() >= googleSearchToolBlockedUntil) {
+    const researchPrompt = `Research accurate, up-to-date, authoritative facts on this topic using Google Search:
+
+Topic: "${input.topic}"
+Category: "${input.category}"
+${input.existingSummary ? `Existing record to update/verify:\n${input.existingSummary}\n` : ''}
+${input.liveNewsContext ? `Latest news context to cross-check:\n${input.liveNewsContext}\n` : ''}
+
+Instructions:
+1. Search Google for official documentation, primary sources, or authoritative technical/factual references.
+2. Focus strictly on verified facts, accurate mechanisms, exact dates/versions/numbers where applicable, and practical clarity.
+3. Explicitly note anything that cannot be confirmed from reliable sources.`;
+
+    try {
+      const { response: stage1Response } = await generateWithModelFallback((model) => ({
+        model,
+        contents: researchPrompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      }));
+      stage1Notes = (stage1Response.text || '').trim();
+      sources = extractGroundingSourcesFromResponse(
+        stage1Response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
+      );
+    } catch (err) {
+      if (isQuotaError(err) || isDailyQuotaError(err)) {
+        googleSearchToolBlockedUntil = Date.now() + 5 * 60 * 1000;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  // Stage 1B: Authoritative Wikipedia + Google News RSS retrieval when Google Search tool is cooling down or returned no links
+  if (sources.length === 0) {
+    const evidence = await fetchWikipediaAndGoogleEvidence(input.topic);
+    if (evidence.sources.length > 0 && evidence.contextText.trim().length > 0) {
+      sources = evidence.sources;
+      stage1Notes = [
+        input.existingSummary ? `Existing record:\n${input.existingSummary}` : '',
+        input.liveNewsContext ? `Live News RSS:\n${input.liveNewsContext}` : '',
+        `Retrieved Authoritative Sources:\n${evidence.contextText}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+    }
+  }
+
+  if (sources.length === 0) {
+    return {
+      verified: false,
+      topic: input.topic,
+      category: input.category,
+      summary: '',
+      confidence: 0,
+      sources: [],
+      rejectionReason: 'Google & authoritative reference search returned no verifiable source URLs for this cycle.',
+    };
+  }
+
+  // Stage 2: Structured JSON accuracy audit & clean ChatGPT-grade synthesis (uses healthy fallback model)
+  const stage2Prompt = `Evaluate and synthesize the following researched notes into an accurate, clean reference entry for an intelligent chatbot dataset.
+
+Topic: "${input.topic}"
+Default Category: "${input.category}"
+Verified Sources Found (${sources.length}):
+${sources.map((s, i) => `[${i + 1}] ${s.title} (${s.uri})`).join('\n')}
+
+Research Notes:
+${stage1Notes.slice(0, 9000)}
+
+Rules:
+- Set verified = true ONLY if the facts in Research Notes are consistent, accurate, non-contradictory, and supported by authoritative knowledge and the sources above.
+- Set confidence between 0.0 and 1.0 (use >= 0.85 only for clearly accurate, well-verified knowledge).
+- Write "summary" (220-1600 characters) in clear, ChatGPT-quality encyclopedic prose with key takeaways and concrete accurate facts, no speculation, and no markdown source links inside the text.
+- Refine "topic" if needed to be clear and concise (4-140 chars).`;
+
+  const { response: stage2Response } = await generateWithModelFallback((model) => ({
+    model,
+    contents: stage2Prompt,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          verified: { type: Type.BOOLEAN },
+          confidence: { type: Type.NUMBER },
+          topic: { type: Type.STRING },
+          category: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          rejectionReason: { type: Type.STRING },
+        },
+        required: ['verified', 'confidence', 'topic', 'category', 'summary'],
+      },
+    },
+  }));
+
+  let audit: {
+    verified?: boolean;
+    confidence?: number;
+    topic?: string;
+    category?: string;
+    summary?: string;
+    rejectionReason?: string;
+  };
+  try {
+    audit = JSON.parse((stage2Response.text || '').trim());
+  } catch (err) {
+    return {
+      verified: false,
+      topic: input.topic,
+      category: input.category,
+      summary: '',
+      confidence: 0,
+      sources,
+      rejectionReason: `Verification JSON parse error: ${extractReadableError(err)}`,
+    };
+  }
+
+  const confidence =
+    typeof audit.confidence === 'number' && Number.isFinite(audit.confidence)
+      ? Math.max(0, Math.min(1, audit.confidence))
+      : 0;
+  const summary = (audit.summary || '').trim().slice(0, 7500);
+  const cleanTopic = (audit.topic || input.topic).trim().slice(0, 220);
+  const cleanCategory = (audit.category || input.category).trim().slice(0, 58);
+
+  if (!audit.verified || confidence < 0.85 || summary.length < 60) {
+    return {
+      verified: false,
+      topic: cleanTopic,
+      category: cleanCategory,
+      summary,
+      confidence,
+      sources,
+      rejectionReason:
+        audit.rejectionReason?.trim() ||
+        `Rejected by accuracy gate (verified=${Boolean(audit.verified)}, confidence=${confidence.toFixed(2)}).`,
+    };
+  }
+
+  return {
+    verified: true,
+    topic: cleanTopic,
+    category: cleanCategory,
+    summary,
+    confidence,
+    sources,
+  };
+}
+
+export async function generateMoreTrainingTopics(input: {
+  existingTopics: string[];
+  focusAreas?: string[];
+}): Promise<{ topic: string; category: string }[]> {
+  if (!hasGeminiApiKey()) return [];
+  try {
+    const recentList = input.existingTopics.slice(0, 60).join('; ');
+    const focusNote =
+      input.focusAreas && input.focusAreas.length > 0
+        ? `Prioritize these user-requested focus areas first: ${input.focusAreas.join(', ')}.`
+        : 'Cover balanced high-value ChatGPT reference domains: AI/ML, Software Engineering, Cloud/Systems, Web Standards, Science, History/World Knowledge, Cybersecurity, and Economics.';
+
+    const { response } = await generateWithModelFallback((model) => ({
+      model,
+      contents: `Propose 8 distinct, factual, encyclopedic reference topics to expand Kestrel's verified chatbot knowledge dataset.
+${focusNote}
+Avoid duplicating any of these already-trained topics: ${recentList}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              topic: { type: Type.STRING },
+              category: { type: Type.STRING },
+            },
+            required: ['topic', 'category'],
+          },
+        },
+      },
+    }));
+
+    const parsed = JSON.parse((response.text || '[]').trim());
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is { topic: string; category: string } =>
+          Boolean(item) &&
+          typeof item.topic === 'string' &&
+          item.topic.trim().length > 4,
+      )
+      .slice(0, 8);
+  } catch {
+    return [];
+  }
 }

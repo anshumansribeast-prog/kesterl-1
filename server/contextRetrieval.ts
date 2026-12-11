@@ -102,31 +102,68 @@ function scoreChunk(
   return Number(Math.min(1, baseScore).toFixed(3));
 }
 
+export function cosineSimilarity(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i++) {
+    const va = a[i];
+    const vb = b[i];
+    dot += va * vb;
+    normA += va * va;
+    normB += vb * vb;
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  if (denom <= 0) return 0;
+  return Math.max(0, Math.min(1, dot / denom));
+}
+
 export function retrieveContextChunks(input: {
   query: string;
+  queryEmbedding?: number[];
   verifiedFacts: VerifiedFact[];
   projectProfiles?: ProjectWebsiteProfile[];
   topK?: number;
   minScore?: number;
 }): KnowledgeChunk[] {
   const queryTokens = Array.from(new Set(tokenizeForRetrieval(input.query)));
-  if (queryTokens.length === 0) return [];
+  const hasEmbedding =
+    Array.isArray(input.queryEmbedding) && input.queryEmbedding.length > 0;
+  if (queryTokens.length === 0 && !hasEmbedding) return [];
 
   const minScore = input.minScore ?? 0.24;
   const topK = input.topK ?? 4;
   const candidates: KnowledgeChunk[] = [];
 
   for (const fact of input.verifiedFacts) {
+    const semanticScore =
+      hasEmbedding &&
+      Array.isArray(fact.embedding) &&
+      fact.embedding.length > 0
+        ? cosineSimilarity(input.queryEmbedding!, fact.embedding)
+        : 0;
+
     const pieces = chunkText(fact.summary);
     pieces.forEach((piece, idx) => {
-      const score = scoreChunk(
-        queryTokens,
-        input.query,
-        fact.topic,
-        fact.category,
-        piece,
-      );
-      if (score >= minScore) {
+      const lexicalScore =
+        queryTokens.length > 0
+          ? scoreChunk(
+              queryTokens,
+              input.query,
+              fact.topic,
+              fact.category,
+              piece,
+            )
+          : 0;
+
+      const combinedScore =
+        semanticScore > 0
+          ? Number((semanticScore * 0.55 + lexicalScore * 0.45).toFixed(3))
+          : lexicalScore;
+
+      if (combinedScore >= minScore) {
         candidates.push({
           id: `${fact.id}-c${idx}`,
           sourceId: fact.id,
@@ -134,7 +171,7 @@ export function retrieveContextChunks(input: {
           title: fact.topic,
           category: fact.category,
           text: piece,
-          score,
+          score: combinedScore,
           verifiedAt: fact.verifiedAt,
         });
       }

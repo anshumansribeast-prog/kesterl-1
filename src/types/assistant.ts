@@ -26,6 +26,8 @@ export interface VerifiedFact {
 export type RouteDecision =
   | 'conversational'
   | 'verified_database'
+  | 'google_search'
+  | 'training_loop'
   | 'website_builder'
   | 'project_audit';
 
@@ -243,6 +245,40 @@ export interface ProjectWebsiteProfile {
   updatedAt: string;
 }
 
+export type TrainingLoopStatus =
+  | 'idle'
+  | 'running'
+  | 'paused_quota'
+  | 'stopped';
+
+export interface TrainingLogEntry {
+  id: string;
+  timestamp: string;
+  topic: string;
+  category: string;
+  status: 'added' | 'updated' | 'rejected' | 'error' | 'info';
+  confidence?: number;
+  sourceCount: number;
+  detail: string;
+}
+
+export interface TrainingLoopState {
+  status: TrainingLoopStatus;
+  autoRun: boolean;
+  intervalSeconds: number;
+  customTopics: string[];
+  cyclesCompleted: number;
+  factsAddedCount: number;
+  factsUpdatedCount: number;
+  currentTopic?: string;
+  startedAt?: string;
+  stoppedAt?: string;
+  lastCycleAt?: string;
+  nextCycleAt?: string;
+  lastError?: string | null;
+  recentLogs: TrainingLogEntry[];
+}
+
 export interface AssistantStateSnapshot {
   user: AuthUser;
   conversations: Conversation[];
@@ -250,6 +286,7 @@ export interface AssistantStateSnapshot {
   greetingQuotes?: GreetingQuote[];
   verifiedFacts?: VerifiedFact[];
   projectProfiles?: ProjectWebsiteProfile[];
+  trainingState?: TrainingLoopState;
   adminCount?: number;
   userAccessRequest?: AdminAccessRequest;
 }

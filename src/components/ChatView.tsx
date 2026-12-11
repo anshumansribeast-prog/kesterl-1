@@ -15,10 +15,12 @@ import {
   Loader2,
   RotateCcw,
   Sparkles,
+  Square,
 } from 'lucide-react';
 import type {
   ChatMessage,
   PipelineTrace,
+  TrainingLoopState,
   WebsiteArtifact,
 } from '../types/assistant';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
@@ -29,12 +31,15 @@ interface ChatViewProps {
   isAdmin: boolean;
   userName: string;
   messages: ChatMessage[];
+  trainingState?: TrainingLoopState;
+  verifiedFactCount?: number;
   isSending: boolean;
   pendingUserText?: string | null;
   streamingReplyText?: string | null;
   errorMessage: string | null;
   canRetry?: boolean;
   onRetry?: () => void;
+  onStopTraining?: () => Promise<void>;
   onSendMessage: (text: string, forceRoute: ForceRouteMode) => Promise<void>;
 }
 
@@ -78,10 +83,23 @@ const ADMIN_STARTER_PROMPTS: {
   icon: typeof Sparkles;
 }[] = [
   {
+    title: 'Train from Google in loop',
+    prompt: 'Train my chatbot continuously from Google Search until I say stop',
+    hint: 'Learns verified topics in a timed loop — type "stop" anytime to pause',
+    icon: Sparkles,
+  },
+  {
+    title: 'Ask anything (Google + Dataset)',
+    prompt:
+      'Explain how Retrieval-Augmented Generation works and what best practices make responses accurate.',
+    hint: 'Searches Google + trained verified facts with source citations',
+    icon: Globe,
+  },
+  {
     title: 'Audit my project websites',
     prompt: 'Audit my websites cosmso.punah.pro and semicolon.punah.pro',
     hint: 'Scans both websites using live checks + your fed briefs & choices',
-    icon: Globe,
+    icon: Brain,
   },
   {
     title: 'Build a live website',
@@ -89,18 +107,6 @@ const ADMIN_STARTER_PROMPTS: {
       'Create a clean personal portfolio website for an independent software engineer with a project showcase and contact section.',
     hint: 'Opens interactive split-pane live HTML preview & code view',
     icon: Layout,
-  },
-  {
-    title: 'Remember a project goal',
-    prompt: 'Remember that I am focused on shipping faster user interfaces this month.',
-    hint: 'Automatically saves facts into your persistent Memory Notes',
-    icon: Brain,
-  },
-  {
-    title: 'Write TypeScript code',
-    prompt: 'Write a clean TypeScript helper that debounces async search requests safely.',
-    hint: 'Focused engineering help that stays on your active topic',
-    icon: Code2,
   },
 ];
 
@@ -120,13 +126,17 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
   const [expanded, setExpanded] = useState(false);
 
   const routeLabel =
-    trace.route === 'conversational'
-      ? 'Direct Conversation'
-      : trace.route === 'verified_database'
-        ? 'Verified Records & Context'
-        : trace.route === 'website_builder'
-          ? 'Website Artifact Builder'
-          : 'Website Project Audit';
+    trace.route === 'google_search'
+      ? 'Google Search & Dataset'
+      : trace.route === 'training_loop'
+        ? 'Training Loop Control'
+        : trace.route === 'conversational'
+          ? 'Direct Conversation'
+          : trace.route === 'verified_database'
+            ? 'Verified Records & Context'
+            : trace.route === 'website_builder'
+              ? 'Website Artifact Builder'
+              : 'Website Project Audit';
 
   return (
     <div className="mb-3 border-b border-zinc-200 pb-2.5 dark:border-zinc-800">
@@ -190,12 +200,15 @@ export function ChatView({
   isAdmin,
   userName,
   messages,
+  trainingState,
+  verifiedFactCount = 0,
   isSending,
   pendingUserText,
   streamingReplyText,
   errorMessage,
   canRetry,
   onRetry,
+  onStopTraining,
   onSendMessage,
 }: ChatViewProps) {
   const [draft, setDraft] = useState('');
@@ -341,7 +354,7 @@ export function ChatView({
                           <TraceBanner trace={msg.trace} />
                         )}
 
-                      <div className="prose prose-sm max-w-none text-zinc-800 dark:prose-invert dark:text-zinc-200 [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:text-zinc-100 [&_code]:font-mono">
+                      <div className="space-y-2.5 text-sm leading-relaxed text-zinc-800 dark:text-zinc-200 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-teal-600/50 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 dark:[&_blockquote]:text-zinc-400 [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:text-zinc-100 [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-zinc-100 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs dark:[&_:not(pre)>code]:bg-zinc-800 [&_a]:text-teal-700 [&_a]:underline dark:[&_a]:text-teal-400 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-zinc-300 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-zinc-700 [&_td]:border [&_td]:border-zinc-300 [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-zinc-700">
                         <Markdown remarkPlugins={[remarkGfm]}>
                           {msg.content}
                         </Markdown>
@@ -454,7 +467,7 @@ export function ChatView({
                     aria-live="polite"
                     className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
                   >
-                    <div className="prose prose-sm max-w-none text-zinc-800 dark:prose-invert dark:text-zinc-200 [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:text-zinc-100 [&_code]:font-mono">
+                    <div className="space-y-2.5 text-sm leading-relaxed text-zinc-800 dark:text-zinc-200 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-teal-600/50 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 dark:[&_blockquote]:text-zinc-400 [&_pre]:max-h-72 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:text-zinc-100 [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-zinc-100 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs dark:[&_:not(pre)>code]:bg-zinc-800 [&_a]:text-teal-700 [&_a]:underline dark:[&_a]:text-teal-400">
                       <Markdown remarkPlugins={[remarkGfm]}>
                         {streamingReplyText}
                       </Markdown>
@@ -524,9 +537,28 @@ export function ChatView({
                   ))}
                 </div>
 
-                <span className="hidden text-[11px] text-zinc-400 sm:inline">
-                  Enter to send · Shift+Enter for new line
-                </span>
+                <div className="flex items-center gap-2">
+                  {trainingState?.status === 'running' && onStopTraining && (
+                    <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      <span className="whitespace-nowrap">
+                        Training loop ({verifiedFactCount} facts)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onStopTraining()}
+                        className="inline-flex items-center gap-1 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-red-700 whitespace-nowrap"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <span className="hidden text-[11px] text-zinc-400 sm:inline">
+                    Enter to send · Shift+Enter for new line
+                  </span>
+                </div>
               </div>
             )}
 

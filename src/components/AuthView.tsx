@@ -11,6 +11,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { AuthStatusResponse } from '../types/assistant';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'login' | 'register' | 'admin';
 type AdminAuthTab = 'passcode' | 'code' | 'request';
@@ -174,14 +175,17 @@ export function AuthView({
             Kestrel
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onToggleDarkMode}
-          aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="rounded-lg border border-zinc-200 p-2 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-        >
-          {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-2">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="rounded-lg border border-zinc-200 p-2 text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
       </header>
 
       <main className="flex flex-1 items-center justify-center px-4 py-12">

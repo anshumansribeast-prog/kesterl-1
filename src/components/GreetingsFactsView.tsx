@@ -1,17 +1,24 @@
 import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Database,
   ExternalLink,
+  Globe,
+  Loader2,
   MessageCircleHeart,
+  Play,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
 import type {
   GreetingCategory,
   GreetingQuote,
+  TrainingLoopState,
   VerifiedFact,
 } from '../types/assistant';
 
@@ -19,6 +26,13 @@ interface GreetingsFactsViewProps {
   userName: string;
   greetingQuotes: GreetingQuote[];
   verifiedFacts: VerifiedFact[];
+  trainingState?: TrainingLoopState;
+  onStartTraining?: (input: {
+    intervalSeconds: number;
+    customTopics: string[];
+  }) => Promise<void>;
+  onStopTraining?: () => Promise<void>;
+  onRunTrainingCycle?: (topic?: string) => Promise<void>;
   onCreateGreetingQuote: (input: {
     category: GreetingCategory;
     triggers: string[];
@@ -47,18 +61,39 @@ const GREETING_CATEGORIES: { value: 'all' | GreetingCategory; label: string }[] 
   { value: 'farewell', label: 'Farewell' },
 ];
 
+const INTERVAL_OPTIONS = [
+  { value: 20, label: 'Every 20 seconds (Fast)' },
+  { value: 45, label: 'Every 45 seconds (Balanced)' },
+  { value: 90, label: 'Every 90 seconds' },
+  { value: 180, label: 'Every 3 minutes' },
+];
+
 export function GreetingsFactsView({
   userName,
   greetingQuotes,
   verifiedFacts,
+  trainingState,
+  onStartTraining,
+  onStopTraining,
+  onRunTrainingCycle,
   onCreateGreetingQuote,
   onDeleteGreetingQuote,
   onCreateVerifiedFact,
   onDeleteVerifiedFact,
 }: GreetingsFactsViewProps) {
-  const [activeTab, setActiveTab] = useState<'greetings' | 'verified'>('greetings');
+  const [activeTab, setActiveTab] = useState<'training' | 'verified' | 'greetings'>('training');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | GreetingCategory>('all');
+
+  const [intervalSeconds, setIntervalSeconds] = useState<number>(
+    trainingState?.intervalSeconds || 45,
+  );
+  const [topicsInput, setTopicsInput] = useState<string>(
+    trainingState?.customTopics?.join(', ') || '',
+  );
+  const [singleTopicInput, setSingleTopicInput] = useState('');
+  const [trainingBusy, setTrainingBusy] = useState(false);
+  const [trainingNotice, setTrainingNotice] = useState<string | null>(null);
 
   const [greetingFormOpen, setGreetingFormOpen] = useState(false);
   const [greetCategory, setGreetCategory] = useState<GreetingCategory>('how_are_you');
@@ -82,6 +117,8 @@ export function GreetingsFactsView({
     userName.trim().toLowerCase() === 'head admin'
       ? 'Admin'
       : userName.trim().split(/\s+/)[0] || 'Friend';
+
+  const isLoopRunning = trainingState?.status === 'running';
 
   const liveGreetingPreview = useMemo(() => {
     const sampleQuote =
@@ -117,6 +154,48 @@ export function GreetingsFactsView({
         f.category.toLowerCase().includes(q),
     );
   }, [verifiedFacts, search]);
+
+  const handleToggleLoop = async () => {
+    setTrainingNotice(null);
+    setTrainingBusy(true);
+    try {
+      if (isLoopRunning && onStopTraining) {
+        await onStopTraining();
+      } else if (onStartTraining) {
+        const parsedTopics = topicsInput
+          .split(/[,;\n]+/)
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2);
+        await onStartTraining({
+          intervalSeconds,
+          customTopics: parsedTopics,
+        });
+      }
+    } catch (err) {
+      setTrainingNotice(
+        err instanceof Error ? err.message : 'Could not update training loop.',
+      );
+    } finally {
+      setTrainingBusy(false);
+    }
+  };
+
+  const handleManualCycle = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!onRunTrainingCycle) return;
+    setTrainingNotice(null);
+    setTrainingBusy(true);
+    try {
+      await onRunTrainingCycle(singleTopicInput.trim() || undefined);
+      setSingleTopicInput('');
+    } catch (err) {
+      setTrainingNotice(
+        err instanceof Error ? err.message : 'Research cycle failed.',
+      );
+    } finally {
+      setTrainingBusy(false);
+    }
+  };
 
   const handleSaveGreeting = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -198,53 +277,83 @@ export function GreetingsFactsView({
                 <Sparkles className="h-4 w-4" />
               </div>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-                Greetings &amp; Verified Facts
+                Training, Greetings &amp; Verified Facts
               </h1>
             </div>
             <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-              Personalize Kestrel&apos;s Firebase-synced casual greetings and &ldquo;how are you&rdquo; quotes with automatic name personalization, and curate source-verified records.
+              Train Kestrel continuously from Google Search and verified datasets until you say stop, manage source-checked knowledge, and customize casual greetings.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (activeTab === 'greetings') {
-                setGreetError(null);
-                setGreetingFormOpen((v) => !v);
-              } else {
-                setFactError(null);
-                setFactFormOpen((v) => !v);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-teal-800 whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>
-              {activeTab === 'greetings' ? 'Add Greeting Quote' : 'Add Verified Fact'}
-            </span>
-          </button>
+          {activeTab === 'training' ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={trainingBusy}
+                onClick={handleToggleLoop}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 disabled:opacity-50 whitespace-nowrap ${
+                  isLoopRunning
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
+              >
+                {trainingBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : isLoopRunning ? (
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                )}
+                <span>{isLoopRunning ? 'Stop Training' : 'Start Training Loop'}</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === 'greetings') {
+                  setGreetError(null);
+                  setGreetingFormOpen((v) => !v);
+                } else {
+                  setFactError(null);
+                  setFactFormOpen((v) => !v);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-teal-800 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>
+                {activeTab === 'greetings' ? 'Add Greeting Quote' : 'Add Verified Fact'}
+              </span>
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             role="tablist"
-            aria-label="Greetings and verified facts sections"
-            className="inline-flex gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900"
+            aria-label="Training, dataset, and greeting sections"
+            className="inline-flex flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900"
           >
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'greetings'}
-              onClick={() => setActiveTab('greetings')}
+              aria-selected={activeTab === 'training'}
+              onClick={() => setActiveTab('training')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap ${
-                activeTab === 'greetings'
+                activeTab === 'training'
                   ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <MessageCircleHeart className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-              <span>Casual Greetings &amp; Quotes ({greetingQuotes.length})</span>
+              <Globe className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Continuous Training</span>
+              {isLoopRunning && (
+                <span
+                  aria-label="Running"
+                  className="ml-0.5 h-2 w-2 rounded-full bg-emerald-500"
+                />
+              )}
             </button>
             <button
               type="button"
@@ -257,27 +366,277 @@ export function GreetingsFactsView({
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-              <span>Verified Facts &amp; News ({verifiedFacts.length})</span>
+              <Database className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Verified Dataset ({verifiedFacts.length})</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'greetings'}
+              onClick={() => setActiveTab('greetings')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap ${
+                activeTab === 'greetings'
+                  ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              <MessageCircleHeart className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Greetings ({greetingQuotes.length})</span>
             </button>
           </div>
 
-          <div className="relative min-w-[240px] flex-1 max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label="Search greetings or verified facts"
-              placeholder={
-                activeTab === 'greetings'
-                  ? 'Search triggers, quotes, or templates...'
-                  : 'Search verified facts or confirmed sources...'
-              }
-              className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
-            />
-          </div>
+          {activeTab !== 'training' && (
+            <div className="relative min-w-[240px] flex-1 max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label="Search greetings or verified facts"
+                placeholder={
+                  activeTab === 'greetings'
+                    ? 'Search triggers, quotes, or templates...'
+                    : 'Search verified facts or confirmed sources...'
+                }
+                className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-600 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+              />
+            </div>
+          )}
         </div>
+
+        {activeTab === 'training' && (
+          <div className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Loop State
+                </div>
+                <div className="mt-1.5 flex items-center gap-2 font-display text-lg font-semibold text-zinc-900 dark:text-zinc-50">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full ${
+                      isLoopRunning
+                        ? 'bg-emerald-500 animate-pulse'
+                        : trainingState?.status === 'paused_quota'
+                          ? 'bg-amber-500'
+                          : 'bg-zinc-400'
+                    }`}
+                  />
+                  <span>
+                    {isLoopRunning
+                      ? 'Training in Loop'
+                      : trainingState?.status === 'paused_quota'
+                        ? 'Cooling Down'
+                        : trainingState?.status === 'stopped'
+                          ? 'Stopped'
+                          : 'Standby'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                  {trainingState?.currentTopic
+                    ? `Verifying: ${trainingState.currentTopic}`
+                    : isLoopRunning
+                      ? `Cycle every ${trainingState?.intervalSeconds || intervalSeconds}s until you stop`
+                      : 'Click Start Training Loop or type "start training" in chat'}
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Verified Dataset Records
+                </div>
+                <div className="mt-1.5 font-display text-lg font-semibold tabular-nums text-zinc-900 dark:text-zinc-50">
+                  {verifiedFacts.length}
+                </div>
+                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                  Every saved record passes Google Search + ≥85% accuracy check
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                <div className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Training Cycles Completed
+                </div>
+                <div className="mt-1.5 font-display text-lg font-semibold tabular-nums text-zinc-900 dark:text-zinc-50">
+                  {trainingState?.cyclesCompleted ?? 0}
+                </div>
+                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                  {trainingState?.factsAddedCount ?? 0} new ·{' '}
+                  {trainingState?.factsUpdatedCount ?? 0} refreshed
+                </p>
+              </div>
+            </div>
+
+            {trainingNotice && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+                {trainingNotice}
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-4 dark:border-zinc-800">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                    Continuous Google Research Settings
+                  </h2>
+                  <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                    Kestrel searches Google for authoritative sources, verifies facts across multi-stage checks, indexes embeddings, and loops continuously until you stop it.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={trainingBusy}
+                    onClick={() => handleManualCycle()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:bg-zinc-800 whitespace-nowrap"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${trainingBusy ? 'animate-spin' : ''}`} />
+                    <span>Train 1 Topic Now</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={trainingBusy}
+                    onClick={handleToggleLoop}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white transition-colors disabled:opacity-50 whitespace-nowrap ${
+                      isLoopRunning
+                        ? 'bg-red-600 hover:bg-red-700'
+                        : 'bg-teal-700 hover:bg-teal-800'
+                    }`}
+                  >
+                    {isLoopRunning ? (
+                      <>
+                        <Square className="h-3.5 w-3.5 fill-current" />
+                        <span>Stop Loop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 fill-current" />
+                        <span>Start Loop</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="training-interval"
+                    className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                  >
+                    Cycle Interval
+                  </label>
+                  <select
+                    id="training-interval"
+                    value={intervalSeconds}
+                    onChange={(e) => setIntervalSeconds(Number(e.target.value))}
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  >
+                    {INTERVAL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="training-topics"
+                    className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                  >
+                    Priority Focus Topics (comma-separated, optional)
+                  </label>
+                  <input
+                    id="training-topics"
+                    type="text"
+                    value={topicsInput}
+                    onChange={(e) => setTopicsInput(e.target.value)}
+                    placeholder="e.g., Python asyncio, AI agents, PostgreSQL tuning"
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+              </div>
+
+              <form onSubmit={handleManualCycle} className="mt-4 flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={singleTopicInput}
+                  onChange={(e) => setSingleTopicInput(e.target.value)}
+                  aria-label="Train specific topic right now"
+                  placeholder="Optional: type a specific topic to verify from Google right now..."
+                  className="min-w-[240px] flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                />
+                <button
+                  type="submit"
+                  disabled={trainingBusy || !singleTopicInput.trim()}
+                  className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white whitespace-nowrap"
+                >
+                  Research &amp; Verify Topic
+                </button>
+              </form>
+            </div>
+
+            <div className="rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5 dark:border-zinc-800">
+                <h2 className="font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                  Recent Training Activity
+                </h2>
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Latest {trainingState?.recentLogs?.length ?? 0} cycle updates
+                </span>
+              </div>
+
+              {!trainingState?.recentLogs?.length ? (
+                <div className="p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                  No training cycles logged yet. Click <strong>Start Training Loop</strong> or <strong>Train 1 Topic Now</strong> to begin verifying facts from Google.
+                </div>
+              ) : (
+                <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                  {trainingState.recentLogs.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="flex flex-wrap items-start justify-between gap-2 px-5 py-3 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                              entry.status === 'added' || entry.status === 'updated'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : entry.status === 'rejected'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : entry.status === 'error'
+                                    ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                    : 'bg-zinc-500/15 text-zinc-700 dark:text-zinc-300'
+                            }`}
+                          >
+                            {entry.status}
+                          </span>
+                          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                            {entry.topic}
+                          </span>
+                          <span className="text-zinc-400">· {entry.category}</span>
+                        </div>
+                        <p className="mt-1 text-zinc-600 dark:text-zinc-400">
+                          {entry.detail}
+                        </p>
+                      </div>
+                      <time className="shrink-0 font-mono text-[11px] text-zinc-400 tabular-nums">
+                        {new Date(entry.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          second: '2-digit',
+                        })}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
 
         {activeTab === 'greetings' && greetingFormOpen && (
           <form
@@ -602,7 +961,7 @@ export function GreetingsFactsView({
                 No verified facts or confirmed records saved yet.
               </p>
               <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                Add confirmed facts with verified URLs above so Kestrel can reference them directly in conversations.
+                Start the Continuous Training Loop or add confirmed facts manually above.
               </p>
             </div>
           ) : (
@@ -620,7 +979,11 @@ export function GreetingsFactsView({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
-                        Verified {new Date(fact.verifiedAt).toLocaleDateString()}
+                        {Math.round((fact.confidence ?? 0.95) * 100)}% verified
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {new Date(fact.verifiedAt).toLocaleDateString()}
                       </span>
                     </div>
 

@@ -15,6 +15,8 @@ import type {
   MemoryCategory,
   MemoryNote,
   ProjectWebsiteProfile,
+  TrainingLogEntry,
+  TrainingLoopState,
   VerifiedFact,
   WebsiteAuditReport,
 } from '../src/types/assistant.ts';
@@ -73,6 +75,21 @@ interface PersistedStore {
   greetingQuotes: GreetingQuote[];
   projectProfiles: ProjectWebsiteProfile[];
   verifiedFacts: VerifiedFact[];
+  trainingState: TrainingLoopState;
+}
+
+export function createDefaultTrainingState(): TrainingLoopState {
+  return {
+    status: 'idle',
+    autoRun: true,
+    intervalSeconds: 45,
+    customTopics: [],
+    cyclesCompleted: 0,
+    factsAddedCount: 0,
+    factsUpdatedCount: 0,
+    lastError: null,
+    recentLogs: [],
+  };
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -126,6 +143,7 @@ function createInitialStore(): PersistedStore {
     greetingQuotes: [...DEFAULT_GREETING_QUOTES],
     projectProfiles: createDefaultProjectProfiles(ADMIN_USER_ID),
     verifiedFacts: [],
+    trainingState: createDefaultTrainingState(),
   };
 }
 
@@ -195,6 +213,24 @@ function ensureLoaded(): PersistedStore {
           verifiedFacts: Array.isArray(parsed.verifiedFacts)
             ? parsed.verifiedFacts
             : [],
+          trainingState:
+            parsed.trainingState && typeof parsed.trainingState === 'object'
+              ? {
+                  ...createDefaultTrainingState(),
+                  ...parsed.trainingState,
+                  status:
+                    parsed.trainingState.status === 'stopped' ||
+                    parsed.trainingState.autoRun === false
+                      ? 'stopped'
+                      : 'idle',
+                  recentLogs: Array.isArray(parsed.trainingState.recentLogs)
+                    ? parsed.trainingState.recentLogs.slice(0, 40)
+                    : [],
+                  customTopics: Array.isArray(parsed.trainingState.customTopics)
+                    ? parsed.trainingState.customTopics.slice(0, 50)
+                    : [],
+                }
+              : createDefaultTrainingState(),
         };
 
         const existingIds = new Set(cleanStore.greetingQuotes.map((g) => g.id));
@@ -414,7 +450,7 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
   const userMemoryNotes = store.memoryNotes.filter(
     (m) => m.ownerId === user.id,
   );
-  const publicFacts = store.verifiedFacts.slice(0, 60).map(stripEmbeddingsFromFact);
+  const publicFacts = store.verifiedFacts.slice(0, 200).map(stripEmbeddingsFromFact);
   const publicGreetings = store.greetingQuotes.slice(0, 60);
 
   if (user.role === 'admin') {
@@ -425,6 +461,10 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
       greetingQuotes: publicGreetings,
       verifiedFacts: publicFacts,
       projectProfiles: store.projectProfiles,
+      trainingState: {
+        ...store.trainingState,
+        recentLogs: store.trainingState.recentLogs.slice(0, 30),
+      },
       adminCount: getAdminAccessOverview().totalAdminsCount,
     };
   }
@@ -443,6 +483,53 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
   };
 }
 
+export function listAllVerifiedFacts(): VerifiedFact[] {
+  return ensureLoaded().verifiedFacts;
+}
+
+export function findVerifiedFactByTopic(topic: string): VerifiedFact | undefined {
+  const normalized = topic.trim().toLowerCase();
+  return ensureLoaded().verifiedFacts.find(
+    (f) => f.topic.trim().toLowerCase() === normalized,
+  );
+}
+
+export function getTrainingState(): TrainingLoopState {
+  const state = ensureLoaded().trainingState;
+  return {
+    ...state,
+    recentLogs: state.recentLogs.slice(0, 30),
+  };
+}
+
+export function updateTrainingState(
+  patch: Partial<TrainingLoopState>,
+): TrainingLoopState {
+  const store = ensureLoaded();
+  store.trainingState = {
+    ...store.trainingState,
+    ...patch,
+    recentLogs: Array.isArray(patch.recentLogs)
+      ? patch.recentLogs.slice(0, 40)
+      : store.trainingState.recentLogs.slice(0, 40),
+    customTopics: Array.isArray(patch.customTopics)
+      ? patch.customTopics.slice(0, 50)
+      : store.trainingState.customTopics.slice(0, 50),
+  };
+  persistStore();
+  return getTrainingState();
+}
+
+export function appendTrainingLog(entry: TrainingLogEntry): TrainingLoopState {
+  const store = ensureLoaded();
+  store.trainingState.recentLogs = [
+    entry,
+    ...store.trainingState.recentLogs,
+  ].slice(0, 40);
+  persistStore();
+  return getTrainingState();
+}
+
 export function upsertVerifiedFact(fact: VerifiedFact): VerifiedFact {
   const store = ensureLoaded();
   if (!Array.isArray(fact.sourceUrls) || fact.sourceUrls.length === 0) {
@@ -453,12 +540,13 @@ export function upsertVerifiedFact(fact: VerifiedFact): VerifiedFact {
     (f) => f.id === fact.id || f.topic.trim().toLowerCase() === normalizedTopic,
   );
   if (existingIdx >= 0) {
-    store.verifiedFacts[existingIdx] = fact;
+    store.verifiedFacts.splice(existingIdx, 1);
+    store.verifiedFacts.unshift(fact);
   } else {
     store.verifiedFacts.unshift(fact);
   }
-  if (store.verifiedFacts.length > 200) {
-    store.verifiedFacts = store.verifiedFacts.slice(0, 200);
+  if (store.verifiedFacts.length > 600) {
+    store.verifiedFacts = store.verifiedFacts.slice(0, 600);
   }
   persistStore();
   return fact;

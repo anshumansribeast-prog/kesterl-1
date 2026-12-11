@@ -1,9 +1,14 @@
 import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { normalizeLegacyPathnameToHash } from './utils/routes.ts';
 import './index.css';
+
+if ('serviceWorker' in navigator) {
+  registerSW({ immediate: true });
+}
 
 const upgradedHashUrl = normalizeLegacyPathnameToHash(
   window.location.pathname,

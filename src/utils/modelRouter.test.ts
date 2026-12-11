@@ -91,7 +91,7 @@ describe('modelRouter', () => {
     assert.equal(isModelCoolingDown(map, PRIMARY_MODEL, now + 5_000), false);
   });
 
-  it('strips thinkingConfig when adapting config for gemini-3.1-flash-lite while preserving tools', () => {
+  it('strips thinkingConfig when adapting config for gemini-3.5-flash-lite while preserving tools', () => {
     const tools = [{ googleSearch: {} }];
     const adapted = buildModelConfigForTarget(FAST_LITE_MODEL, {
       systemInstruction: 'Be concise.',

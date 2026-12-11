@@ -11,9 +11,12 @@ import { AuthView } from './components/AuthView';
 import { ChatView, type ForceRouteMode } from './components/ChatView';
 import { GreetingsFactsView } from './components/GreetingsFactsView';
 import { MemoryNotesView } from './components/MemoryNotesView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProjectAuditsTab } from './components/ProjectAuditsTab';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
+import { isNavigatorOffline, kestrelFetch } from './utils/kestrelApi';
 import {
   AUTH_PATH,
   extractConversationIdFromPathname,
@@ -32,6 +35,7 @@ import {
   deleteGreetingQuoteFromFirestore,
   deleteMemoryNoteFromFirestore,
   deleteProjectProfileFromFirestore,
+  deleteVerifiedFactFromFirestore,
   fetchFirestoreFacts,
   fetchFirestoreGreetingQuotes,
   loadConversationsFromFirestore,
@@ -120,7 +124,7 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
-    if (isFirebaseConfigured) {
+    if (isFirebaseConfigured && !isNavigatorOffline()) {
       testFirestoreConnection();
     }
   }, []);
@@ -128,6 +132,7 @@ export default function App() {
   const applyAuthenticatedSnapshot = useCallback(
     (token: string, nextSnapshot: AssistantStateSnapshot) => {
       writeStoredToken(token);
+      syncSnapshotToOfflineCache(token, nextSnapshot);
       setAuthToken(token);
       setSnapshot(nextSnapshot);
       const currentPath = pathnameRef.current.toLowerCase();
@@ -174,11 +179,11 @@ export default function App() {
     token: string;
     snapshot: AssistantStateSnapshot;
   } | null> => {
-    if (!isFirebaseConfigured) return null;
+    if (!isFirebaseConfigured || isNavigatorOffline()) return null;
     const idToken = await getFreshFirebaseIdToken();
     if (!idToken) return null;
     try {
-      const res = await fetch('/api/auth/firebase', {
+      const res = await kestrelFetch('/api/auth/firebase', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idToken }),
@@ -187,6 +192,7 @@ export default function App() {
       const data = await res.json();
       if (typeof data.token === 'string' && data.snapshot) {
         writeStoredToken(data.token);
+        syncSnapshotToOfflineCache(data.token, data.snapshot);
         setAuthToken(data.token);
         setSnapshot(data.snapshot);
         return {
@@ -202,7 +208,7 @@ export default function App() {
 
   const fetchAuthStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/status');
+      const res = await kestrelFetch('/api/auth/status');
       if (res.ok) {
         const data = (await res.json()) as AuthStatusResponse;
         setAuthStatus(data);
@@ -210,7 +216,7 @@ export default function App() {
 
       const stored = readStoredToken();
       if (stored) {
-        const stateRes = await fetch('/api/state', {
+        const stateRes = await kestrelFetch('/api/state', {
           headers: { Authorization: `Bearer ${stored}` },
         });
         if (stateRes.ok) {
@@ -229,7 +235,7 @@ export default function App() {
       }
       setLoadError(null);
     } catch {
-      setLoadError('Unable to reach Kestrel server.');
+      setLoadError('Unable to initialize Kestrel workspace.');
     } finally {
       setLoading(false);
     }
@@ -239,19 +245,25 @@ export default function App() {
     fetchAuthStatus();
   }, [fetchAuthStatus]);
 
+  useEffect(() => {
+    if (authToken && snapshot) {
+      syncSnapshotToOfflineCache(authToken, snapshot);
+    }
+  }, [authToken, snapshot]);
+
   const authFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers || {});
       if (authToken) {
         headers.set('Authorization', `Bearer ${authToken}`);
       }
-      const response = await fetch(input, { ...init, headers });
+      const response = await kestrelFetch(input, { ...init, headers });
       if (response.status === 401) {
         const renewed = await renewFirebaseSession();
         if (renewed) {
           const retryHeaders = new Headers(init.headers || {});
           retryHeaders.set('Authorization', `Bearer ${renewed.token}`);
-          return fetch(input, { ...init, headers: retryHeaders });
+          return kestrelFetch(input, { ...init, headers: retryHeaders });
         }
         clearLocalSession();
       }
@@ -261,7 +273,7 @@ export default function App() {
   );
 
   const handleSignIn = async (email: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
+    const res = await kestrelFetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -278,7 +290,7 @@ export default function App() {
     email: string,
     password: string,
   ) => {
-    const res = await fetch('/api/auth/register', {
+    const res = await kestrelFetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, email, password }),
@@ -366,7 +378,7 @@ export default function App() {
   };
 
   const handleAdminLogin = async (passcode: string) => {
-    const res = await fetch('/api/auth/admin-login', {
+    const res = await kestrelFetch('/api/auth/admin-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode }),
@@ -379,7 +391,7 @@ export default function App() {
   };
 
   const handleAdminClaim = async (passcode: string) => {
-    const res = await fetch('/api/auth/admin-claim', {
+    const res = await kestrelFetch('/api/auth/admin-claim', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode }),
@@ -470,6 +482,66 @@ export default function App() {
         // Keep active session running if Firestore read is offline or restricted
       });
   }, [authToken, isFirebaseUser, isAdmin, snapshot?.user?.id]);
+
+  const effectiveView: WorkspaceView = resolveViewFromPathname(
+    location.pathname,
+    isAdmin,
+  );
+
+  // Bounded live training polling while admin is signed in and either training is running or viewing Training & Facts
+  const trainingStatus = snapshot?.trainingState?.status;
+  const shouldPollTraining =
+    Boolean(authToken) &&
+    Boolean(snapshot) &&
+    isAdmin &&
+    !isNavigatorOffline() &&
+    (trainingStatus === 'running' ||
+      trainingStatus === 'paused_quota' ||
+      effectiveView === 'greetings');
+
+  const refreshTrainingStatusRef = useRef<() => Promise<void>>(async () => {});
+  refreshTrainingStatusRef.current = async () => {
+    try {
+      const res = await authFetch('/api/training/status');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.snapshot) {
+          setSnapshot(data.snapshot);
+        }
+      }
+    } catch {
+      // Ignore background training poll failure
+    }
+  };
+
+  useEffect(() => {
+    if (!shouldPollTraining) return;
+    void refreshTrainingStatusRef.current();
+    const timer = window.setInterval(() => {
+      void refreshTrainingStatusRef.current();
+    }, 8500);
+    return () => window.clearInterval(timer);
+  }, [shouldPollTraining]);
+
+  // Deduplicated Firestore sync for newly trained verified facts (quota-safe)
+  const syncedFactTimestampsRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!isFirebaseUser || !isAdmin || !snapshot?.user?.id || !snapshot.verifiedFacts) {
+      return;
+    }
+    const pendingToSync = snapshot.verifiedFacts
+      .filter((f) => {
+        if (!f.sourceUrls?.length) return false;
+        const prev = syncedFactTimestampsRef.current.get(f.id);
+        return prev !== f.updatedAt;
+      })
+      .slice(0, 6);
+
+    for (const fact of pendingToSync) {
+      syncedFactTimestampsRef.current.set(fact.id, fact.updatedAt);
+      persistVerifiedFactToFirestore(snapshot.user.id, fact).catch(() => {});
+    }
+  }, [isFirebaseUser, isAdmin, snapshot?.user?.id, snapshot?.verifiedFacts]);
 
   const routeConversationId = useMemo(
     () => extractConversationIdFromPathname(location.pathname),
@@ -686,6 +758,55 @@ export default function App() {
     if (res.ok) {
       const data = await res.json();
       setSnapshot(data.snapshot);
+      if (isFirebaseUser) {
+        deleteVerifiedFactFromFirestore(id).catch(() => {});
+      }
+    }
+  };
+
+  const handleStartTraining = async (input: {
+    intervalSeconds: number;
+    customTopics: string[];
+  }) => {
+    const res = await authFetch('/api/training/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not start training loop.');
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  const handleStopTraining = async () => {
+    const res = await authFetch('/api/training/stop', {
+      method: 'POST',
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not stop training loop.');
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  const handleRunTrainingCycle = async (topic?: string) => {
+    const res = await authFetch('/api/training/cycle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(topic ? { topic } : {}),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Research cycle failed.');
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
     }
   };
 
@@ -890,7 +1011,7 @@ export default function App() {
     email: string;
     reason: string;
   }): Promise<{ headAdminEmail: string }> => {
-    const res = await fetch('/api/auth/request-admin-access', {
+    const res = await kestrelFetch('/api/auth/request-admin-access', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
@@ -913,7 +1034,7 @@ export default function App() {
     specialCode: string;
     password: string;
   }) => {
-    const fetcher = authToken ? authFetch : fetch;
+    const fetcher = authToken ? authFetch : kestrelFetch;
     const res = await fetcher('/api/auth/redeem-admin-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1026,18 +1147,18 @@ export default function App() {
     );
 
     return (
-      <Routes>
-        <Route path="/auth" element={authElement} />
-        <Route path="/login" element={<Navigate to="/auth" replace />} />
-        <Route path="*" element={authElement} />
-      </Routes>
+      <div className="flex min-h-screen flex-col">
+        <OfflineIndicator />
+        <div className="flex-1">
+          <Routes>
+            <Route path="/auth" element={authElement} />
+            <Route path="/login" element={<Navigate to="/auth" replace />} />
+            <Route path="*" element={authElement} />
+          </Routes>
+        </div>
+      </div>
     );
   }
-
-  const effectiveView: WorkspaceView = resolveViewFromPathname(
-    location.pathname,
-    isAdmin,
-  );
 
   const activeGreetings =
     cloudGreetings.length > 0 ? cloudGreetings : snapshot.greetingQuotes ?? [];
@@ -1049,6 +1170,8 @@ export default function App() {
       isAdmin={isAdmin}
       userName={snapshot.user.name}
       messages={activeConversation?.messages ?? []}
+      trainingState={snapshot.trainingState}
+      verifiedFactCount={snapshot.verifiedFacts?.length ?? 0}
       isSending={isSending}
       pendingUserText={pendingUserText}
       streamingReplyText={streamingReplyText}
@@ -1063,6 +1186,7 @@ export default function App() {
               )
           : undefined
       }
+      onStopTraining={isAdmin ? handleStopTraining : undefined}
       onSendMessage={handleSendMessage}
     />
   );
@@ -1090,6 +1214,10 @@ export default function App() {
       userName={snapshot.user.name}
       greetingQuotes={activeGreetings}
       verifiedFacts={snapshot.verifiedFacts ?? []}
+      trainingState={snapshot.trainingState}
+      onStartTraining={handleStartTraining}
+      onStopTraining={handleStopTraining}
+      onRunTrainingCycle={handleRunTrainingCycle}
       onCreateGreetingQuote={handleCreateGreetingQuote}
       onDeleteGreetingQuote={handleDeleteGreetingQuote}
       onCreateVerifiedFact={handleCreateVerifiedFact}
@@ -1113,6 +1241,8 @@ export default function App() {
         memoryNoteCount={snapshot.memoryNotes?.length ?? 0}
         projectCount={snapshot.projectProfiles?.length ?? 0}
         greetingCount={activeGreetings.length}
+        factCount={snapshot.verifiedFacts?.length ?? 0}
+        isTrainingRunning={snapshot.trainingState?.status === 'running'}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
       />
@@ -1128,6 +1258,8 @@ export default function App() {
           onPrimaryAction={handleNewChat}
           onResetSession={handleNewChat}
         />
+
+        <OfflineIndicator />
 
         <main className="min-h-0 flex-1 overflow-hidden">
           <Routes>

@@ -4,17 +4,48 @@ import type {
   ChatMessage,
   Conversation,
   GreetingQuote,
+  GroundingSource,
   PipelineStep,
   PipelineTrace,
   ProjectWebsiteProfile,
+  RouteDecision,
+  VerificationStatus,
   VerifiedFact,
   WebsiteAuditReport,
 } from '../src/types/assistant.ts';
+import {
+  DEFAULT_GREETING_QUOTES,
+  matchCasualGreeting,
+  renderCasualGreetingReply,
+  sanitizeAccountDisplayName,
+} from '../src/utils/greetingsCatalog.ts';
+import { detectWebsiteIntent } from '../src/utils/knowledgeEngine.ts';
+import { buildSystemInstructionWithContext } from '../src/utils/promptBuilder.ts';
 import { logChatTurnToFile } from './chatLogger.ts';
+import {
+  formatContextBlock,
+  retrieveContextChunks,
+  type KnowledgeChunk,
+} from './contextRetrieval.ts';
+import {
+  embedText,
+  generateChatGptStyleReply,
+  generateWebsiteHtmlWithGemini,
+  hasGeminiApiKey,
+} from './gemini.ts';
 import { runKestrelNativeEngine } from './kestrelNativeEngine.ts';
+import {
+  extractLastingFactsFromMessage,
+  extractRememberedUserName,
+  formatMemoryNotesBlock,
+  mergeExtractedMemories,
+  selectMemoryNotesForTurn,
+} from './memoryManager.ts';
 import {
   getSnapshotForUser,
   getStore,
+  getTrainingState,
+  listAllVerifiedFacts,
   listGreetingQuotes,
   listMemoryNotesForOwner,
   listProjectProfiles,
@@ -23,6 +54,12 @@ import {
   upsertConversationMessage,
   upsertProjectProfile,
 } from './store.ts';
+import { loadSystemPrompt } from './systemPrompt.ts';
+import {
+  parseTrainingChatCommand,
+  startTrainingLoop,
+  stopTrainingLoop,
+} from './trainingLoop.ts';
 import {
   detectFeedProjectDataIntent,
   detectWebsiteAuditIntent,
@@ -38,16 +75,24 @@ export interface ExecutedChatTurn {
   snapshot: ReturnType<typeof getSnapshotForUser>;
 }
 
+function isAskingSystemInstructions(text: string): boolean {
+  return /\b(system prompt|reveal your instructions|show your instructions|what are your rules|print your prompt)\b/i.test(
+    text,
+  );
+}
+
 export async function executeKestrelChatTurn(input: {
   authUser: AuthUser;
   conversationId: string;
   userText: string;
+  forceRoute?: 'auto' | 'website_builder';
   extraVerifiedFacts?: VerifiedFact[];
   extraGreetingQuotes?: GreetingQuote[];
 }): Promise<ExecutedChatTurn> {
   const startedAt = Date.now();
   const store = getStore();
   const trimmed = input.userText.trim();
+  const isAdmin = input.authUser.role === 'admin';
 
   const existingConv = store.conversations.find(
     (c) => c.id === input.conversationId && c.ownerId === input.authUser.id,
@@ -71,7 +116,6 @@ export async function executeKestrelChatTurn(input: {
   const combinedGreetings = Array.from(mergedGreetingsMap.values());
 
   const ownerMemories = listMemoryNotesForOwner(input.authUser.id);
-  const isAdmin = input.authUser.role === 'admin';
   const currentProjects = isAdmin ? listProjectProfiles() : [];
 
   const updatedProjectsMap = new Map<string, ProjectWebsiteProfile>();
@@ -122,86 +166,455 @@ export async function executeKestrelChatTurn(input: {
 
   const activeProjects = isAdmin ? listProjectProfiles() : [];
 
-  const result = runKestrelNativeEngine({
-    ownerId: input.authUser.id,
-    isAdmin,
-    userName: input.authUser.name,
-    userText: trimmed,
-    history,
+  // 1. Handle Admin Continuous Training Loop control commands in chat
+  if (isAdmin && !preFetchedAudits && fedProjectConfirmations.length === 0) {
+    const trainCmd = parseTrainingChatCommand(trimmed);
+    if (trainCmd.action === 'stop') {
+      const stoppedState = stopTrainingLoop('Stopped via chat command');
+      const totalFacts = listAllVerifiedFacts().length;
+      const replyText =
+        `Continuous Google training loop is now **stopped**.\n\n` +
+        `- **Cycles completed:** ${stoppedState.cyclesCompleted}\n` +
+        `- **Saved verified dataset size:** ${totalFacts} records\n\n` +
+        `Your trained knowledge stays active for every chat turn. Tell me **"start training"** anytime or use the **Training & Facts** tab to resume.`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'conversational',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-training-controller',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [
+          {
+            label: 'Training Loop Control',
+            detail: 'Stopped scheduled Google Search research loop on user command.',
+            status: 'done',
+          },
+        ],
+      });
+    }
+
+    if (trainCmd.action === 'start') {
+      const startedState = startTrainingLoop({
+        intervalSeconds: trainCmd.intervalSeconds,
+        customTopics: trainCmd.customTopics,
+        immediate: true,
+      });
+      const focusLine =
+        startedState.customTopics.length > 0
+          ? `\n- **Priority topics:** ${startedState.customTopics.join(', ')}`
+          : '';
+      const replyText =
+        `Continuous Google-grounded training loop is **running**.\n\n` +
+        `- **Cycle interval:** every ${startedState.intervalSeconds} seconds\n` +
+        `- **Accuracy gate:** strictly verified (confidence ≥ 85% + confirmed Google source URLs)${focusLine}\n\n` +
+        `I will keep learning from Google Search and updating the verified dataset in the background until you tell me **"stop"** or click **Stop Training**.`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'conversational',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-training-controller',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [
+          {
+            label: 'Training Loop Control',
+            detail: `Started timed Google Search training every ${startedState.intervalSeconds}s.`,
+            status: 'done',
+          },
+        ],
+      });
+    }
+
+    if (trainCmd.action === 'status') {
+      const st = getTrainingState();
+      const totalFacts = listAllVerifiedFacts().length;
+      const replyText =
+        `Here is your current chatbot training status:\n\n` +
+        `- **Status:** ${st.status === 'running' ? 'Running in loop' : st.status === 'stopped' ? 'Stopped by user' : st.status}\n` +
+        `- **Interval:** ${st.intervalSeconds}s per cycle\n` +
+        `- **Cycles completed:** ${st.cyclesCompleted}\n` +
+        `- **Verified dataset records:** ${totalFacts} (${st.factsAddedCount} added, ${st.factsUpdatedCount} refreshed)` +
+        (st.currentTopic ? `\n- **Currently verifying:** ${st.currentTopic}` : '') +
+        (st.lastError ? `\n- **Last notice:** ${st.lastError}` : '');
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'conversational',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-training-controller',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [
+          {
+            label: 'Training Status Check',
+            detail: `Status=${st.status}, dataset=${totalFacts} records.`,
+            status: 'done',
+          },
+        ],
+      });
+    }
+  }
+
+  // 2. Preserve specialized local handlers: Audits, Fed Project Data, Non-Admin audit guard, Pure Greetings, System Prompt inquiry
+  const isSpecialLocalHandled =
+    Boolean(preFetchedAudits && preFetchedAudits.length > 0) ||
+    fedProjectConfirmations.length > 0 ||
+    (!isAdmin &&
+      (detectWebsiteAuditIntent(trimmed, activeProjects).isAudit ||
+        /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/i.test(trimmed))) ||
+    matchCasualGreeting(
+      trimmed,
+      combinedGreetings.length > 0 ? combinedGreetings : DEFAULT_GREETING_QUOTES,
+      Math.floor(history.length / 2),
+    ) !== null ||
+    isAskingSystemInstructions(trimmed);
+
+  // Use native engine if specialized local handler OR Gemini key isn't configured
+  if (isSpecialLocalHandled || !hasGeminiApiKey()) {
+    const result = runKestrelNativeEngine({
+      ownerId: input.authUser.id,
+      isAdmin,
+      userName: input.authUser.name,
+      userText: trimmed,
+      history,
+      verifiedFacts: combinedVerifiedFacts,
+      greetingQuotes: combinedGreetings,
+      memoryNotes: ownerMemories,
+      projectProfiles: activeProjects,
+      preFetchedAudits,
+      fedProjectConfirmations,
+    });
+
+    if (result.extractedMemories.length > 0) {
+      saveAllMemoryNotesForOwner(input.authUser.id, result.updatedOwnerMemories);
+    }
+
+    const steps: PipelineStep[] = [
+      {
+        label: 'System Prompt & History',
+        detail: `Loaded prompt with ${Math.min(history.length, 16)} recent turn(s).`,
+        status: 'done',
+      },
+      {
+        label: 'Memory Notes',
+        detail:
+          result.memoryNotesUsed.length > 0
+            ? `Injected ${result.memoryNotesUsed.length} saved memory note(s).`
+            : 'No saved memory notes yet for this user.',
+        status: result.memoryNotesUsed.length > 0 ? 'done' : 'skipped',
+      },
+      {
+        label: 'Verified Context Retrieval',
+        detail:
+          result.contextChunksUsed.length > 0
+            ? `Retrieved ${result.contextChunksUsed.length} matching chunk(s).`
+            : 'Answered directly from conversation and memory.',
+        status: result.contextChunksUsed.length > 0 ? 'done' : 'skipped',
+      },
+    ];
+
+    if (preFetchedAudits && preFetchedAudits.length > 0) {
+      steps.push({
+        label: 'Website Audit Scanner',
+        detail: `Audited ${preFetchedAudits.map((a) => a.profile.domain).join(', ')} with your focus choices.`,
+        status: 'done',
+      });
+    }
+
+    const auditSources: GroundingSource[] =
+      preFetchedAudits
+        ?.filter((a) => a.report.reachable)
+        .map((a) => ({ title: a.profile.name, uri: a.profile.url })) ?? [];
+
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: result.replyText,
+      route:
+        preFetchedAudits && preFetchedAudits.length > 0
+          ? 'project_audit'
+          : result.artifact
+            ? 'website_builder'
+            : result.contextChunksUsed.length > 0
+              ? 'verified_database'
+              : 'conversational',
+      verificationStatus: result.verificationStatus,
+      providerUsed: 'kestrel-native',
+      modelUsed: result.modelUsed,
+      retrievedFromInternet: auditSources.length > 0,
+      sources: auditSources,
+      memoryNotesUsedCount: result.memoryNotesUsed.length,
+      contextChunksUsed: result.contextChunksUsed,
+      extractedMemories: result.extractedMemories.map((m) => m.content),
+      steps,
+      artifact: result.artifact,
+      updatedProjectProfiles:
+        updatedProjectsMap.size > 0
+          ? Array.from(updatedProjectsMap.values())
+          : undefined,
+    });
+  }
+
+  // 3. Extract and persist user Memory Notes automatically before Gemini call
+  const extractedMemories = extractLastingFactsFromMessage(trimmed);
+  const { updatedNotes: updatedOwnerMemories } = mergeExtractedMemories(
+    ownerMemories,
+    input.authUser.id,
+    extractedMemories,
+  );
+  if (extractedMemories.length > 0) {
+    saveAllMemoryNotesForOwner(input.authUser.id, updatedOwnerMemories);
+  }
+
+  // 4. Route Website Builder through live Gemini HTML generator when requested
+  const wantsWebsiteBuilder =
+    input.forceRoute === 'website_builder' || detectWebsiteIntent(trimmed);
+  if (wantsWebsiteBuilder) {
+    const recentSummary = history
+      .slice(-4)
+      .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
+      .join('\n');
+    const site = await generateWebsiteHtmlWithGemini({
+      prompt: trimmed,
+      recentContext: recentSummary,
+    });
+
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: site.replyText,
+      route: 'website_builder',
+      verificationStatus: 'website_artifact',
+      providerUsed: 'gemini',
+      modelUsed: site.modelUsed,
+      retrievedFromInternet: false,
+      sources: [],
+      memoryNotesUsedCount: 0,
+      contextChunksUsed: [],
+      extractedMemories: extractedMemories.map((m) => m.content),
+      steps: [
+        {
+          label: 'Gemini Website Architect',
+          detail: `Generated bespoke responsive HTML5 page "${site.title}" via ${site.modelUsed}.`,
+          status: 'done',
+        },
+      ],
+      artifact: {
+        id: `site-${Date.now()}`,
+        title: site.title,
+        html: site.html,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  }
+
+  // 5. ChatGPT-caliber online turn: Semantic + Lexical Dataset Retrieval + Live Google Search Grounding
+  const memoryNotesUsed = selectMemoryNotesForTurn(
+    updatedOwnerMemories,
+    trimmed,
+    10,
+  );
+  const rememberedName = extractRememberedUserName(updatedOwnerMemories);
+  const accountDisplayName = sanitizeAccountDisplayName(input.authUser.name);
+  const knownName = rememberedName || accountDisplayName;
+
+  const queryEmbedding = await embedText(trimmed);
+  const contextChunksUsed = retrieveContextChunks({
+    query: trimmed,
     verifiedFacts: combinedVerifiedFacts,
-    greetingQuotes: combinedGreetings,
-    memoryNotes: ownerMemories,
     projectProfiles: activeProjects,
-    preFetchedAudits,
-    fedProjectConfirmations,
+    queryEmbedding,
+    topK: 5,
+    minScore: 0.24,
   });
 
-  if (result.extractedMemories.length > 0) {
-    saveAllMemoryNotesForOwner(input.authUser.id, result.updatedOwnerMemories);
+  const memoryBlock = [
+    knownName ? `- User's preferred name: ${knownName}` : '',
+    formatMemoryNotesBlock(memoryNotesUsed),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const contextBlock = formatContextBlock(contextChunksUsed);
+  const basePrompt = loadSystemPrompt();
+  const fullSystemInstruction = buildSystemInstructionWithContext({
+    systemPrompt: basePrompt,
+    memoryNotesBlock: memoryBlock,
+    contextBlock,
+  });
+
+  const geminiReply = await generateChatGptStyleReply({
+    systemInstruction: fullSystemInstruction,
+    history,
+    userText: trimmed,
+    enableGoogleSearch: true,
+  });
+
+  // Merge Google Search sources + any dataset source links referenced in top matched verified facts
+  const datasetSources: GroundingSource[] = [];
+  for (const chunk of contextChunksUsed.slice(0, 2)) {
+    if (chunk.sourceType === 'verified_fact') {
+      const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
+      if (matchedFact?.sourceUrls?.[0]) {
+        datasetSources.push({
+          title: matchedFact.sourceTitles?.[0] || matchedFact.topic,
+          uri: matchedFact.sourceUrls[0],
+        });
+      }
+    }
   }
+
+  const mergedSourcesMap = new Map<string, GroundingSource>();
+  for (const s of [...geminiReply.sources, ...datasetSources]) {
+    if (!mergedSourcesMap.has(s.uri)) {
+      mergedSourcesMap.set(s.uri, s);
+    }
+  }
+  const mergedSources = Array.from(mergedSourcesMap.values()).slice(0, 8);
+
+  const route: RouteDecision = geminiReply.groundedFromGoogle
+    ? 'google_search'
+    : contextChunksUsed.length > 0
+      ? 'verified_database'
+      : 'conversational';
+
+  const verificationStatus: VerificationStatus = geminiReply.groundedFromGoogle
+    ? 'verified_web'
+    : contextChunksUsed.length > 0
+      ? 'verified_database'
+      : 'conversational';
 
   const steps: PipelineStep[] = [
     {
       label: 'System Prompt & History',
-      detail: `Loaded data/system-prompt.txt with ${Math.min(history.length, 16)} recent turn(s).`,
+      detail: `Loaded ChatGPT-style prompt with ${Math.min(history.length, 14)} recent turn(s).`,
       status: 'done',
     },
     {
       label: 'Memory Notes',
       detail:
-        result.memoryNotesUsed.length > 0
-          ? `Injected ${result.memoryNotesUsed.length} saved memory note(s).`
-          : 'No saved memory notes yet for this user.',
-      status: result.memoryNotesUsed.length > 0 ? 'done' : 'skipped',
+        memoryNotesUsed.length > 0
+          ? `Injected ${memoryNotesUsed.length} personal memory note(s).`
+          : 'No saved memory notes injected.',
+      status: memoryNotesUsed.length > 0 ? 'done' : 'skipped',
     },
     {
-      label: 'Verified Context Retrieval',
+      label: 'Trained Dataset Retrieval',
       detail:
-        result.contextChunksUsed.length > 0
-          ? `Retrieved ${result.contextChunksUsed.length} matching chunk(s).`
-          : 'Answered directly from conversation and memory.',
-      status: result.contextChunksUsed.length > 0 ? 'done' : 'skipped',
+        contextChunksUsed.length > 0
+          ? `Matched ${contextChunksUsed.length} verified dataset record(s) (${
+              queryEmbedding ? 'semantic + lexical' : 'lexical'
+            }).`
+          : 'No local dataset overlap; answering from live Google Search & reasoning.',
+      status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
+    },
+    {
+      label: 'Google Search Grounding',
+      detail: geminiReply.groundedFromGoogle
+        ? `Verified live via Google Search (${geminiReply.sources.length} source${
+            geminiReply.sources.length === 1 ? '' : 's'
+          }).`
+        : 'Answered directly via Gemini reasoning.',
+      status: geminiReply.groundedFromGoogle ? 'done' : 'skipped',
     },
   ];
 
-  if (preFetchedAudits && preFetchedAudits.length > 0) {
-    steps.push({
-      label: 'Website Audit Scanner',
-      detail: `Audited ${preFetchedAudits.map((a) => a.profile.domain).join(', ')} with your focus choices.`,
-      status: 'done',
-    });
-  }
+  return finalizeTurn({
+    startedAt,
+    authUser: input.authUser,
+    conversationId: input.conversationId,
+    userText: trimmed,
+    history,
+    replyText: geminiReply.text,
+    route,
+    verificationStatus,
+    providerUsed: 'gemini',
+    modelUsed: geminiReply.modelUsed,
+    retrievedFromInternet: geminiReply.groundedFromGoogle,
+    sources: mergedSources,
+    memoryNotesUsedCount: memoryNotesUsed.length,
+    contextChunksUsed,
+    extractedMemories: extractedMemories.map((m) => m.content),
+    steps,
+  });
+}
 
+function finalizeTurn(params: {
+  startedAt: number;
+  authUser: AuthUser;
+  conversationId: string;
+  userText: string;
+  history: ChatMessage[];
+  replyText: string;
+  route: RouteDecision;
+  verificationStatus: VerificationStatus;
+  providerUsed: 'gemini' | 'kestrel-native';
+  modelUsed: string;
+  retrievedFromInternet: boolean;
+  sources: GroundingSource[];
+  memoryNotesUsedCount: number;
+  contextChunksUsed: KnowledgeChunk[];
+  extractedMemories: string[];
+  steps: PipelineStep[];
+  artifact?: ChatMessage['artifact'];
+  updatedProjectProfiles?: ProjectWebsiteProfile[];
+}): ExecutedChatTurn {
+  const isAdmin = params.authUser.role === 'admin';
   const trace: PipelineTrace | undefined = isAdmin
     ? {
-        route:
-          preFetchedAudits && preFetchedAudits.length > 0
-            ? 'project_audit'
-            : result.artifact
-              ? 'website_builder'
-              : result.contextChunksUsed.length > 0
-                ? 'verified_database'
-                : 'conversational',
+        route: params.route,
         confidenceScore:
-          preFetchedAudits && preFetchedAudits.length > 0
+          params.route === 'project_audit'
             ? 1
-            : result.contextChunksUsed.length > 0
-              ? result.contextChunksUsed[0].score
-              : 0,
-        matchedDocs: result.contextChunksUsed.map((c) => ({
+            : params.contextChunksUsed.length > 0
+              ? params.contextChunksUsed[0].score
+              : params.retrievedFromInternet
+                ? 0.92
+                : 0.85,
+        matchedDocs: params.contextChunksUsed.map((c) => ({
           id: c.sourceId,
           title: c.title,
           category: c.category,
           score: c.score,
         })),
-        providerUsed: 'kestrel-native',
-        modelUsed: result.modelUsed,
-        retrievedFromInternet: Boolean(preFetchedAudits?.some((a) => a.report.reachable)),
-        sources:
-          preFetchedAudits
-            ?.filter((a) => a.report.reachable)
-            .map((a) => ({ title: a.profile.name, uri: a.profile.url })) ?? [],
-        steps,
+        providerUsed: params.providerUsed,
+        modelUsed: params.modelUsed,
+        retrievedFromInternet: params.retrievedFromInternet,
+        sources: params.sources,
+        steps: params.steps,
       }
     : undefined;
 
@@ -209,61 +622,54 @@ export async function executeKestrelChatTurn(input: {
   const userMessage: ChatMessage = {
     id: `msg-${crypto.randomUUID().slice(0, 8)}`,
     role: 'user',
-    content: trimmed,
+    content: params.userText,
     createdAt: new Date(nowMs).toISOString(),
   };
 
   const assistantMessage: ChatMessage = {
     id: `msg-${crypto.randomUUID().slice(0, 8)}`,
     role: 'assistant',
-    content: result.replyText,
+    content: params.replyText,
     createdAt: new Date(nowMs + 1).toISOString(),
-    sources:
-      preFetchedAudits
-        ?.filter((a) => a.report.reachable)
-        .map((a) => ({ title: a.profile.name, uri: a.profile.url })) ?? [],
-    verificationStatus: result.verificationStatus,
-    providerUsed: 'kestrel-native',
-    modelUsed: result.modelUsed,
+    sources: params.sources,
+    verificationStatus: params.verificationStatus,
+    providerUsed: params.providerUsed,
+    modelUsed: params.modelUsed,
     trace,
-    artifact: result.artifact,
+    artifact: params.artifact,
   };
 
   const conversation = upsertConversationMessage(
-    input.authUser.id,
-    input.conversationId,
+    params.authUser.id,
+    params.conversationId,
     userMessage,
     assistantMessage,
   );
 
-  const extractedList = result.extractedMemories.map((m) => m.content);
   logChatTurnToFile({
     timestamp: new Date().toISOString(),
-    userId: input.authUser.id,
+    userId: params.authUser.id,
     conversationId: conversation.id,
-    userMessage: trimmed,
-    assistantReply: result.replyText,
-    historyMessagesIncluded: Math.min(history.length, 16),
-    memoryNotesCount: result.memoryNotesUsed.length,
-    contextChunksUsed: result.contextChunksUsed.map((c) => ({
+    userMessage: params.userText,
+    assistantReply: params.replyText,
+    historyMessagesIncluded: Math.min(params.history.length, 14),
+    memoryNotesCount: params.memoryNotesUsedCount,
+    contextChunksUsed: params.contextChunksUsed.map((c) => ({
       title: c.title,
       score: c.score,
     })),
-    extractedMemories: extractedList,
-    messagesSent: result.messagesSent,
-    verificationStatus: result.verificationStatus,
-    latencyMs: Date.now() - startedAt,
+    extractedMemories: params.extractedMemories,
+    messagesSent: [{ role: 'user', content: params.userText }],
+    verificationStatus: params.verificationStatus,
+    latencyMs: Date.now() - params.startedAt,
   });
 
   return {
     conversation,
     userMessage,
     assistantMessage,
-    extractedMemories: extractedList,
-    updatedProjectProfiles:
-      updatedProjectsMap.size > 0
-        ? Array.from(updatedProjectsMap.values())
-        : undefined,
-    snapshot: getSnapshotForUser(input.authUser),
+    extractedMemories: params.extractedMemories,
+    updatedProjectProfiles: params.updatedProjectProfiles,
+    snapshot: getSnapshotForUser(params.authUser),
   };
 }

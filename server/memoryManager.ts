@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import type { MemoryCategory, MemoryNote } from '../src/types/assistant.ts';
 
 export interface ExtractedFactCandidate {
@@ -247,7 +246,7 @@ export function mergeExtractedMemories(
     }
 
     const created: MemoryNote = {
-      id: `mem-${crypto.randomUUID().slice(0, 8)}`,
+      id: `mem-${globalThis.crypto.randomUUID().slice(0, 8)}`,
       ownerId,
       content: cand.content,
       category: cand.category,

@@ -34,6 +34,8 @@ interface SidebarProps {
   memoryNoteCount?: number;
   projectCount?: number;
   greetingCount?: number;
+  factCount?: number;
+  isTrainingRunning?: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -53,6 +55,8 @@ export function Sidebar({
   memoryNoteCount = 0,
   projectCount = 0,
   greetingCount = 0,
+  factCount = 0,
+  isTrainingRunning = false,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -75,6 +79,7 @@ export function Sidebar({
     label: string;
     icon: typeof MessageSquare;
     meta?: string;
+    runningDot?: boolean;
   }[] = [
     { id: 'chat', label: 'Assistant Chat', icon: MessageSquare },
     {
@@ -93,9 +98,10 @@ export function Sidebar({
           },
           {
             id: 'greetings' as const,
-            label: 'Greetings & Facts',
+            label: 'Training & Facts',
             icon: Sparkles,
-            meta: String(greetingCount),
+            meta: String(factCount > 0 ? factCount : greetingCount),
+            runningDot: isTrainingRunning,
           },
         ]
       : []),
@@ -164,6 +170,12 @@ export function Sidebar({
                   }`}
                 />
                 <span>{item.label}</span>
+                {item.runningDot && (
+                  <span
+                    aria-label="Training active"
+                    className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"
+                  />
+                )}
               </span>
               {item.meta && (
                 <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">

@@ -52,6 +52,15 @@ import {
   runLiveWebsiteAudit,
   validatePublicAuditUrl,
 } from './server/websiteAuditor.ts';
+import {
+  getTrainingState,
+  initTrainingLoopOnServerStart,
+  runSingleTrainingCycle,
+  setCustomTrainingTopics,
+  startTrainingLoop,
+  stopTrainingLoop,
+} from './server/trainingLoop.ts';
+import { extractReadableError } from './src/utils/modelRouter.ts';
 import type {
   AuditRecommendationFocus,
   AuthUser,
@@ -69,7 +78,11 @@ import {
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === 'production';
+const distDir = path.resolve(process.cwd(), 'dist');
+const isRunningUnderTsx = process.execArgv.some((arg) => arg.includes('tsx'));
+const isProduction =
+  process.env.NODE_ENV === 'production' ||
+  (!isRunningUnderTsx && fs.existsSync(path.join(distDir, 'index.html')));
 
 interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
@@ -395,8 +408,13 @@ async function createApp() {
 
   app.post('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
     const authUser = req.authUser!;
-    const { conversationId, message, extraVerifiedFacts, extraGreetingQuotes } =
-      req.body ?? {};
+    const {
+      conversationId,
+      message,
+      forceRoute,
+      extraVerifiedFacts,
+      extraGreetingQuotes,
+    } = req.body ?? {};
     if (typeof message !== 'string' || message.trim().length === 0) {
       res.status(400).json({ error: 'Message text is required.' });
       return;
@@ -427,28 +445,40 @@ async function createApp() {
           .slice(0, 25)
       : [];
 
-    const outcome = await executeKestrelChatTurn({
-      authUser,
-      conversationId: targetConvId,
-      userText: trimmed,
-      extraVerifiedFacts: sanitizedExtraFacts,
-      extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
-    });
+    try {
+      const outcome = await executeKestrelChatTurn({
+        authUser,
+        conversationId: targetConvId,
+        userText: trimmed,
+        forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
+        extraVerifiedFacts: sanitizedExtraFacts,
+        extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+      });
 
-    res.json({
-      conversation: outcome.conversation,
-      userMessage: outcome.userMessage,
-      assistantMessage: outcome.assistantMessage,
-      extractedMemories: outcome.extractedMemories,
-      updatedProjectProfiles: outcome.updatedProjectProfiles,
-      snapshot: outcome.snapshot,
-    });
+      res.json({
+        conversation: outcome.conversation,
+        userMessage: outcome.userMessage,
+        assistantMessage: outcome.assistantMessage,
+        extractedMemories: outcome.extractedMemories,
+        updatedProjectProfiles: outcome.updatedProjectProfiles,
+        snapshot: outcome.snapshot,
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: extractReadableError(err) || 'Chat generation failed.',
+      });
+    }
   });
 
   app.post('/api/chat/stream', requireAuth, async (req: AuthenticatedRequest, res) => {
     const authUser = req.authUser!;
-    const { conversationId, message, extraVerifiedFacts, extraGreetingQuotes } =
-      req.body ?? {};
+    const {
+      conversationId,
+      message,
+      forceRoute,
+      extraVerifiedFacts,
+      extraGreetingQuotes,
+    } = req.body ?? {};
     if (typeof message !== 'string' || message.trim().length === 0) {
       res.status(400).json({ error: 'Message text is required.' });
       return;
@@ -479,13 +509,22 @@ async function createApp() {
           .slice(0, 25)
       : [];
 
-    const outcome = await executeKestrelChatTurn({
-      authUser,
-      conversationId: targetConvId,
-      userText: trimmed,
-      extraVerifiedFacts: sanitizedExtraFacts,
-      extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
-    });
+    let outcome;
+    try {
+      outcome = await executeKestrelChatTurn({
+        authUser,
+        conversationId: targetConvId,
+        userText: trimmed,
+        forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
+        extraVerifiedFacts: sanitizedExtraFacts,
+        extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: extractReadableError(err) || 'Chat generation failed.',
+      });
+      return;
+    }
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -922,6 +961,69 @@ async function createApp() {
     res.json({ snapshot: getSnapshotForUser(req.authUser!) });
   });
 
+  app.get('/api/training/status', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    res.json({
+      trainingState: getTrainingState(),
+      totalFacts: store.verifiedFacts.length,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.post('/api/training/start', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const { intervalSeconds, customTopics } = req.body ?? {};
+    const cleanTopics = Array.isArray(customTopics)
+      ? customTopics
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2)
+      : undefined;
+    const state = startTrainingLoop({
+      intervalSeconds:
+        typeof intervalSeconds === 'number' ? intervalSeconds : undefined,
+      customTopics: cleanTopics,
+      immediate: true,
+    });
+    res.json({
+      trainingState: state,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.post('/api/training/stop', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const state = stopTrainingLoop('Stopped by user');
+    res.json({
+      trainingState: state,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.post('/api/training/cycle', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const { topic } = req.body ?? {};
+    const result = await runSingleTrainingCycle(
+      typeof topic === 'string' && topic.trim() ? topic.trim() : undefined,
+    );
+    res.json({
+      saved: result.saved,
+      fact: result.fact ? { ...result.fact, embedding: undefined } : undefined,
+      log: result.log,
+      trainingState: result.state,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.put('/api/training/topics', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const { customTopics } = req.body ?? {};
+    const topics = Array.isArray(customTopics)
+      ? customTopics.filter((t): t is string => typeof t === 'string')
+      : [];
+    const trainingState = setCustomTrainingTopics(topics);
+    res.json({
+      trainingState,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
   app.get(
     '/api/admin/access',
     requireAdmin,
@@ -1099,14 +1201,86 @@ async function createApp() {
   });
 
   if (!isProduction) {
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(disableHmr ? { hmr: false, ws: false, watch: null } : {}),
+      },
       appType: 'spa',
     });
+    if (disableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.type('application/javascript').send(`import "/@vite/env";
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if ("document" in globalThis) {
+  document.querySelectorAll("style[data-vite-dev-id]").forEach((el) => {
+    sheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+}
+let lastInsertedStyle;
+export function updateStyle(id, content) {
+  if (linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => { lastInsertedStyle = undefined; }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement("afterend", style);
+    }
+    lastInsertedStyle = style;
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll(\`link[rel="stylesheet"][data-vite-dev-id="\${CSS.escape(id)}"]\`).forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== "." && url[0] !== "/") return url;
+  const pathname = url.replace(/[?#].*$/, "");
+  const { search, hash } = new URL(url, "http://vite.dev");
+  return \`\${pathname}?\${queryToInject}\${search ? "&" + search.slice(1) : ""}\${hash || ""}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       const indexFile = path.join(distDir, 'index.html');
@@ -1120,6 +1294,7 @@ async function createApp() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Kestrel server listening on http://0.0.0.0:${PORT}`);
+    initTrainingLoopOnServerStart();
   });
 }
 

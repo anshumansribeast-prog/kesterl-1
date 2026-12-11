@@ -91,3 +91,113 @@ export async function fetchLiveConfirmedNews(
   }
   return merged;
 }
+
+interface WikiSearchItem {
+  title?: string;
+  snippet?: string;
+}
+
+export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
+  contextText: string;
+  sources: { title: string; uri: string }[];
+}> {
+  const cleanQuery = query
+    .replace(/[^\w\s&+/.-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+  if (!cleanQuery) {
+    return { contextText: '', sources: [] };
+  }
+
+  const sources: { title: string; uri: string }[] = [];
+  const seenUris = new Set<string>();
+  const notes: string[] = [];
+
+  const addSource = (title: string, uri: string) => {
+    try {
+      const parsed = new URL(uri);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+      const cleanUri = parsed.toString();
+      if (seenUris.has(cleanUri)) return;
+      seenUris.add(cleanUri);
+      sources.push({ title: title.trim().slice(0, 140) || parsed.hostname, uri: cleanUri });
+    } catch {
+      // Ignore malformed URI
+    }
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const [wikiRes, newsItems] = await Promise.all([
+      fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+          cleanQuery,
+        )}&format=json&srlimit=3`,
+        {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+        },
+      ).catch(() => null),
+      fetchLiveConfirmedNews(cleanQuery).catch(() => [] as ParsedNewsItem[]),
+    ]);
+
+    if (wikiRes && wikiRes.ok) {
+      const wikiJson = (await wikiRes.json().catch(() => null)) as {
+        query?: { search?: WikiSearchItem[] };
+      } | null;
+      const hits = wikiJson?.query?.search ?? [];
+      const topTitles = hits
+        .map((h) => h.title?.trim())
+        .filter((t): t is string => Boolean(t))
+        .slice(0, 2);
+
+      const summaries = await Promise.all(
+        topTitles.map(async (title) => {
+          try {
+            const sumRes = await fetch(
+              `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+                title.replace(/ /g, '_'),
+              )}`,
+              {
+                signal: controller.signal,
+                headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+              },
+            );
+            if (!sumRes.ok) return null;
+            return (await sumRes.json()) as {
+              title?: string;
+              extract?: string;
+              content_urls?: { desktop?: { page?: string } };
+            };
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      for (const s of summaries) {
+        if (!s?.extract) continue;
+        const pageUrl =
+          s.content_urls?.desktop?.page ||
+          `https://en.wikipedia.org/wiki/${encodeURIComponent((s.title || '').replace(/ /g, '_'))}`;
+        addSource(`Wikipedia — ${s.title || cleanQuery}`, pageUrl);
+        notes.push(`Wikipedia (${s.title || cleanQuery}): ${s.extract.slice(0, 1800)}`);
+      }
+    }
+
+    for (const item of newsItems.slice(0, 3)) {
+      addSource(`${item.publisher}: ${item.title}`, item.link);
+      notes.push(`Google News (${item.publisher}, ${item.pubDate}): ${item.title} — ${item.snippet}`);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return {
+    contextText: notes.join('\n\n'),
+    sources: sources.slice(0, 8),
+  };
+}

@@ -1,5 +1,6 @@
 import { Menu, Moon, Plus, Sun } from 'lucide-react';
 import type { WorkspaceView } from './Sidebar';
+import { PWAInstallButton } from './PWAInstallButton';
 import { SessionResetTimer } from './SessionResetTimer';
 
 interface TopBarProps {
@@ -27,7 +28,7 @@ export function TopBar({
     chat: `Chat / ${activeConversationTitle}`,
     memory: 'Memory Notes',
     audits: 'Website Audits',
-    greetings: 'Greetings & Facts',
+    greetings: 'Training & Facts',
   };
 
   const effectiveView: WorkspaceView =
@@ -50,7 +51,10 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <SessionResetTimer onResetSession={onResetSession} />
+        <div className="hidden sm:block">
+          <SessionResetTimer onResetSession={onResetSession} />
+        </div>
+        <PWAInstallButton />
 
         <button
           type="button"

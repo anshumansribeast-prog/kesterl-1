@@ -8,7 +8,9 @@ import {
   type UserCredential,
 } from 'firebase/auth';
 import {
+  disableNetwork,
   doc,
+  enableNetwork,
   getDocFromServer,
   getFirestore,
   type Firestore,
@@ -32,6 +34,19 @@ if (isConfigured) {
   auth = getAuth(app);
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+  if (typeof window !== 'undefined' && db) {
+    const activeDb = db;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      disableNetwork(activeDb).catch(() => {});
+    }
+    window.addEventListener('offline', () => {
+      disableNetwork(activeDb).catch(() => {});
+    });
+    window.addEventListener('online', () => {
+      enableNetwork(activeDb).catch(() => {});
+    });
+  }
 }
 
 export { auth, db, isConfigured as isFirebaseConfigured };
