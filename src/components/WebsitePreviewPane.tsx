@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Check,
   Code2,
@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { WebsiteArtifact } from '../types/assistant';
+import { formatHtmlDocument } from '../utils/codeFormatter';
 
 interface WebsitePreviewPaneProps {
   artifact: WebsiteArtifact;
@@ -23,10 +24,14 @@ export function WebsitePreviewPane({
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [copied, setCopied] = useState(false);
+  const formattedHtml = useMemo(
+    () => formatHtmlDocument(artifact.html) || artifact.html,
+    [artifact.html],
+  );
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(artifact.html);
+      await navigator.clipboard.writeText(formattedHtml);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -35,7 +40,7 @@ export function WebsitePreviewPane({
   };
 
   const handleDownload = () => {
-    const blob = new Blob([artifact.html], { type: 'text/html;charset=utf-8' });
+    const blob = new Blob([formattedHtml], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const safeName = artifact.title
@@ -168,8 +173,8 @@ export function WebsitePreviewPane({
             />
           </div>
         ) : (
-          <pre className="h-full overflow-auto rounded-lg border border-zinc-200 bg-zinc-900 p-4 text-xs leading-relaxed text-zinc-100 dark:border-zinc-800">
-            <code>{artifact.html}</code>
+          <pre className="h-full overflow-auto rounded-lg border border-zinc-200 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-100 whitespace-pre dark:border-zinc-800">
+            <code className="whitespace-pre">{formattedHtml}</code>
           </pre>
         )}
       </div>

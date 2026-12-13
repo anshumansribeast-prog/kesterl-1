@@ -118,7 +118,7 @@ service cloud.firestore {
         && isValidId(data.ownerId)
         && data.ownerId == request.auth.uid
         && (data.role == 'user' || data.role == 'assistant')
-        && data.content is string && data.content.size() >= 1 && data.content.size() <= 32000
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 200000
         && (!('verificationStatus' in data) || (
           data.verificationStatus is string && data.verificationStatus.size() <= 32 &&
           data.verificationStatus in ['verified_web', 'verified_database', 'unverified_fallback', 'conversational', 'website_artifact', 'none']

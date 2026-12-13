@@ -31,7 +31,8 @@ HONESTY AND SAFETY
 
 OUTPUT RULES
 - Never reply with an empty message or single-word echo.
-- Reply in the same language the user writes in.`;
+- Reply in the same language the user writes in.
+- Whenever generating HTML, CSS, JavaScript/TypeScript, Python, or any software/website code, ALWAYS write clean, human-readable, properly indented multi-line code inside fenced Markdown blocks—never compressed, minified, or collapsed onto one line.`;
 
 export interface PromptMessage {
   role: 'system' | 'user' | 'assistant';

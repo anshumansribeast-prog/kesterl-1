@@ -17,6 +17,10 @@ import {
   PRIMARY_MODEL,
   recordModelCooldown,
 } from '../src/utils/modelRouter.ts';
+import {
+  formatHtmlDocument,
+  formatMarkdownCodeBlocks,
+} from '../src/utils/codeFormatter.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 
 const modelCooldowns = new Map<string, number>();
@@ -152,7 +156,7 @@ export async function generateChatGptStyleReply(input: {
     .slice(-14)
     .map((m) => ({
       role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
-      parts: [{ text: m.content.slice(0, 8000) }],
+      parts: [{ text: m.content.slice(0, 24000) }],
     }));
 
   const contents = [
@@ -175,8 +179,9 @@ export async function generateChatGptStyleReply(input: {
           tools: [{ googleSearch: {} }],
         },
       }));
-      const text = (response.text || '').trim();
-      if (text) {
+      const rawText = (response.text || '').trim();
+      if (rawText) {
+        const text = formatMarkdownCodeBlocks(rawText);
         const sources = extractGroundingSourcesFromResponse(
           response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
         );
@@ -213,13 +218,13 @@ export async function generateChatGptStyleReply(input: {
     },
   }));
 
-  const text = (response.text || '').trim();
-  if (!text) {
+  const rawText = (response.text || '').trim();
+  if (!rawText) {
     throw new Error('Model returned an empty response.');
   }
 
   return {
-    text,
+    text: formatMarkdownCodeBlocks(rawText),
     sources: evidence.sources,
     modelUsed,
     groundedFromGoogle: evidence.sources.length > 0,
@@ -239,7 +244,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
     ],
     config: {
       systemInstruction:
-        'You are a senior frontend designer and engineer. Return JSON with fields: title (short site title), replyText (brief helpful 1-2 sentence explanation), and html (complete standalone <!DOCTYPE html> document with embedded <style> and optional vanilla <script>, responsive layout, high contrast typography, and zero external CDN links).',
+        'You are a senior frontend designer and engineer. Return JSON with fields: title (short site title), replyText (brief helpful 1-2 sentence explanation), and html (complete standalone <!DOCTYPE html> document with embedded <style> and optional vanilla <script>, responsive layout, high contrast typography, and zero external CDN links). Write html as clean, human-readable multi-line code with 2-space indentation, each CSS property and JS statement on its own line—never minified or collapsed onto one line.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -264,12 +269,14 @@ export async function generateWebsiteHtmlWithGemini(input: {
     throw new Error('Website generator returned invalid HTML.');
   }
 
+  const formattedHtml = formatHtmlDocument(parsed.html) || parsed.html;
+
   return {
     title: (parsed.title || 'Generated Website').trim().slice(0, 80),
     replyText:
       (parsed.replyText || '').trim() ||
       `I built a custom responsive webpage for **${parsed.title || 'your request'}** and opened it in the preview pane.`,
-    html: parsed.html,
+    html: formattedHtml,
     modelUsed,
   };
 }

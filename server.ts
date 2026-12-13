@@ -421,8 +421,8 @@ async function createApp() {
     }
 
     const trimmed = message.trim();
-    if (trimmed.length > 16000) {
-      res.status(400).json({ error: 'Message exceeds 16,000 character limit.' });
+    if (trimmed.length > 250000) {
+      res.status(400).json({ error: 'Message exceeds 250,000 character limit.' });
       return;
     }
 
@@ -485,8 +485,8 @@ async function createApp() {
     }
 
     const trimmed = message.trim();
-    if (trimmed.length > 16000) {
-      res.status(400).json({ error: 'Message exceeds 16,000 character limit.' });
+    if (trimmed.length > 250000) {
+      res.status(400).json({ error: 'Message exceeds 250,000 character limit.' });
       return;
     }
 
@@ -534,7 +534,16 @@ async function createApp() {
     }
 
     const fullText = outcome.assistantMessage.content;
-    const chunks = fullText.match(/\S+\s*/g) || [fullText];
+    const stepSize = fullText.length > 6000 ? 240 : fullText.length > 1500 ? 80 : 24;
+    const delayMs = fullText.length > 6000 ? 4 : 8;
+    const chunks: string[] = [];
+    for (let i = 0; i < fullText.length; i += stepSize) {
+      chunks.push(fullText.slice(i, i + stepSize));
+    }
+    if (chunks.length === 0) {
+      chunks.push(fullText);
+    }
+
     let clientDisconnected = false;
     res.on('close', () => {
       if (!res.writableEnded) {
@@ -545,7 +554,7 @@ async function createApp() {
     for (const piece of chunks) {
       if (clientDisconnected) break;
       res.write(`data: ${JSON.stringify({ type: 'delta', text: piece })}\n\n`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
 
     if (!clientDisconnected) {

@@ -301,7 +301,7 @@ export async function syncConversationMessageToFirestore(
       conversationId: safeConvId,
       ownerId: safeUid,
       role: 'user',
-      content: userMsg.content.slice(0, 32000),
+      content: userMsg.content.slice(0, 200000),
       createdAt: serverTimestamp(),
     });
 
@@ -312,7 +312,7 @@ export async function syncConversationMessageToFirestore(
         conversationId: safeConvId,
         ownerId: safeUid,
         role: 'assistant',
-        content: assistantMsg.content.slice(0, 32000),
+        content: assistantMsg.content.slice(0, 200000),
         verificationStatus: assistantMsg.verificationStatus || 'none',
         sources: (assistantMsg.sources || []).slice(0, 12),
         ...(assistantMsg.artifact
