@@ -91,6 +91,7 @@ export interface AuthUser {
   role: UserRole;
   adminTier?: AdminTier;
   isHeadAdmin?: boolean;
+  isGuest?: boolean;
   authProvider?: 'local' | 'firebase';
   createdAt: string;
 }

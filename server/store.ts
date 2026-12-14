@@ -47,6 +47,7 @@ export interface UserRecord {
   adminTier?: 'head' | 'granted';
   grantedByEmail?: string;
   grantedAt?: string;
+  isGuest?: boolean;
   authProvider?: 'local' | 'firebase';
   createdAt: string;
 }
@@ -330,6 +331,42 @@ export function createUserAccount(
     name: user.name,
     email: user.email,
     role: 'user',
+    authProvider: 'local',
+    createdAt: user.createdAt,
+  };
+}
+
+export function createGuestAccount(): AuthUser {
+  const store = ensureLoaded();
+  const now = new Date().toISOString();
+  const guestSuffix = crypto.randomUUID().slice(0, 8);
+  const user: UserRecord = {
+    id: `usr-guest-${guestSuffix}`,
+    name: 'Free Chat Guest',
+    email: `free-chat-${guestSuffix}@guest.kestrel.local`,
+    passwordHash: '',
+    role: 'user',
+    isGuest: true,
+    authProvider: 'local',
+    createdAt: now,
+  };
+  store.users.push(user);
+
+  store.conversations.unshift({
+    id: `conv-${crypto.randomUUID().slice(0, 8)}`,
+    ownerId: user.id,
+    title: 'New Chat',
+    updatedAt: now,
+    messages: [],
+  });
+
+  persistStore();
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: 'user',
+    isGuest: true,
     authProvider: 'local',
     createdAt: user.createdAt,
   };

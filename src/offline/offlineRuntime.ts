@@ -56,7 +56,32 @@ interface OfflineUserRecord {
   adminTier?: 'head' | 'granted';
   grantedByEmail?: string;
   grantedAt?: string;
+  isGuest?: boolean;
+  authProvider?: 'local' | 'firebase';
   createdAt: string;
+}
+
+function decodeJwtClaims(token: string): Record<string, unknown> | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = base64.length % 4 === 0 ? '' : '='.repeat(4 - (base64.length % 4));
+    const jsonStr =
+      typeof atob === 'function'
+        ? decodeURIComponent(
+            Array.from(atob(base64 + pad))
+              .map((c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+              .join(''),
+          )
+        : Buffer.from(base64 + pad, 'base64').toString('utf8');
+    const parsed = JSON.parse(jsonStr);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 interface OfflineAdminInvite {
@@ -604,6 +629,126 @@ export async function handleOfflineApiRequest(
       authProvider: 'local',
       createdAt: user.createdAt,
     };
+    const nextToken = shortId('offline-tok');
+    store.sessions[nextToken] = authUser;
+    saveStore(store);
+
+    return jsonResponse({
+      token: nextToken,
+      user: authUser,
+      snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  // Instant Free Chat (no sign-in required)
+  if (method === 'POST' && pathname === '/api/auth/guest') {
+    const now = new Date().toISOString();
+    const suffix = Math.random().toString(36).slice(2, 10);
+    const record: OfflineUserRecord = {
+      id: `usr-guest-${suffix}`,
+      name: 'Free Chat Guest',
+      email: `free-chat-${suffix}@guest.kestrel.local`,
+      passwordHash: '',
+      role: 'user',
+      isGuest: true,
+      authProvider: 'local',
+      createdAt: now,
+    };
+    store.users.push(record);
+
+    const authUser: AuthUser = {
+      id: record.id,
+      name: record.name,
+      email: record.email,
+      role: 'user',
+      isGuest: true,
+      authProvider: 'local',
+      createdAt: record.createdAt,
+    };
+    const nextToken = shortId('offline-tok');
+    store.sessions[nextToken] = authUser;
+    saveStore(store);
+
+    return jsonResponse(
+      {
+        token: nextToken,
+        user: authUser,
+        snapshot: buildSnapshotForUser(store, authUser),
+      },
+      201,
+    );
+  }
+
+  // Firebase Google Sign-In (offline / static SPA host fallback)
+  if (method === 'POST' && pathname === '/api/auth/firebase') {
+    const idToken = String(body.idToken || '').trim();
+    const fallbackUser =
+      body.fallbackUser && typeof body.fallbackUser === 'object'
+        ? (body.fallbackUser as { uid?: unknown; email?: unknown; name?: unknown })
+        : null;
+    const claims = idToken ? decodeJwtClaims(idToken) : null;
+    const rawEmail = String(
+      claims?.email || fallbackUser?.email || '',
+    );
+    const cleanEmail = normalizeEmail(rawEmail);
+    const uid = String(
+      claims?.user_id || claims?.sub || fallbackUser?.uid || '',
+    ).trim();
+    const displayName =
+      String(claims?.name || fallbackUser?.name || '').trim() ||
+      cleanEmail.split('@')[0] ||
+      'Kestrel User';
+
+    if (!uid || !isValidEmail(cleanEmail)) {
+      return jsonResponse(
+        { error: 'Invalid Firebase Google sign-in token.' },
+        401,
+      );
+    }
+
+    let authUser: AuthUser;
+    if (cleanEmail === OFFLINE_HEAD_ADMIN_EMAIL) {
+      authUser = {
+        ...getAdminHeadProfile(),
+        name: displayName || 'Kestrel Admin',
+        authProvider: 'firebase',
+      };
+    } else {
+      const now = new Date().toISOString();
+      let existing = store.users.find(
+        (u) => u.email.toLowerCase() === cleanEmail,
+      );
+      if (!existing) {
+        existing = {
+          id: `fb-${uid}`,
+          name: displayName.slice(0, 60),
+          email: cleanEmail,
+          passwordHash: '',
+          role: 'user',
+          authProvider: 'firebase',
+          createdAt: now,
+        };
+        store.users.push(existing);
+      } else {
+        existing.name = displayName.slice(0, 60) || existing.name;
+        existing.authProvider = 'firebase';
+      }
+      authUser = {
+        id: existing.id,
+        name: existing.name,
+        email: existing.email,
+        role: existing.role,
+        ...(existing.role === 'admin'
+          ? {
+              adminTier: existing.adminTier || 'granted',
+              isHeadAdmin: false,
+            }
+          : {}),
+        authProvider: 'firebase',
+        createdAt: existing.createdAt,
+      };
+    }
+
     const nextToken = shortId('offline-tok');
     store.sessions[nextToken] = authUser;
     saveStore(store);

@@ -5,6 +5,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  MessageSquare,
   Moon,
   ShieldCheck,
   Sun,
@@ -23,6 +24,7 @@ interface AuthViewProps {
   onSignIn: (email: string, password: string) => Promise<void>;
   onRegister: (name: string, email: string, password: string) => Promise<void>;
   onGoogleSignIn?: () => Promise<void>;
+  onFreeChat?: () => Promise<void>;
   onAdminLogin: (passcode: string) => Promise<void>;
   onAdminClaim: (passcode: string) => Promise<void>;
   onRedeemAdminCode?: (input: {
@@ -45,6 +47,7 @@ export function AuthView({
   onSignIn,
   onRegister,
   onGoogleSignIn,
+  onFreeChat,
   onAdminLogin,
   onAdminClaim,
   onRedeemAdminCode,
@@ -145,6 +148,21 @@ export function AuthView({
     }
   };
 
+  const handleFreeChatClick = async () => {
+    if (!onFreeChat) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await onFreeChat();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not start Free Chat.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const mailtoTeamHref = `mailto:${encodeURIComponent(
     headAdminEmail,
   )}?subject=${encodeURIComponent(
@@ -219,34 +237,48 @@ export function AuthView({
             </p>
           </div>
 
-          {mode !== 'admin' && authStatus?.firebaseEnabled && onGoogleSignIn && (
-            <div className="mb-5">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={handleGoogleClick}
-                className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-800"
-              >
-                <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                  />
-                </svg>
-                <span>Continue with Google</span>
-              </button>
+          {mode !== 'admin' && (onFreeChat || (authStatus?.firebaseEnabled && onGoogleSignIn)) && (
+            <div className="mb-5 space-y-2.5">
+              {onFreeChat && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleFreeChatClick}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-600/30 bg-teal-50 px-4 py-2.5 text-sm font-medium text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-50 dark:border-teal-500/30 dark:bg-teal-950/50 dark:text-teal-200 dark:hover:bg-teal-900/60"
+                >
+                  <MessageSquare className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                  <span>Start Free Chat (No Sign-In)</span>
+                </button>
+              )}
+
+              {authStatus?.firebaseEnabled && onGoogleSignIn && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleGoogleClick}
+                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>Continue with Google</span>
+                </button>
+              )}
 
               <div className="my-4 flex items-center gap-3 text-xs text-zinc-400">
                 <span className="h-px flex-1 bg-zinc-200 dark:bg-zinc-800" />

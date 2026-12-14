@@ -289,7 +289,9 @@ export function Sidebar({
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                <span>Confirm Sign Out</span>
+                <span>
+                  {user.isGuest ? 'Sign in / Exit Free Chat' : 'Confirm Sign Out'}
+                </span>
               </button>
             </div>
           </>
@@ -313,7 +315,9 @@ export function Sidebar({
                   ? `${user.isHeadAdmin ? 'Head Admin' : 'Granted Admin'}${
                       typeof adminCount === 'number' ? ` · ${adminCount} Admins` : ''
                     }`
-                  : user.email}
+                  : user.isGuest
+                    ? 'Unlimited · No time limit'
+                    : user.email}
               </div>
             </div>
           </div>

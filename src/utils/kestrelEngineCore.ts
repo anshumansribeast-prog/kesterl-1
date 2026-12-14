@@ -102,12 +102,12 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Caddy automatically provisions and renews Let’s Encrypt TLS certificates and forwards requests cleanly to your local Express/Vite server.',
   },
   {
-    keywords: ['five hours', '5 hours', 'reset', 'session timer', '5-hour'],
-    topic: '5-Hour Session Reset Cycle',
+    keywords: ['free chat', 'guest', 'unlimited', 'five hours', '5 hours', 'session timer', '5-hour'],
+    topic: 'Unlimited Free Chat Access',
     summary:
-      'Every user session in Kestrel has an automatic 5-hour cycle shown in the header so conversation activity refreshes cleanly while your saved memory notes and dataset stay intact.',
+      'Kestrel supports instant Free Chat with no sign-in required and no 5-hour timer or session cutoff, so you can converse continuously at your own pace.',
     details:
-      'When the 5-hour timer resets, your active chat turns over without wiping your long-term Memory Notes or workspace configuration.',
+      'Start a Free Chat anytime from the welcome screen or sign in with an account to sync long-term Memory Notes and conversations across sessions.',
   },
   {
     keywords: ['rag', 'embeddings', 'vector', 'semantic search', 'retrieval'],

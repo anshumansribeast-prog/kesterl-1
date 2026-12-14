@@ -16,7 +16,11 @@ import { ProjectAuditsTab } from './components/ProjectAuditsTab';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
-import { isNavigatorOffline, kestrelFetch } from './utils/kestrelApi';
+import {
+  isNavigatorOffline,
+  kestrelFetch,
+  safeParseJsonResponse,
+} from './utils/kestrelApi';
 import {
   AUTH_PATH,
   extractConversationIdFromPathname,
@@ -124,6 +128,11 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
+    try {
+      window.localStorage.removeItem('kestrel_session_start_time');
+    } catch {
+      // Ignore storage errors
+    }
     if (isFirebaseConfigured && !isNavigatorOffline()) {
       testFirestoreConnection();
     }
@@ -189,7 +198,10 @@ export default function App() {
         body: JSON.stringify({ idToken }),
       });
       if (!res.ok) return null;
-      const data = await res.json();
+      const data = await safeParseJsonResponse<{
+        token?: string;
+        snapshot?: AssistantStateSnapshot;
+      }>(res);
       if (typeof data.token === 'string' && data.snapshot) {
         writeStoredToken(data.token);
         syncSnapshotToOfflineCache(data.token, data.snapshot);
@@ -210,7 +222,7 @@ export default function App() {
     try {
       const res = await kestrelFetch('/api/auth/status');
       if (res.ok) {
-        const data = (await res.json()) as AuthStatusResponse;
+        const data = await safeParseJsonResponse<AuthStatusResponse>(res);
         setAuthStatus(data);
       }
 
@@ -221,7 +233,7 @@ export default function App() {
         });
         if (stateRes.ok) {
           const restoredSnapshot =
-            (await stateRes.json()) as AssistantStateSnapshot;
+            await safeParseJsonResponse<AssistantStateSnapshot>(stateRes);
           applyAuthenticatedSnapshot(stored, restoredSnapshot);
           setLoadError(null);
           return;
@@ -278,7 +290,11 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Sign in failed.');
     if (!res.ok) {
       throw new Error(data.error || 'Sign in failed.');
     }
@@ -295,9 +311,28 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, email, password }),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Account creation failed.');
     if (!res.ok) {
       throw new Error(data.error || 'Account creation failed.');
+    }
+    applyAuthenticatedSnapshot(data.token, data.snapshot);
+  };
+
+  const handleFreeChat = async () => {
+    const res = await kestrelFetch('/api/auth/guest', {
+      method: 'POST',
+    });
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Could not start Free Chat.');
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not start Free Chat.');
     }
     applyAuthenticatedSnapshot(data.token, data.snapshot);
   };
@@ -305,12 +340,23 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     const cred = await signInWithGooglePopup();
     const idToken = await cred.user.getIdToken();
-    const res = await fetch('/api/auth/firebase', {
+    const res = await kestrelFetch('/api/auth/firebase', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken }),
+      body: JSON.stringify({
+        idToken,
+        fallbackUser: {
+          uid: cred.user.uid,
+          email: cred.user.email,
+          name: cred.user.displayName,
+        },
+      }),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Google sign in failed.');
     if (!res.ok) {
       throw new Error(data.error || 'Google sign in failed.');
     }
@@ -383,7 +429,11 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode }),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Admin sign in failed.');
     if (!res.ok) {
       throw new Error(data.error || 'Admin sign in failed.');
     }
@@ -396,7 +446,11 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ passcode }),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Unable to set admin passcode.');
     if (!res.ok) {
       throw new Error(data.error || 'Unable to set admin passcode.');
     }
@@ -640,7 +694,9 @@ export default function App() {
       });
 
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
+        const errData = await safeParseJsonResponse<{ error?: string }>(res).catch(
+          () => ({ error: undefined }),
+        );
         throw new Error(errData.error || 'Request failed');
       }
 
@@ -683,7 +739,7 @@ export default function App() {
           }
         }
       } else {
-        finalPayload = await res.json();
+        finalPayload = await safeParseJsonResponse(res);
       }
 
       if (!finalPayload?.snapshot) {
@@ -1016,7 +1072,10 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      headAdminEmail?: string;
+      error?: string;
+    }>(res, 'Failed to submit admin access request.');
     if (!res.ok) {
       throw new Error(data.error || 'Failed to submit admin access request.');
     }
@@ -1040,7 +1099,11 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
     });
-    const data = await res.json();
+    const data = await safeParseJsonResponse<{
+      token: string;
+      snapshot: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Invalid Special Access Code.');
     if (!res.ok) {
       throw new Error(data.error || 'Invalid Special Access Code.');
     }
@@ -1136,6 +1199,7 @@ export default function App() {
         onToggleDarkMode={() => setDarkMode((d) => !d)}
         onSignIn={handleSignIn}
         onRegister={handleRegister}
+        onFreeChat={handleFreeChat}
         onGoogleSignIn={
           isFirebaseConfigured ? handleGoogleSignIn : undefined
         }
@@ -1256,7 +1320,6 @@ export default function App() {
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onPrimaryAction={handleNewChat}
-          onResetSession={handleNewChat}
         />
 
         <OfflineIndicator />

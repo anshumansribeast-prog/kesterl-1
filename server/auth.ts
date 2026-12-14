@@ -126,6 +126,7 @@ interface SessionPayload {
   role: UserRole;
   adminTier?: 'head' | 'granted';
   isHeadAdmin?: boolean;
+  isGuest?: boolean;
   authProvider: 'local' | 'firebase';
   createdAt: string;
   exp: number;
@@ -142,6 +143,7 @@ export function issueSessionToken(user: AuthUser): string {
     role: user.role,
     ...(user.adminTier ? { adminTier: user.adminTier } : {}),
     ...(typeof user.isHeadAdmin === 'boolean' ? { isHeadAdmin: user.isHeadAdmin } : {}),
+    ...(user.isGuest ? { isGuest: true } : {}),
     authProvider: user.authProvider === 'firebase' ? 'firebase' : 'local',
     createdAt: user.createdAt,
     exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
@@ -212,6 +214,7 @@ export function verifySessionToken(
         role,
         ...(adminTier ? { adminTier } : {}),
         ...(role === 'admin' ? { isHeadAdmin } : {}),
+        ...(parsed.isGuest ? { isGuest: true } : {}),
         authProvider: parsed.authProvider === 'firebase' ? 'firebase' : 'local',
         createdAt: parsed.createdAt,
       },

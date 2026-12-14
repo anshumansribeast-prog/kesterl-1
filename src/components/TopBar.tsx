@@ -1,7 +1,6 @@
 import { Menu, Moon, Plus, Sun } from 'lucide-react';
 import type { WorkspaceView } from './Sidebar';
 import { PWAInstallButton } from './PWAInstallButton';
-import { SessionResetTimer } from './SessionResetTimer';
 
 interface TopBarProps {
   isAdmin: boolean;
@@ -11,7 +10,6 @@ interface TopBarProps {
   onToggleDarkMode: () => void;
   onOpenMobileMenu: () => void;
   onPrimaryAction: () => void;
-  onResetSession?: () => void;
 }
 
 export function TopBar({
@@ -22,7 +20,6 @@ export function TopBar({
   onToggleDarkMode,
   onOpenMobileMenu,
   onPrimaryAction,
-  onResetSession,
 }: TopBarProps) {
   const viewBreadcrumbs: Record<WorkspaceView, string> = {
     chat: `Chat / ${activeConversationTitle}`,
@@ -51,9 +48,6 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <div className="hidden sm:block">
-          <SessionResetTimer onResetSession={onResetSession} />
-        </div>
         <PWAInstallButton />
 
         <button

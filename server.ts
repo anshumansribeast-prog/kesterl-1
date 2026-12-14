@@ -19,6 +19,7 @@ import {
   ADMIN_USER_ID,
   claimAdminPasscode,
   createGreetingQuote,
+  createGuestAccount,
   createMemoryNote,
   createUserAccount,
   deleteGreetingQuote,
@@ -130,6 +131,7 @@ function requireAuth(
       role: syncedRole,
       adminTier: syncedRole === 'admin' ? dbUser.adminTier || 'granted' : undefined,
       isHeadAdmin: false,
+      ...(dbUser.isGuest ? { isGuest: true } : {}),
     };
   } else if (verified.user.role === 'admin') {
     verified.user = {
@@ -254,6 +256,16 @@ async function createApp() {
     };
     const token = issueSessionToken(user);
     res.json({
+      token,
+      user,
+      snapshot: getSnapshotForUser(user),
+    });
+  });
+
+  app.post('/api/auth/guest', (_req, res) => {
+    const user = createGuestAccount();
+    const token = issueSessionToken(user);
+    res.status(201).json({
       token,
       user,
       snapshot: getSnapshotForUser(user),
@@ -1207,6 +1219,36 @@ async function createApp() {
       user: result.user,
       snapshot: getSnapshotForUser(result.user),
     });
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      const statusCandidate =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : typeof (err as { statusCode?: unknown })?.statusCode === 'number'
+            ? (err as { statusCode: number }).statusCode
+            : 500;
+      const status =
+        statusCandidate >= 400 && statusCandidate < 600 ? statusCandidate : 500;
+      const message =
+        err instanceof SyntaxError
+          ? 'Invalid JSON request payload.'
+          : err instanceof Error && err.message
+            ? err.message
+            : 'Internal server error.';
+      res.status(status).json({ error: message });
+      return;
+    }
+    next(err);
   });
 
   if (!isProduction) {
