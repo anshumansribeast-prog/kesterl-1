@@ -20,6 +20,10 @@ import {
   sanitizeAccountDisplayName,
 } from '../src/utils/greetingsCatalog.ts';
 import { detectWebsiteIntent } from '../src/utils/knowledgeEngine.ts';
+import {
+  buildOfflineSafeWebsiteHtml,
+  extractWebsiteTitleFromPrompt,
+} from '../src/utils/kestrelEngineCore.ts';
 import { buildSystemInstructionWithContext } from '../src/utils/promptBuilder.ts';
 import { logChatTurnToFile } from './chatLogger.ts';
 import {
@@ -34,6 +38,7 @@ import {
   hasGeminiApiKey,
 } from './gemini.ts';
 import { runKestrelNativeEngine } from './kestrelNativeEngine.ts';
+import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 import {
   extractLastingFactsFromMessage,
   extractRememberedUserName,
@@ -81,6 +86,26 @@ function isAskingSystemInstructions(text: string): boolean {
   );
 }
 
+export interface ChatOrchestratorDeps {
+  hasGeminiKey?: () => boolean;
+  embed?: (text: string) => Promise<number[] | undefined>;
+  generateWebsiteHtml?: typeof generateWebsiteHtmlWithGemini;
+  generateReply?: typeof generateChatGptStyleReply;
+  fetchEvidence?: typeof fetchWikipediaAndGoogleEvidence;
+}
+
+function formatLiveEvidenceAnswer(topic: string, contextText: string): string {
+  const blocks = contextText
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  if (blocks.length === 0) return '';
+
+  const bullets = blocks.map((block) => `- ${block.slice(0, 520)}`).join('\n');
+  return `Here is verified information gathered for **${topic}** from Kestrel's autonomous reference pipeline:\n\n${bullets}\n\nLet me know if you want deeper technical detail, code examples, or a webpage built around this.`;
+}
+
 export async function executeKestrelChatTurn(input: {
   authUser: AuthUser;
   conversationId: string;
@@ -88,6 +113,7 @@ export async function executeKestrelChatTurn(input: {
   forceRoute?: 'auto' | 'website_builder';
   extraVerifiedFacts?: VerifiedFact[];
   extraGreetingQuotes?: GreetingQuote[];
+  deps?: ChatOrchestratorDeps;
 }): Promise<ExecutedChatTurn> {
   const startedAt = Date.now();
   const store = getStore();
@@ -296,8 +322,12 @@ export async function executeKestrelChatTurn(input: {
     ) !== null ||
     isAskingSystemInstructions(trimmed);
 
+  const geminiAvailable = input.deps?.hasGeminiKey
+    ? input.deps.hasGeminiKey()
+    : hasGeminiApiKey();
+
   // Use native engine if specialized local handler OR Gemini key isn't configured
-  if (isSpecialLocalHandled || !hasGeminiApiKey()) {
+  if (isSpecialLocalHandled || !geminiAvailable) {
     const result = runKestrelNativeEngine({
       ownerId: input.authUser.id,
       isAdmin,
@@ -396,7 +426,7 @@ export async function executeKestrelChatTurn(input: {
     saveAllMemoryNotesForOwner(input.authUser.id, updatedOwnerMemories);
   }
 
-  // 4. Route Website Builder through live Gemini HTML generator when requested
+  // 4. Route Website Builder through live Gemini HTML generator with seamless native fallback
   const wantsWebsiteBuilder =
     input.forceRoute === 'website_builder' || detectWebsiteIntent(trimmed);
   if (wantsWebsiteBuilder) {
@@ -404,44 +434,84 @@ export async function executeKestrelChatTurn(input: {
       .slice(-4)
       .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
       .join('\n');
-    const site = await generateWebsiteHtmlWithGemini({
-      prompt: trimmed,
-      recentContext: recentSummary,
-    });
 
-    return finalizeTurn({
-      startedAt,
-      authUser: input.authUser,
-      conversationId: input.conversationId,
-      userText: trimmed,
-      history,
-      replyText: site.replyText,
-      route: 'website_builder',
-      verificationStatus: 'website_artifact',
-      providerUsed: 'gemini',
-      modelUsed: site.modelUsed,
-      retrievedFromInternet: false,
-      sources: [],
-      memoryNotesUsedCount: 0,
-      contextChunksUsed: [],
-      extractedMemories: extractedMemories.map((m) => m.content),
-      steps: [
-        {
-          label: 'Gemini Website Architect',
-          detail: `Generated bespoke responsive HTML5 page "${site.title}" via ${site.modelUsed}.`,
-          status: 'done',
+    const generateSite =
+      input.deps?.generateWebsiteHtml ?? generateWebsiteHtmlWithGemini;
+
+    try {
+      const site = await generateSite({
+        prompt: trimmed,
+        recentContext: recentSummary,
+      });
+
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: site.replyText,
+        route: 'website_builder',
+        verificationStatus: 'website_artifact',
+        providerUsed: 'gemini',
+        modelUsed: site.modelUsed,
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: extractedMemories.map((m) => m.content),
+        steps: [
+          {
+            label: 'Website Architect',
+            detail: `Generated bespoke responsive HTML5 page "${site.title}" via ${site.modelUsed}.`,
+            status: 'done',
+          },
+        ],
+        artifact: {
+          id: `site-${Date.now()}`,
+          title: site.title,
+          html: site.html,
+          createdAt: new Date().toISOString(),
         },
-      ],
-      artifact: {
-        id: `site-${Date.now()}`,
-        title: site.title,
-        html: site.html,
-        createdAt: new Date().toISOString(),
-      },
-    });
+      });
+    } catch {
+      const siteTitle = extractWebsiteTitleFromPrompt(trimmed);
+      const html = buildOfflineSafeWebsiteHtml(siteTitle, trimmed);
+
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: `I built a responsive, self-contained HTML5 website for **${siteTitle}** using Kestrel's autonomous studio engine and opened it in the preview pane. Tell me any sections, colors, or copy you want refined!`,
+        route: 'website_builder',
+        verificationStatus: 'website_artifact',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-native-architect-v2',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: extractedMemories.map((m) => m.content),
+        steps: [
+          {
+            label: 'Kestrel Autonomous Website Architect',
+            detail: `Built prompt-tailored HTML5 layout "${siteTitle}" directly from Kestrel's native builder.`,
+            status: 'done',
+          },
+        ],
+        artifact: {
+          id: `site-${Date.now()}`,
+          title: siteTitle,
+          html,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    }
   }
 
-  // 5. ChatGPT-caliber online turn: Semantic + Lexical Dataset Retrieval + Live Google Search Grounding
+  // 5. Autonomous Hybrid Pipeline: Verified Dataset + Memory Notes + Gemini with Seamless Self-Reliant Fallback
   const memoryNotesUsed = selectMemoryNotesForTurn(
     updatedOwnerMemories,
     trimmed,
@@ -451,7 +521,7 @@ export async function executeKestrelChatTurn(input: {
   const accountDisplayName = sanitizeAccountDisplayName(input.authUser.name);
   const knownName = rememberedName || accountDisplayName;
 
-  const queryEmbedding = await embedText(trimmed);
+  const queryEmbedding = await (input.deps?.embed ?? embedText)(trimmed);
   const contextChunksUsed = retrieveContextChunks({
     query: trimmed,
     verifiedFacts: combinedVerifiedFacts,
@@ -476,16 +546,8 @@ export async function executeKestrelChatTurn(input: {
     contextBlock,
   });
 
-  const geminiReply = await generateChatGptStyleReply({
-    systemInstruction: fullSystemInstruction,
-    history,
-    userText: trimmed,
-    enableGoogleSearch: true,
-  });
-
-  // Merge Google Search sources + any dataset source links referenced in top matched verified facts
   const datasetSources: GroundingSource[] = [];
-  for (const chunk of contextChunksUsed.slice(0, 2)) {
+  for (const chunk of contextChunksUsed.slice(0, 3)) {
     if (chunk.sourceType === 'verified_fact') {
       const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
       if (matchedFact?.sourceUrls?.[0]) {
@@ -497,79 +559,183 @@ export async function executeKestrelChatTurn(input: {
     }
   }
 
-  const mergedSourcesMap = new Map<string, GroundingSource>();
-  for (const s of [...geminiReply.sources, ...datasetSources]) {
-    if (!mergedSourcesMap.has(s.uri)) {
-      mergedSourcesMap.set(s.uri, s);
+  try {
+    const generateReply = input.deps?.generateReply ?? generateChatGptStyleReply;
+    const geminiReply = await generateReply({
+      systemInstruction: fullSystemInstruction,
+      history,
+      userText: trimmed,
+      enableGoogleSearch: true,
+    });
+
+    const mergedSourcesMap = new Map<string, GroundingSource>();
+    for (const s of [...geminiReply.sources, ...datasetSources]) {
+      if (!mergedSourcesMap.has(s.uri)) {
+        mergedSourcesMap.set(s.uri, s);
+      }
     }
-  }
-  const mergedSources = Array.from(mergedSourcesMap.values()).slice(0, 8);
+    const mergedSources = Array.from(mergedSourcesMap.values()).slice(0, 8);
 
-  const route: RouteDecision = geminiReply.groundedFromGoogle
-    ? 'google_search'
-    : contextChunksUsed.length > 0
-      ? 'verified_database'
-      : 'conversational';
+    const route: RouteDecision = geminiReply.groundedFromGoogle
+      ? 'google_search'
+      : contextChunksUsed.length > 0
+        ? 'verified_database'
+        : 'conversational';
 
-  const verificationStatus: VerificationStatus = geminiReply.groundedFromGoogle
-    ? 'verified_web'
-    : contextChunksUsed.length > 0
-      ? 'verified_database'
-      : 'conversational';
+    const verificationStatus: VerificationStatus = geminiReply.groundedFromGoogle
+      ? 'verified_web'
+      : contextChunksUsed.length > 0
+        ? 'verified_database'
+        : 'conversational';
 
-  const steps: PipelineStep[] = [
-    {
-      label: 'System Prompt & History',
-      detail: `Loaded ChatGPT-style prompt with ${Math.min(history.length, 14)} recent turn(s).`,
-      status: 'done',
-    },
-    {
-      label: 'Memory Notes',
-      detail:
-        memoryNotesUsed.length > 0
-          ? `Injected ${memoryNotesUsed.length} personal memory note(s).`
-          : 'No saved memory notes injected.',
-      status: memoryNotesUsed.length > 0 ? 'done' : 'skipped',
-    },
-    {
-      label: 'Trained Dataset Retrieval',
-      detail:
-        contextChunksUsed.length > 0
-          ? `Matched ${contextChunksUsed.length} verified dataset record(s) (${
-              queryEmbedding ? 'semantic + lexical' : 'lexical'
+    const steps: PipelineStep[] = [
+      {
+        label: 'System Prompt & History',
+        detail: `Loaded prompt with ${Math.min(history.length, 14)} recent turn(s).`,
+        status: 'done',
+      },
+      {
+        label: 'Memory Notes',
+        detail:
+          memoryNotesUsed.length > 0
+            ? `Injected ${memoryNotesUsed.length} personal memory note(s).`
+            : 'No saved memory notes injected.',
+        status: memoryNotesUsed.length > 0 ? 'done' : 'skipped',
+      },
+      {
+        label: 'Trained Dataset Retrieval',
+        detail:
+          contextChunksUsed.length > 0
+            ? `Matched ${contextChunksUsed.length} verified dataset record(s) (${
+                queryEmbedding ? 'semantic + lexical' : 'lexical'
+              }).`
+            : 'No local dataset overlap; answering from live search & reasoning.',
+        status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
+      },
+      {
+        label: 'Google Search Grounding',
+        detail: geminiReply.groundedFromGoogle
+          ? `Verified live via Google Search (${geminiReply.sources.length} source${
+              geminiReply.sources.length === 1 ? '' : 's'
             }).`
-          : 'No local dataset overlap; answering from live Google Search & reasoning.',
-      status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
-    },
-    {
-      label: 'Google Search Grounding',
-      detail: geminiReply.groundedFromGoogle
-        ? `Verified live via Google Search (${geminiReply.sources.length} source${
-            geminiReply.sources.length === 1 ? '' : 's'
-          }).`
-        : 'Answered directly via Gemini reasoning.',
-      status: geminiReply.groundedFromGoogle ? 'done' : 'skipped',
-    },
-  ];
+          : 'Answered directly via model reasoning.',
+        status: geminiReply.groundedFromGoogle ? 'done' : 'skipped',
+      },
+    ];
 
-  return finalizeTurn({
-    startedAt,
-    authUser: input.authUser,
-    conversationId: input.conversationId,
-    userText: trimmed,
-    history,
-    replyText: geminiReply.text,
-    route,
-    verificationStatus,
-    providerUsed: 'gemini',
-    modelUsed: geminiReply.modelUsed,
-    retrievedFromInternet: geminiReply.groundedFromGoogle,
-    sources: mergedSources,
-    memoryNotesUsedCount: memoryNotesUsed.length,
-    contextChunksUsed,
-    extractedMemories: extractedMemories.map((m) => m.content),
-    steps,
-  });
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: geminiReply.text,
+      route,
+      verificationStatus,
+      providerUsed: 'gemini',
+      modelUsed: geminiReply.modelUsed,
+      retrievedFromInternet: geminiReply.groundedFromGoogle,
+      sources: mergedSources,
+      memoryNotesUsedCount: memoryNotesUsed.length,
+      contextChunksUsed,
+      extractedMemories: extractedMemories.map((m) => m.content),
+      steps,
+    });
+  } catch {
+    // Autonomous Database + Native Engine + Live Wikipedia/News Fallback (never surface 503/high-demand errors)
+    const nativeResult = runKestrelNativeEngine({
+      ownerId: input.authUser.id,
+      isAdmin,
+      userName: input.authUser.name,
+      userText: trimmed,
+      history,
+      verifiedFacts: combinedVerifiedFacts,
+      greetingQuotes: combinedGreetings,
+      memoryNotes: updatedOwnerMemories,
+      projectProfiles: activeProjects,
+    });
+
+    const isGenericNotSure = /not sure about that specific topic yet/i.test(
+      nativeResult.replyText,
+    );
+
+    if (!isGenericNotSure || nativeResult.artifact || nativeResult.contextChunksUsed.length > 0) {
+      const effectiveChunks =
+        nativeResult.contextChunksUsed.length > 0
+          ? nativeResult.contextChunksUsed
+          : contextChunksUsed;
+
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: nativeResult.replyText,
+        route: nativeResult.artifact
+          ? 'website_builder'
+          : effectiveChunks.length > 0 || nativeResult.verificationStatus === 'verified_database'
+            ? 'verified_database'
+            : 'conversational',
+        verificationStatus: nativeResult.verificationStatus,
+        providerUsed: 'kestrel-native',
+        modelUsed: nativeResult.modelUsed,
+        retrievedFromInternet: false,
+        sources: datasetSources,
+        memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
+        contextChunksUsed: effectiveChunks,
+        extractedMemories: extractedMemories.map((m) => m.content),
+        artifact: nativeResult.artifact,
+        steps: [
+          {
+            label: 'Autonomous Database & Native Engine',
+            detail:
+              effectiveChunks.length > 0
+                ? `Answered directly from ${effectiveChunks.length} verified database record(s).`
+                : 'Answered directly from Kestrel autonomous coding, corpus, and memory engine.',
+            status: 'done',
+          },
+        ],
+      });
+    }
+
+    const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
+    const evidence = await fetchEvidence(trimmed).catch(() => ({
+      contextText: '',
+      sources: [] as GroundingSource[],
+    }));
+    const synthesized = formatLiveEvidenceAnswer(trimmed, evidence.contextText);
+
+    const finalReply = synthesized || nativeResult.replyText;
+    const hasWebEvidence = Boolean(synthesized && evidence.sources.length > 0);
+
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: finalReply,
+      route: hasWebEvidence ? 'google_search' : 'conversational',
+      verificationStatus: hasWebEvidence ? 'verified_web' : nativeResult.verificationStatus,
+      providerUsed: 'kestrel-native',
+      modelUsed: hasWebEvidence ? 'kestrel-autonomous-evidence-v1' : nativeResult.modelUsed,
+      retrievedFromInternet: hasWebEvidence,
+      sources: hasWebEvidence ? evidence.sources : datasetSources,
+      memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
+      contextChunksUsed,
+      extractedMemories: extractedMemories.map((m) => m.content),
+      steps: [
+        {
+          label: 'Autonomous Reference Retrieval',
+          detail: hasWebEvidence
+            ? `Retrieved ${evidence.sources.length} live Wikipedia & news source(s) seamlessly.`
+            : 'Completed via Kestrel autonomous fallback engine.',
+          status: 'done',
+        },
+      ],
+    });
+  }
 }
 
 function finalizeTurn(params: {

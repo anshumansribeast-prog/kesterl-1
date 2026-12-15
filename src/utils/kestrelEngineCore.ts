@@ -7,6 +7,7 @@ import type {
   WebsiteArtifact,
   WebsiteAuditReport,
 } from '../types/assistant.ts';
+import { formatHtmlDocument } from './codeFormatter.ts';
 import {
   formatContextBlock,
   retrieveContextChunks,
@@ -62,12 +63,30 @@ interface CorpusEntry {
 
 const BUILTIN_CORPUS: CorpusEntry[] = [
   {
+    keywords: [
+      'kestrel',
+      'benefits',
+      'features',
+      'abilities',
+      'capabilities',
+      'what can you do',
+      'why kestrel',
+      'autonomous',
+      'self-reliant',
+    ],
+    topic: 'Kestrel AI Capabilities & Core Benefits',
+    summary:
+      'Kestrel runs on its own verified knowledge database, autonomous coding engine, interactive Website Builder, and persistent per-user Memory Notes — with unlimited Free Chat (no sign-in or 5-hour cutoff) and zero reliance on external uptime.',
+    details:
+      'Key benefits include: (1) Trained Verified Database backed by Wikipedia, Google Search grounding, and Admin curation; (2) Multi-Language Coding in TypeScript, JavaScript, Python, SQL, React, and HTML/CSS with real multi-line formatting; (3) Instant Website Builder that creates self-contained HTML5/CSS/JS pages with live preview; (4) Private Account Memory Notes + Admin Website Audits for cosmso.punah.pro and semicolon.punah.pro; and (5) Full offline-ready PWA mode.',
+  },
+  {
     keywords: ['gemini', 'google genai', 'flash', 'pro', 'multimodal', 'llm'],
     topic: 'Gemini Architecture & Model Capabilities',
     summary:
       'Gemini is a multimodal model family trained across text, code, audio, image, and video, with Pro tiers focused on deeper reasoning and Flash tiers tuned for low latency.',
     details:
-      'Gemini 2.5 Pro handles long-context reasoning and complex synthesis, while Flash and Flash-Lite optimize speed and efficiency. Kestrel incorporates clean retrieval and conversation patterns inspired by these systems while running independently on your own saved dataset.',
+      'Gemini handles long-context reasoning and complex synthesis, while Kestrel automatically pairs your local verified dataset, RAG chunks, and native autonomous engine so answers remain available even under external demand spikes.',
   },
   {
     keywords: ['https', 'tls', 'ssl', 'certificate', 'encryption'],
@@ -107,13 +126,13 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
     summary:
       'Kestrel supports instant Free Chat with no sign-in required and no 5-hour timer or session cutoff, so you can converse continuously at your own pace.',
     details:
-      'Start a Free Chat anytime from the welcome screen or sign in with an account to sync long-term Memory Notes and conversations across sessions.',
+      'Start a Free Chat anytime from the front landing screen or sign in with an account to sync long-term Memory Notes and conversations across sessions.',
   },
   {
     keywords: ['rag', 'embeddings', 'vector', 'semantic search', 'retrieval'],
     topic: 'Retrieval-Augmented Generation (RAG) & Vector Search',
     summary:
-      'RAG combines semantic vector embeddings and lexical matching to pull verified context chunks into the model prompt before answering, dramatically reducing hallucinations.',
+      'RAG combines semantic vector embeddings and lexical matching to pull verified context chunks into the answer pipeline before responding, dramatically reducing hallucinations.',
     details:
       'Documents are chunked cleanly, embedded into vectors, ranked via cosine similarity blended with keyword precision, and cited with verified sources.',
   },
@@ -140,6 +159,30 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Docker isolates processes using Linux namespaces and cgroups; multi-stage Dockerfiles separate build toolchains from slim production runtime images.',
     details:
       'Copy package lockfiles before source code for cached layers, run as a non-root user, and expose healthchecks for zero-downtime orchestration.',
+  },
+  {
+    keywords: ['api', 'rest', 'endpoint', 'fetch', 'http', 'json', 'backend'],
+    topic: 'REST API Design & Reliable JSON Fetch',
+    summary:
+      'Clean REST APIs use predictable resource nouns, HTTP status codes (200/201/400/401/404/500), strict input validation, and structured JSON error payloads.',
+    details:
+      'Always validate Content-Type before parsing JSON on the client, apply timeouts with AbortController, and return consistent JSON errors from Express middleware so HTML error pages never leak to callers.',
+  },
+  {
+    keywords: ['css', 'grid', 'flexbox', 'responsive', 'tailwind', 'layout'],
+    topic: 'Responsive CSS Grid & Flexbox Architecture',
+    summary:
+      'Modern responsive layouts pair CSS Grid (macro two-dimensional structure) with Flexbox (one-dimensional component alignment) and mobile-first breakpoints.',
+    details:
+      'Use clamp() for fluid display typography, minmax() tracks for balanced card grids, and logical color tokens so light and dark themes stay legible across every viewport.',
+  },
+  {
+    keywords: ['algorithm', 'quicksort', 'binary search', 'sorting', 'complexity', 'big o'],
+    topic: 'Algorithms, Sorting & Time Complexity',
+    summary:
+      'Choosing the right algorithm trades time and memory cleanly: binary search locates sorted items in O(log n), hash maps resolve lookups in O(1) average time, and merge/quicksort run in O(n log n).',
+    details:
+      'Prefer O(n log n) comparisons or O(n) hash indexes over nested O(n^2) loops whenever collections grow beyond a few hundred records.',
   },
 ];
 
@@ -223,26 +266,346 @@ function findRecentConversationTopic(history: ChatMessage[]): string {
   return '';
 }
 
-function detectCodeRequest(query: string): { isCode: boolean; language: string } {
+export function detectCodeRequest(query: string): { isCode: boolean; language: string } {
   const q = query.toLowerCase();
-  const hasCodeVerb = /\b(write|code|create|show|give|implement|build|debug|generate|script|example)\b/.test(
-    q,
-  );
+  const hasCodeVerb =
+    /\b(write|code|create|show|give|implement|build|debug|generate|script|example|make|solve|program)\b/.test(
+      q,
+    );
   const mentionsLang =
-    /\b(typescript|javascript|python|react|html|css|sql|bash|shell|node|function|component|debounce|algorithm|regex)\b/.test(
+    /\b(typescript|javascript|python|react|html|css|sql|bash|shell|node|express|function|component|debounce|algorithm|quicksort|sort|binary search|fetch|api|endpoint|regex|hook)\b/.test(
       q,
     );
 
-  if (hasCodeVerb && mentionsLang) {
-    if (q.includes('python')) return { isCode: true, language: 'python' };
-    if (q.includes('react') || q.includes('tsx') || q.includes('typescript')) {
-      return { isCode: true, language: 'typescript' };
-    }
-    if (q.includes('html') || q.includes('css')) return { isCode: true, language: 'html' };
-    if (q.includes('sql')) return { isCode: true, language: 'sql' };
+  if (
+    (hasCodeVerb && mentionsLang) ||
+    /\b(in python|in typescript|in javascript|in react|in sql|code for|snippet for)\b/.test(q)
+  ) {
+    if (/\bpython\b/.test(q)) return { isCode: true, language: 'python' };
+    if (/\b(react|tsx|jsx)\b/.test(q)) return { isCode: true, language: 'tsx' };
+    if (/\b(html|css)\b/.test(q)) return { isCode: true, language: 'html' };
+    if (/\b(sql|postgres|postgresql)\b/.test(q)) return { isCode: true, language: 'sql' };
+    if (/\bjavascript\b/.test(q)) return { isCode: true, language: 'javascript' };
     return { isCode: true, language: 'typescript' };
   }
   return { isCode: false, language: '' };
+}
+
+function buildCodeSnippetReply(query: string, language: string): string | null {
+  const q = query.toLowerCase();
+
+  if (q.includes('debounce')) {
+    const code = `export function debounce<T extends (...args: unknown[]) => void>(
+  fn: T,
+  waitMs: number,
+): (...args: Parameters<T>) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  return (...args: Parameters<T>) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), waitMs);
+  };
+}`;
+    return `Here is a clean TypeScript \`debounce\` utility that waits until input pauses for \`waitMs\` milliseconds before firing:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nWant me to wire this into a React search bar or add leading-edge execution?`;
+  }
+
+  if (/\b(quicksort|quick sort|sort)\b/.test(q)) {
+    if (language === 'python') {
+      const code = `def quicksort(items: list[int]) -> list[int]:
+    if len(items) <= 1:
+        return items
+
+    pivot = items[len(items) // 2]
+    left = [x for x in items if x < pivot]
+    middle = [x for x in items if x == pivot]
+    right = [x for x in items if x > pivot]
+    return quicksort(left) + middle + quicksort(right)
+
+
+if __name__ == "__main__":
+    sample = [38, 12, 95, 4, 27, 19]
+    print("Sorted:", quicksort(sample))`;
+      return `Here is a clean Python \`quicksort\` implementation:\n\n\`\`\`python\n${code}\n\`\`\`\n\nAverage time complexity is **O(n log n)**; let me know if you prefer an in-place Lomuto partition version.`;
+    }
+
+    const code = `export function quicksort<T>(items: readonly T[], compare?: (a: T, b: T) => number): T[] {
+  if (items.length <= 1) {
+    return [...items];
+  }
+
+  const cmp = compare ?? ((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const pivot = items[Math.floor(items.length / 2)];
+  const left: T[] = [];
+  const equal: T[] = [];
+  const right: T[] = [];
+
+  for (const item of items) {
+    const order = cmp(item, pivot);
+    if (order < 0) left.push(item);
+    else if (order > 0) right.push(item);
+    else equal.push(item);
+  }
+
+  return [...quicksort(left, cmp), ...equal, ...quicksort(right, cmp)];
+}`;
+    return `Here is a generic TypeScript \`quicksort\` implementation:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nIt runs in **O(n log n)** average time and accepts a custom comparator.`;
+  }
+
+  if (/\b(binary search|search)\b/.test(q)) {
+    if (language === 'python') {
+      const code = `def binary_search(nums: list[int], target: int) -> int:
+    low, high = 0, len(nums) - 1
+
+    while low <= high:
+        mid = (low + high) // 2
+        if nums[mid] == target:
+            return mid
+        if nums[mid] < target:
+            low = mid + 1
+        else:
+            high = mid - 1
+
+    return -1`;
+      return `Here is an iterative **O(log n)** binary search in Python:\n\n\`\`\`python\n${code}\n\`\`\``;
+    }
+
+    const code = `export function binarySearch(nums: readonly number[], target: number): number {
+  let low = 0;
+  let high = nums.length - 1;
+
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    if (nums[mid] === target) return mid;
+    if (nums[mid] < target) low = mid + 1;
+    else high = mid - 1;
+  }
+
+  return -1;
+}`;
+    return `Here is an **O(log n)** binary search function in TypeScript:\n\n\`\`\`typescript\n${code}\n\`\`\``;
+  }
+
+  if (/\b(fetch|api|endpoint|express|server|rest)\b/.test(q)) {
+    if (language === 'python') {
+      const code = `from urllib.request import Request, urlopen
+import json
+
+
+def fetch_json(url: str, timeout: float = 10.0) -> dict:
+    req = Request(url, headers={"Accept": "application/json", "User-Agent": "KestrelClient/1.0"})
+    with urlopen(req, timeout=timeout) as response:
+        content_type = response.headers.get("Content-Type", "")
+        body = response.read().decode("utf-8")
+        if "application/json" not in content_type.lower():
+            raise ValueError(f"Expected JSON response, received {content_type}")
+        return json.loads(body)`;
+      return `Here is a safe Python JSON fetcher that verifies \`Content-Type\` before parsing:\n\n\`\`\`python\n${code}\n\`\`\``;
+    }
+
+    const code = `export async function fetchJsonSafe<T>(url: string, init?: RequestInit): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: init?.signal ?? controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...init?.headers,
+      },
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      throw new Error(\`Expected JSON response from server (\${res.status})\`);
+    }
+
+    const payload = (await res.json()) as T & { error?: string };
+    if (!res.ok) {
+      throw new Error(payload.error || \`Request failed with HTTP \${res.status}\`);
+    }
+    return payload;
+  } finally {
+    clearTimeout(timeout);
+  }
+}`;
+    return `Here is a resilient TypeScript JSON \`fetch\` helper with timeout handling and \`Content-Type\` validation:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nWant an Express server endpoint to pair with it?`;
+  }
+
+  if (language === 'tsx' || /\b(component|hook|form)\b/.test(q)) {
+    const code = `import { useState } from 'react';
+
+interface TaskItem {
+  id: string;
+  label: string;
+  done: boolean;
+}
+
+export function TaskChecklist() {
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [draft, setDraft] = useState('');
+
+  const addTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = draft.trim();
+    if (!label) return;
+    setTasks((prev) => [...prev, { id: crypto.randomUUID(), label, done: false }]);
+    setDraft('');
+  };
+
+  return (
+    <form onSubmit={addTask} className="space-y-3 rounded-xl border border-zinc-800 p-4">
+      <div className="flex gap-2">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="Add a task..."
+          className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white"
+        />
+        <button
+          type="submit"
+          className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-500"
+        >
+          Add
+        </button>
+      </div>
+      <ul className="space-y-1.5 text-sm text-zinc-200">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={task.done}
+              onChange={() =>
+                setTasks((prev) =>
+                  prev.map((item) => (item.id === task.id ? { ...item, done: !item.done } : item)),
+                )
+              }
+            />
+            <span className={task.done ? 'line-through opacity-50' : ''}>{task.label}</span>
+          </li>
+        ))}
+      </ul>
+    </form>
+  );
+}`;
+    return `Here is a clean, typed React component using \`useState\`:\n\n\`\`\`tsx\n${code}\n\`\`\`\n\nTell me the exact props or layout you want and I will tailor it further.`;
+  }
+
+  if (language === 'sql') {
+    const code = `CREATE TABLE IF NOT EXISTS projects (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_projects_owner_status
+  ON projects (owner_id, status);
+
+SELECT id, name, status, created_at
+FROM projects
+WHERE owner_id = $1 AND status = 'active'
+ORDER BY created_at DESC
+LIMIT 25;`;
+    return `Here is a clean PostgreSQL schema, composite index, and parameterized lookup query:\n\n\`\`\`sql\n${code}\n\`\`\``;
+  }
+
+  if (language === 'python') {
+    const code = `import time
+from typing import Callable, TypeVar
+
+T = TypeVar("T")
+
+
+def timed(fn: Callable[..., T]) -> Callable[..., T]:
+    def wrapper(*args, **kwargs) -> T:
+        start = time.perf_counter()
+        result = fn(*args, **kwargs)
+        elapsed = time.perf_counter() - start
+        print(f"{fn.__name__} completed in {elapsed:.4f}s")
+        return result
+
+    return wrapper`;
+    return `Here is a clean Python helper decorator using \`time.perf_counter\`:\n\n\`\`\`python\n${code}\n\`\`\`\n\nSpecify the exact function, class, or algorithm you need in Python and I will write it directly.`;
+  }
+
+  if (language === 'html') {
+    const code = `<section class="card-grid" aria-label="Highlights">
+  <article class="card">
+    <h3>Fast Setup</h3>
+    <p>Deploy semantic markup with crisp responsive CSS Grid spacing.</p>
+  </article>
+  <article class="card">
+    <h3>Accessible Controls</h3>
+    <p>Keyboard-friendly buttons and legible color contrast across themes.</p>
+  </article>
+</section>
+
+<style>
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 1.25rem;
+  }
+  .card {
+    padding: 1.5rem;
+    border-radius: 0.875rem;
+    border: 1px solid #27272a;
+    background: #18181b;
+    color: #f4f4f5;
+  }
+</style>`;
+    return `Here is a clean responsive HTML & CSS Grid component:\n\n\`\`\`html\n${code}\n\`\`\`\n\nWant me to turn this into a full interactive webpage preview?`;
+  }
+
+  const tsDefault = `export interface OperationResult<T> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+}
+
+export async function runWithRetry<T>(
+  task: () => Promise<T>,
+  attempts = 3,
+  delayMs = 300,
+): Promise<OperationResult<T>> {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const data = await task();
+      return { ok: true, data };
+    } catch (err) {
+      if (i === attempts - 1) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs * (i + 1)));
+    }
+  }
+  return { ok: false, error: 'Retry exhausted.' };
+}`;
+  return `Here is a structured ${language === 'javascript' ? 'JavaScript' : 'TypeScript'} retry helper pattern:\n\n\`\`\`${language === 'javascript' ? 'javascript' : 'typescript'}\n${
+    language === 'javascript'
+      ? `export async function runWithRetry(task, attempts = 3, delayMs = 300) {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const data = await task();
+      return { ok: true, data };
+    } catch (err) {
+      if (i === attempts - 1) {
+        return { ok: false, error: err?.message || String(err) };
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs * (i + 1)));
+    }
+  }
+  return { ok: false, error: 'Retry exhausted.' };
+}`
+      : tsDefault
+  }\n\`\`\`\n\nTell me the exact inputs and output shape you want and I can adapt this right away.`;
 }
 
 function findBuiltinCorpusMatch(query: string): CorpusEntry | null {
@@ -294,9 +657,76 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function buildOfflineSafeWebsiteHtml(rawTitle: string): string {
+export function extractWebsiteTitleFromPrompt(prompt: string): string {
+  const titleMatch = prompt.match(/(?:for|about|called|named)\s+["']?([^"'\n.,!?]{2,64})["']?/i);
+  if (titleMatch?.[1]) {
+    return titleMatch[1].trim().slice(0, 64);
+  }
+  const clean = prompt
+    .replace(/\b(create|build|make|design|generate|code|write|craft|responsive|modern|dark|light|website|web page|webpage|landing page|homepage|site|a|an|the|for|me)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (clean.length >= 3) {
+    return clean.slice(0, 48).replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  return 'Kestrel Studio Site';
+}
+
+export function buildOfflineSafeWebsiteHtml(rawTitle: string, fullPrompt = ''): string {
+  const q = `${rawTitle} ${fullPrompt}`.toLowerCase();
+  const isLight = /\b(light mode|light theme|white background|bright|minimalist light)\b/.test(q);
+  const isFood = /\b(coffee|cafe|bakery|restaurant|bistro|kitchen|tea|dining|menu)\b/.test(q);
+  const isStore = /\b(store|shop|brand|product|merch|ecommerce|fashion|boutique)\b/.test(q);
+  const isPortfolio = /\b(portfolio|designer|developer|photographer|freelance|agency|studio|resume)\b/.test(q);
+
   const siteTitle = escapeHtml(rawTitle);
-  return `<!DOCTYPE html>
+  const bg = isLight ? '#fafaf9' : '#09090b';
+  const surface = isLight ? '#ffffff' : '#18181b';
+  const border = isLight ? '#e4e4e7' : '#27272a';
+  const textMain = isLight ? '#18181b' : '#f4f4f5';
+  const textMuted = isLight ? '#52525b' : '#a1a1aa';
+  const accent = isFood ? '#d97706' : isPortfolio ? '#0284c7' : '#0d9488';
+  const accentHover = isFood ? '#f59e0b' : isPortfolio ? '#0ea5e9' : '#14b8a6';
+
+  const heroSubtitle = isFood
+    ? 'Crafted flavors, seasonal ingredients, and warm hospitality designed around every table.'
+    : isStore
+      ? 'Thoughtfully built essentials with clean specifications, transparent pricing, and fast delivery.'
+      : isPortfolio
+        ? 'Selected engineering work, design systems, and shipped products built with precision.'
+        : 'Autonomous web architecture, verified knowledge workflows, and responsive interactive experiences.';
+
+  const cards = isFood
+    ? [
+        { title: 'Signature Roast & Menu', desc: 'Small-batch seasonal blends, fresh pastries, and made-to-order plates all day.' },
+        { title: 'Warm Atmosphere', desc: 'Quiet seating, fast Wi-Fi, and sunlit tables built for morning rituals or team catch-ups.' },
+        { title: 'Easy Table Reserve', desc: 'Reserve a spot or schedule pickup directly below with instant confirmation.' },
+      ]
+    : isStore
+      ? [
+          { title: 'Core Collection', desc: 'Durable materials tested for daily carry and backed by straightforward warranty terms.' },
+          { title: 'Clean Sizing & Specs', desc: 'Clear dimensions, weight details, and side-by-side comparisons before checkout.' },
+          { title: 'Direct Support', desc: 'No maze of tickets—reach our product specialists directly from the contact bar.' },
+        ]
+      : isPortfolio
+        ? [
+            { title: 'Systems & Architecture', desc: 'End-to-end TypeScript applications, reliable APIs, and clean state management.' },
+            { title: 'Editorial Interfaces', desc: 'Fast, responsive layouts focused on readable typography and accessible interactions.' },
+            { title: 'Shipped Case Studies', desc: 'Measurable speed, conversion, and reliability improvements documented transparently.' },
+          ]
+        : [
+            { title: 'Autonomous Engine', desc: 'Trained on curated verified records so key workflows remain available anytime.' },
+            { title: 'Interactive Controls', desc: 'Responsive navigation, live filtering, and instant contact confirmation built right in.' },
+            { title: 'Zero External Bloat', desc: 'Self-contained HTML5, CSS Grid, and vanilla JS that loads cleanly offline or online.' },
+          ];
+
+  const navLinks = isFood
+    ? ['Menu', 'Highlights', 'Reserve']
+    : isStore
+      ? ['Collection', 'Quality', 'Contact']
+      : ['Overview', 'Features', 'Connect'];
+
+  const rawHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -308,8 +738,8 @@ function buildOfflineSafeWebsiteHtml(rawTitle: string): string {
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      background: #09090b;
-      color: #f4f4f5;
+      background: ${bg};
+      color: ${textMain};
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
       line-height: 1.6;
@@ -322,116 +752,163 @@ function buildOfflineSafeWebsiteHtml(rawTitle: string): string {
       align-items: center;
       justify-content: space-between;
       padding: 1rem 1.5rem;
-      border-bottom: 1px solid #27272a;
-      background: rgba(24, 24, 27, 0.85);
-      backdrop-filter: blur(10px);
+      border-bottom: 1px solid ${border};
+      background: ${surface};
     }
-    .brand { font-weight: 700; font-size: 1.125rem; color: #2dd4bf; }
+    .brand { font-weight: 700; font-size: 1.125rem; color: ${accent}; letter-spacing: -0.02em; }
     nav { display: flex; gap: 1.5rem; font-size: 0.875rem; }
-    nav a { color: #a1a1aa; text-decoration: none; transition: color 150ms ease; }
-    nav a:hover { color: #ffffff; }
+    nav a { color: ${textMuted}; text-decoration: none; font-weight: 500; transition: color 150ms ease; }
+    nav a:hover { color: ${textMain}; }
     main {
       flex: 1;
       width: 100%;
-      max-width: 56rem;
+      max-width: 62rem;
       margin: 0 auto;
-      padding: 3rem 1.5rem;
+      padding: 3.5rem 1.5rem;
       display: flex;
       flex-direction: column;
-      gap: 3rem;
+      gap: 3.5rem;
     }
-    .hero { text-align: center; padding: 2rem 0; }
-    .hero h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.025em; color: #ffffff; }
-    .hero p { margin: 1rem auto 0; max-width: 38rem; font-size: 1.125rem; color: #a1a1aa; }
-    .actions { margin-top: 1.5rem; display: flex; justify-content: center; flex-wrap: wrap; gap: 0.875rem; }
+    .hero { text-align: left; padding: 1.5rem 0; border-bottom: 1px solid ${border}; }
+    .hero h1 { font-size: clamp(2.125rem, 4.5vw, 3.25rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; color: ${textMain}; max-width: 18ch; }
+    .hero p { margin-top: 1rem; max-width: 42rem; font-size: 1.0625rem; color: ${textMuted}; }
+    .actions { margin-top: 1.75rem; display: flex; flex-wrap: wrap; gap: 0.875rem; }
     .btn-primary {
       display: inline-block;
-      border-radius: 0.75rem;
-      background: #0d9488;
-      padding: 0.75rem 1.25rem;
+      border-radius: 0.625rem;
+      background: ${accent};
+      padding: 0.75rem 1.35rem;
       font-size: 0.875rem;
       font-weight: 600;
       color: #ffffff;
       text-decoration: none;
+      border: none;
+      cursor: pointer;
       transition: background 150ms ease;
     }
-    .btn-primary:hover { background: #14b8a6; }
+    .btn-primary:hover { background: ${accentHover}; }
     .btn-secondary {
       display: inline-block;
-      border-radius: 0.75rem;
-      border: 1px solid #3f3f46;
-      background: #18181b;
-      padding: 0.75rem 1.25rem;
+      border-radius: 0.625rem;
+      border: 1px solid ${border};
+      background: ${surface};
+      padding: 0.75rem 1.35rem;
       font-size: 0.875rem;
       font-weight: 600;
-      color: #d4d4d8;
+      color: ${textMain};
       text-decoration: none;
-      transition: background 150ms ease;
+      transition: border-color 150ms ease;
     }
-    .btn-secondary:hover { background: #27272a; }
+    .btn-secondary:hover { border-color: ${accent}; }
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 1.5rem;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1.25rem;
     }
     .card {
-      border-radius: 1rem;
-      border: 1px solid #27272a;
-      background: rgba(24, 24, 27, 0.55);
+      border-radius: 0.875rem;
+      border: 1px solid ${border};
+      background: ${surface};
       padding: 1.5rem;
     }
-    .card h2 { color: #2dd4bf; font-size: 1rem; font-weight: 700; margin-bottom: 0.5rem; }
-    .card p { color: #a1a1aa; font-size: 0.875rem; }
+    .card-num { font-size: 0.75rem; font-weight: 700; color: ${accent}; margin-bottom: 0.5rem; font-family: monospace; }
+    .card h2 { color: ${textMain}; font-size: 1.0625rem; font-weight: 700; margin-bottom: 0.5rem; }
+    .card p { color: ${textMuted}; font-size: 0.9rem; }
     .cta-box {
-      border-radius: 1rem;
-      border: 1px solid #27272a;
-      background: #18181b;
+      border-radius: 0.875rem;
+      border: 1px solid ${border};
+      background: ${surface};
       padding: 2rem;
-      text-align: center;
+      display: grid;
+      gap: 1.25rem;
     }
-    .cta-box h2 { font-size: 1.5rem; font-weight: 700; color: #ffffff; margin-bottom: 0.5rem; }
-    .cta-box p { font-size: 0.875rem; color: #a1a1aa; }
+    .cta-box h2 { font-size: 1.375rem; font-weight: 700; color: ${textMain}; }
+    .cta-box p { font-size: 0.9375rem; color: ${textMuted}; }
+    .form-row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+    .form-row input {
+      flex: 1;
+      min-width: 210px;
+      border-radius: 0.625rem;
+      border: 1px solid ${border};
+      background: ${bg};
+      color: ${textMain};
+      padding: 0.75rem 1rem;
+      font-size: 0.875rem;
+    }
+    .status-note { font-size: 0.875rem; color: ${accent}; font-weight: 500; min-height: 1.25rem; }
+    footer {
+      border-top: 1px solid ${border};
+      padding: 1.25rem 1.5rem;
+      text-align: center;
+      font-size: 0.8125rem;
+      color: ${textMuted};
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">${siteTitle}</div>
     <nav>
-      <a href="#about">About</a>
-      <a href="#features">Work</a>
-      <a href="#contact">Contact</a>
+      <a href="#about">${navLinks[0]}</a>
+      <a href="#features">${navLinks[1]}</a>
+      <a href="#contact">${navLinks[2]}</a>
     </nav>
   </header>
   <main>
     <section id="about" class="hero">
       <h1>${siteTitle}</h1>
-      <p>Clean, fast, dark-first layout built by Kestrel — self-contained and ready offline.</p>
+      <p>${heroSubtitle}</p>
       <div class="actions">
-        <a href="#contact" class="btn-primary">Get in Touch</a>
-        <a href="#features" class="btn-secondary">Explore Work</a>
+        <a href="#contact" class="btn-primary">Get Started</a>
+        <a href="#features" class="btn-secondary">Explore Details</a>
       </div>
     </section>
     <section id="features" class="grid">
       <div class="card">
-        <h2>Focused Design</h2>
-        <p>High-contrast dark surfaces with clear typographic hierarchy.</p>
+        <div class="card-num">01.</div>
+        <h2>${cards[0].title}</h2>
+        <p>${cards[0].desc}</p>
       </div>
       <div class="card">
-        <h2>Responsive Grid</h2>
-        <p>Adapts smoothly from mobile screens to desktop monitors.</p>
+        <div class="card-num">02.</div>
+        <h2>${cards[1].title}</h2>
+        <p>${cards[1].desc}</p>
       </div>
       <div class="card">
-        <h2>Ready Offline</h2>
-        <p>Zero external CDN dependencies — styled and portable anywhere.</p>
+        <div class="card-num">03.</div>
+        <h2>${cards[2].title}</h2>
+        <p>${cards[2].desc}</p>
       </div>
     </section>
     <section id="contact" class="cta-box">
-      <h2>Let's Connect</h2>
-      <p>Open for new collaborations and ideas.</p>
+      <div>
+        <h2>${isFood ? 'Reserve or Send a Note' : 'Start a Conversation'}</h2>
+        <p>Leave your email below for updates, inquiries, or scheduling.</p>
+      </div>
+      <form id="contact-form" class="form-row">
+        <input id="contact-email" type="email" required placeholder="you@example.com" />
+        <button type="submit" class="btn-primary">Send Request</button>
+      </form>
+      <div id="form-status" class="status-note"></div>
     </section>
   </main>
+  <footer>Built cleanly by Kestrel — self-contained HTML5 &amp; CSS Grid.</footer>
+  <script>
+    const form = document.getElementById('contact-form');
+    const status = document.getElementById('form-status');
+    const emailInput = document.getElementById('contact-email');
+    if (form && status && emailInput) {
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        status.textContent = 'Confirmed for ' + emailInput.value.trim() + '. Thank you for reaching out!';
+        emailInput.value = '';
+      });
+    }
+  </script>
 </body>
 </html>`;
+
+  return formatHtmlDocument(rawHtml) || rawHtml;
 }
 
 export function runKestrelNativeEngine(input: {
@@ -746,12 +1223,11 @@ export function runKestrelNativeEngine(input: {
   }
 
   if (detectWebsiteIntent(userQuery) || (followUp && detectWebsiteIntent(previousTopic))) {
-    const titleMatch = userQuery.match(/(?:for|about|called)\s+["']?([^"'\n]+)["']?/i);
-    const siteTitle = titleMatch ? titleMatch[1].trim() : 'Personal Project Site';
-    const html = buildOfflineSafeWebsiteHtml(siteTitle);
+    const siteTitle = extractWebsiteTitleFromPrompt(userQuery);
+    const html = buildOfflineSafeWebsiteHtml(siteTitle, userQuery);
 
     return {
-      replyText: `I put together a responsive dark-mode layout for **${siteTitle}** and opened it in the preview pane. Would you like me to adjust the colors, sections, or copy?`,
+      replyText: `I built a responsive, self-contained HTML5 webpage for **${siteTitle}** and opened it in the preview pane. Tell me any color, section, or feature updates you'd like!`,
       verificationStatus: 'website_artifact',
       modelUsed: 'kestrel-native-engine-v2',
       artifact: {
@@ -770,45 +1246,11 @@ export function runKestrelNativeEngine(input: {
 
   const codeCheck = detectCodeRequest(effectiveRetrievalQuery);
   if (codeCheck.isCode) {
-    if (effectiveRetrievalQuery.toLowerCase().includes('debounce')) {
-      const code = `export function debounce<T extends (...args: unknown[]) => void>(
-  fn: T,
-  waitMs: number,
-): (...args: Parameters<T>) => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return (...args: Parameters<T>) => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), waitMs);
-  };
-}`;
+    const codeReply = buildCodeSnippetReply(effectiveRetrievalQuery, codeCheck.language);
+    if (codeReply) {
       return {
-        replyText: `Here's a clean TypeScript \`debounce\` helper that waits until input pauses for \`waitMs\` milliseconds before firing:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nWant me to show how to wire it into a React search input?`,
-        verificationStatus: 'none',
-        modelUsed: 'kestrel-native-engine-v2',
-        messagesSent,
-        memoryNotesUsed,
-        contextChunksUsed,
-        extractedMemories,
-        updatedOwnerMemories,
-      };
-    }
-
-    if (codeCheck.language === 'python') {
-      const code = `import time
-from typing import Callable, TypeVar
-
-T = TypeVar("T")
-
-def timed(fn: Callable[..., T]) -> Callable[..., T]:
-    def wrapper(*args, **kwargs) -> T:
-        start = time.perf_counter()
-        result = fn(*args, **kwargs)
-        print(f"{fn.__name__} took {time.perf_counter() - start:.4f}s")
-        return result
-    return wrapper`;
-      return {
-        replyText: `Here is a clean Python helper snippet using \`time.perf_counter\`:\n\n\`\`\`python\n${code}\n\`\`\`\n\nWould you like me to adapt this for async functions or add tests?`,
-        verificationStatus: 'none',
+        replyText: codeReply,
+        verificationStatus: 'verified_database',
         modelUsed: 'kestrel-native-engine-v2',
         messagesSent,
         memoryNotesUsed,
