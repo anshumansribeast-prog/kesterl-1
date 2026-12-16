@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ArrowRight,
   BrainCircuit,
+  Check,
   Code2,
   Database,
   Eye,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import heroStudioImage from '../assets/images/kestrel_studio_hero_1797347935977.jpg';
 import type { AuthStatusResponse } from '../types/assistant';
+import { KESTREL_SUBSCRIPTION_PLANS } from '../utils/subscriptionPlans';
 import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'login' | 'register' | 'admin';
@@ -276,6 +278,12 @@ export function AuthView({
               className="whitespace-nowrap shrink-0 transition-colors hover:text-zinc-950 dark:hover:text-zinc-100"
             >
               Benefits
+            </a>
+            <a
+              href="#pricing"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-zinc-950 dark:hover:text-zinc-100"
+            >
+              Plans ($1 / $4)
             </a>
             <a
               href="#capabilities"
@@ -935,6 +943,97 @@ export function AuthView({
                   </article>
                 );
               })}
+            </div>
+          </div>
+        </section>
+
+        <section
+          id="pricing"
+          className="border-b border-zinc-200/80 py-14 dark:border-zinc-800/80"
+        >
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div className="max-w-2xl space-y-2">
+              <p className="text-xs font-semibold tracking-[0.18em] text-teal-700 uppercase dark:text-teal-400">
+                Simple Transparent Plans
+              </p>
+              <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-950 sm:text-3xl dark:text-zinc-50 [text-wrap:balance]">
+                Free unlimited chat, Pro ($1/mo), or Max ($4/mo) multi-agent studio.
+              </h2>
+            </div>
+
+            <div className="mt-9 grid grid-cols-1 gap-5 md:grid-cols-3">
+              {KESTREL_SUBSCRIPTION_PLANS.map((plan) => (
+                <article
+                  key={plan.id}
+                  className={`flex flex-col justify-between rounded-2xl border p-6 transition-colors ${
+                    plan.recommended
+                      ? 'border-teal-600 bg-white dark:border-teal-500 dark:bg-zinc-900'
+                      : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-display text-base font-bold text-zinc-950 dark:text-zinc-50">
+                        {plan.name}
+                      </span>
+                      <span className="font-mono text-zinc-500 tabular-nums dark:text-zinc-400">
+                        {plan.recommended
+                          ? 'Most Popular'
+                          : `${plan.maxConcurrentAgents} agents max`}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex items-baseline gap-1.5">
+                      <span className="font-display text-4xl font-bold tracking-tight text-zinc-950 tabular-nums dark:text-zinc-50">
+                        ${plan.priceMonthlyUsd}
+                      </span>
+                      <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                        / month
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-xs font-medium text-teal-700 dark:text-teal-400">
+                      {plan.tagline}
+                    </p>
+
+                    <ul className="mt-5 space-y-2.5 border-t border-zinc-200 pt-4 text-xs text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2">
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-6 pt-2">
+                    {plan.id === 'free' && onFreeChat ? (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={handleFreeChatClick}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-xs font-semibold text-zinc-900 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-800"
+                      >
+                        <span>Start Free Chat ($0)</span>
+                      </button>
+                    ) : (
+                      <a
+                        href="#auth-card"
+                        onClick={() => switchMode('register')}
+                        className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors ${
+                          plan.id === 'pro'
+                            ? 'bg-teal-700 text-white hover:bg-teal-600'
+                            : 'bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200'
+                        }`}
+                      >
+                        <span>
+                          Get {plan.name} (${plan.priceMonthlyUsd}/mo)
+                        </span>
+                      </a>
+                    )}
+                  </div>
+                </article>
+              ))}
             </div>
           </div>
         </section>

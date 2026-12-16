@@ -1,0 +1,363 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Database, Globe, ShieldCheck, Sparkles, Volume2 } from 'lucide-react';
+import type {
+  EvaluationMetricSummary,
+  ImprovementProposal,
+  LanguageCode,
+  LanguageDefinition,
+  SubscriptionLedgerEntry,
+  SubscriptionTierId,
+  UserKestrelPreferences,
+  UserSubscription,
+} from '../types/assistant';
+import { safeParseJsonResponse } from '../utils/kestrelApi';
+import { PlansGrid } from './PlansModal';
+
+interface SettingsViewProps {
+  authFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  onSelectPlan: (planId: SubscriptionTierId) => Promise<void>;
+  onPreferencesUpdated?: (prefs: UserKestrelPreferences) => void;
+}
+
+export function SettingsView({
+  authFetch,
+  onSelectPlan,
+  onPreferencesUpdated,
+}: SettingsViewProps) {
+  const [prefs, setPrefs] = useState<UserKestrelPreferences | null>(null);
+  const [languages, setLanguages] = useState<LanguageDefinition[]>([]);
+  const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const [ledger, setLedger] = useState<SubscriptionLedgerEntry[]>([]);
+  const [dbInfo, setDbInfo] = useState<{
+    engine: string;
+    migrationVersion: number;
+    tables: Record<string, number>;
+  } | null>(null);
+  const [evaluation, setEvaluation] = useState<EvaluationMetricSummary | null>(null);
+  const [proposals, setProposals] = useState<ImprovementProposal[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadSettings = useCallback(async () => {
+    const res = await authFetch('/api/settings/kestrel');
+    if (res.ok) {
+      const data = await safeParseJsonResponse<{
+        preferences: UserKestrelPreferences;
+        languages: LanguageDefinition[];
+        subscription: UserSubscription;
+        ledger: SubscriptionLedgerEntry[];
+        database: { engine: string; migrationVersion: number; tables: Record<string, number> };
+        evaluation: EvaluationMetricSummary;
+        proposals: ImprovementProposal[];
+      }>(res);
+      setPrefs(data.preferences);
+      setLanguages(data.languages || []);
+      setSubscription(data.subscription);
+      setLedger(data.ledger || []);
+      setDbInfo(data.database);
+      setEvaluation(data.evaluation);
+      setProposals(data.proposals || []);
+    }
+  }, [authFetch]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const updatePref = async (
+    patch: Partial<Omit<UserKestrelPreferences, 'userId' | 'updatedAt'>>,
+  ) => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const res = await authFetch('/api/settings/kestrel', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setPrefs(data.preferences);
+        onPreferencesUpdated?.(data.preferences);
+        setNotice('Saved Kestrel preferences to SQLite database.');
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePlanChange = async (planId: SubscriptionTierId) => {
+    await onSelectPlan(planId);
+    await loadSettings();
+    setNotice(`Subscription plan updated cleanly.`);
+  };
+
+  const handleRunEval = async () => {
+    const res = await authFetch('/api/evaluations/run', { method: 'POST' });
+    if (res.ok) {
+      const data = await res.json();
+      setEvaluation(data.evaluation);
+      setProposals(data.proposals || []);
+      setNotice('Completed controlled self-evaluation audit.');
+    }
+  };
+
+  const handleReviewProposal = async (
+    id: string,
+    decision: 'accepted' | 'dismissed',
+  ) => {
+    const res = await authFetch(`/api/evaluations/proposals/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setProposals(data.proposals || []);
+    }
+  };
+
+  return (
+    <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
+      <div className="mx-auto max-w-6xl space-y-8">
+        <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+            Settings, Plans &amp; Governance
+          </h1>
+          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+            Manage subscription plans ($0 Free / $1 Pro / $4 Max), 20-language intelligence, voice output, safety approvals, and SQLite health.
+          </p>
+        </div>
+
+        {notice && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+            <Check className="h-4 w-4 shrink-0" />
+            <span>{notice}</span>
+          </div>
+        )}
+
+        {/* Subscription Plans Section */}
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-zinc-950 dark:text-zinc-50">
+                Kestrel Subscription Plans ($0 Free · $1 Pro · $4 Max)
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Current active tier:{' '}
+                <span className="font-semibold text-teal-700 dark:text-teal-400">
+                  {subscription?.planName ?? 'Free'} (${subscription?.priceMonthlyUsd ?? 0}/mo)
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <PlansGrid
+            currentPlanId={subscription?.planId ?? 'free'}
+            subscription={subscription ?? undefined}
+            ledger={ledger}
+            onSelectPlan={handlePlanChange}
+          />
+        </section>
+
+        {/* Multilingual, Voice & Safety Settings */}
+        {prefs && (
+          <section className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 space-y-4 dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="flex items-center gap-2">
+                <Globe className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                <h3 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                  Multilingual Intelligence (20 Languages)
+                </h3>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Preferred Response Language
+                </label>
+                <select
+                  disabled={saving}
+                  value={prefs.preferredLanguage}
+                  onChange={(e) =>
+                    updatePref({ preferredLanguage: e.target.value as LanguageCode })
+                  }
+                  className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                >
+                  <option value="auto">Auto-Detect (Supports Hinglish &amp; Code-Switching)</option>
+                  {languages.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.name} — {lang.nativeName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-zinc-700 dark:text-zinc-300">
+                  Automatic Language &amp; Hinglish Detection
+                </span>
+                <input
+                  type="checkbox"
+                  checked={prefs.autoDetectLanguage}
+                  onChange={(e) =>
+                    updatePref({ autoDetectLanguage: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-teal-700"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-3 text-xs">
+                <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
+                  <Volume2 className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>Auto-Speak Assistant Replies (Web Speech TTS)</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={prefs.voiceOutputEnabled}
+                  onChange={(e) =>
+                    updatePref({ voiceOutputEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-teal-700"
+                />
+              </label>
+            </div>
+
+            <div className="rounded-2xl border border-zinc-200 bg-white p-5 space-y-4 dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                <h3 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                  Safety Gate &amp; SQLite Diagnostics
+                </h3>
+              </div>
+
+              <label className="flex items-center justify-between gap-3 text-xs">
+                <span className="text-zinc-700 dark:text-zinc-300">
+                  Require Human Approval for Sensitive DB / Production Mutations
+                </span>
+                <input
+                  type="checkbox"
+                  checked={prefs.requireApprovalForSensitiveTools}
+                  onChange={(e) =>
+                    updatePref({
+                      requireApprovalForSensitiveTools: e.target.checked,
+                    })
+                  }
+                  className="h-4 w-4 accent-teal-700"
+                />
+              </label>
+
+              {dbInfo && (
+                <div className="rounded-xl border border-zinc-100 bg-zinc-50 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950">
+                  <div className="flex items-center gap-1.5 font-medium text-zinc-900 dark:text-zinc-100">
+                    <Database className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                    <span>
+                      {dbInfo.engine} · Migration v{dbInfo.migrationVersion}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] text-zinc-500 tabular-nums">
+                    {Object.entries(dbInfo.tables).map(([table, count]) => (
+                      <div key={table} className="flex justify-between">
+                        <span>{table}</span>
+                        <span className="text-zinc-800 dark:text-zinc-200">{count}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Self-Evaluation & Reviewable Improvements */}
+        <section className="rounded-2xl border border-zinc-200 bg-white p-5 space-y-4 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <h3 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                Self-Evaluation &amp; Reviewable Improvements
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleRunEval}
+              className="rounded-xl bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              Run Benchmark Audit
+            </button>
+          </div>
+
+          {evaluation && (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+              <div className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
+                <div className="text-zinc-400">Evaluated Runs</div>
+                <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+                  {evaluation.totalRuns}
+                </div>
+              </div>
+              <div className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
+                <div className="text-zinc-400">Success Rate</div>
+                <div className="mt-0.5 font-mono text-lg font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                  {evaluation.successRate}%
+                </div>
+              </div>
+              <div className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
+                <div className="text-zinc-400">Helpful Ratings</div>
+                <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+                  {evaluation.positiveFeedbackCount}
+                </div>
+              </div>
+              <div className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
+                <div className="text-zinc-400">Needs Review</div>
+                <div className="mt-0.5 font-mono text-lg font-bold tabular-nums">
+                  {evaluation.negativeFeedbackCount}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {proposals.length > 0 && (
+            <div className="divide-y divide-zinc-100 border-t border-zinc-100 pt-2 text-xs dark:divide-zinc-800 dark:border-zinc-800">
+              {proposals.slice(0, 6).map((prop) => (
+                <div
+                  key={prop.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                >
+                  <div>
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      {prop.category}:
+                    </span>{' '}
+                    <span className="text-zinc-600 dark:text-zinc-300">
+                      {prop.recommendation}
+                    </span>
+                  </div>
+                  {prop.status === 'pending_review' ? (
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleReviewProposal(prop.id, 'accepted')}
+                        className="rounded-lg bg-teal-700 px-2.5 py-1 text-[11px] font-medium text-white"
+                      >
+                        Approve Change
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReviewProposal(prop.id, 'dismissed')}
+                        className="rounded-lg border border-zinc-200 px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:text-zinc-300"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="font-mono text-[11px] text-zinc-400">
+                      {prop.status}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

@@ -1,4 +1,4 @@
-import { Menu, Moon, Plus, Sun } from 'lucide-react';
+import { CreditCard, Menu, Moon, Plus, Sun } from 'lucide-react';
 import type { WorkspaceView } from './Sidebar';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -6,30 +6,43 @@ interface TopBarProps {
   isAdmin: boolean;
   activeView: WorkspaceView;
   activeConversationTitle: string;
+  currentPlanName?: string;
+  currentPlanPriceUsd?: number;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenMobileMenu: () => void;
   onPrimaryAction: () => void;
+  onOpenPlansModal?: () => void;
 }
 
 export function TopBar({
   isAdmin,
   activeView,
   activeConversationTitle,
+  currentPlanName = 'Free',
+  currentPlanPriceUsd = 0,
   darkMode,
   onToggleDarkMode,
   onOpenMobileMenu,
   onPrimaryAction,
+  onOpenPlansModal,
 }: TopBarProps) {
   const viewBreadcrumbs: Record<WorkspaceView, string> = {
     chat: `Chat / ${activeConversationTitle}`,
+    agents: 'Agent Centre · 28+ Specialists',
+    tasks: 'Task Centre · Execution DAG',
+    knowledge: 'Knowledge Graph & Memory',
+    models: 'Model Intelligence Router',
+    projects: 'Projects & Technical Specs',
+    activity: 'Activity & Approval Gate',
     memory: 'Memory Notes',
     audits: 'Website Audits',
     greetings: 'Training & Facts',
+    settings: 'Settings & Subscription Plans',
   };
 
-  const effectiveView: WorkspaceView =
-    isAdmin || activeView === 'memory' ? activeView : 'chat';
+  const adminOnly = activeView === 'audits' || activeView === 'greetings';
+  const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'chat' : activeView;
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-zinc-200 bg-white px-4 dark:border-zinc-800 dark:bg-zinc-900 md:px-6">
@@ -48,6 +61,19 @@ export function TopBar({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        {onOpenPlansModal && (
+          <button
+            type="button"
+            onClick={onOpenPlansModal}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 transition-colors hover:border-teal-600/50 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200 dark:hover:border-teal-500/50 dark:hover:bg-zinc-800 whitespace-nowrap shrink-0"
+          >
+            <CreditCard className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+            <span>
+              {currentPlanName} · ${currentPlanPriceUsd}/mo
+            </span>
+          </button>
+        )}
+
         <PWAInstallButton />
 
         <button

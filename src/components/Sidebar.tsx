@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
+  Bot,
   Brain,
+  Cpu,
+  CreditCard,
+  FolderGit2,
   Globe,
   KeyRound,
+  ListTodo,
   LogOut,
   MessageSquare,
+  Network,
   Plus,
+  Settings,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -14,7 +22,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AuthUser, Conversation, WorkspaceView } from '../types/assistant';
+import type {
+  AuthUser,
+  Conversation,
+  SubscriptionTierId,
+  WorkspaceView,
+} from '../types/assistant';
 import { pathForView } from '../utils/routes';
 
 export type { WorkspaceView };
@@ -30,11 +43,17 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onSignOut: () => void;
   onOpenAdminAccess: (openedFromSignOut?: boolean) => void;
+  onOpenPlansModal?: () => void;
+  currentPlanId?: SubscriptionTierId;
+  currentPlanName?: string;
+  currentPlanPriceUsd?: number;
   adminCount?: number;
   memoryNoteCount?: number;
   projectCount?: number;
   greetingCount?: number;
   factCount?: number;
+  pendingApprovalsCount?: number;
+  activeAgentsCount?: number;
   isTrainingRunning?: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -51,11 +70,17 @@ export function Sidebar({
   onDeleteConversation,
   onSignOut,
   onOpenAdminAccess,
+  onOpenPlansModal,
+  currentPlanId = 'free',
+  currentPlanName = 'Free',
+  currentPlanPriceUsd = 0,
   adminCount,
   memoryNoteCount = 0,
   projectCount = 0,
   greetingCount = 0,
   factCount = 0,
+  pendingApprovalsCount = 0,
+  activeAgentsCount = 0,
   isTrainingRunning = false,
   mobileOpen,
   onCloseMobile,
@@ -83,6 +108,23 @@ export function Sidebar({
   }[] = [
     { id: 'chat', label: 'Assistant Chat', icon: MessageSquare },
     {
+      id: 'agents',
+      label: 'Agent Centre',
+      icon: Bot,
+      meta: activeAgentsCount > 0 ? String(activeAgentsCount) : '28+',
+    },
+    { id: 'tasks', label: 'Task Centre', icon: ListTodo },
+    { id: 'knowledge', label: 'Knowledge Graph', icon: Network },
+    { id: 'models', label: 'Model Centre', icon: Cpu },
+    { id: 'projects', label: 'Projects', icon: FolderGit2 },
+    {
+      id: 'activity',
+      label: 'Activity',
+      icon: ShieldAlert,
+      meta:
+        pendingApprovalsCount > 0 ? String(pendingApprovalsCount) : undefined,
+    },
+    {
       id: 'memory',
       label: 'Memory Notes',
       icon: Brain,
@@ -105,6 +147,7 @@ export function Sidebar({
           },
         ]
       : []),
+    { id: 'settings', label: 'Settings & Plans', icon: Settings },
   ];
 
   const content = (
@@ -131,7 +174,7 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="p-3">
+      <div className="p-3 space-y-2">
         <button
           type="button"
           onClick={() => {
@@ -143,9 +186,34 @@ export function Sidebar({
           <Plus className="h-4 w-4 shrink-0" />
           <span>New Chat</span>
         </button>
+
+        {onOpenPlansModal && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenPlansModal();
+              onCloseMobile();
+            }}
+            className="flex w-full items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs transition-colors hover:border-teal-600/50 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-teal-500/50 dark:hover:bg-zinc-800/70"
+          >
+            <span className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
+              <CreditCard className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+              <span>{currentPlanName} Plan</span>
+              <span className="font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                ${currentPlanPriceUsd}/mo
+              </span>
+            </span>
+            <span className="font-semibold text-teal-700 dark:text-teal-400">
+              {currentPlanId === 'max' ? 'Active' : 'Upgrade'}
+            </span>
+          </button>
+        )}
       </div>
 
-      <nav className="space-y-0.5 px-2.5" aria-label="Workspace sections">
+      <nav
+        className="space-y-0.5 overflow-y-auto px-2.5"
+        aria-label="Workspace sections"
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeView === item.id;
@@ -157,7 +225,7 @@ export function Sidebar({
                 onSelectView?.(item.id);
                 onCloseMobile();
               }}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-sm transition-all ${
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-sm transition-all ${
                 isActive
                   ? 'bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-50'
                   : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'

@@ -2,9 +2,16 @@ import type { WorkspaceView } from '../types/assistant';
 
 export const VIEW_PATHS: Record<WorkspaceView, string> = {
   chat: '/chat',
+  agents: '/agents',
+  tasks: '/tasks',
+  knowledge: '/knowledge',
+  models: '/models',
+  projects: '/projects',
+  activity: '/activity',
   memory: '/memory',
   audits: '/audits',
   greetings: '/greetings',
+  settings: '/settings',
 };
 
 export const AUTH_PATH = '/auth';
@@ -24,7 +31,14 @@ export function resolveViewFromPathname(
   isAdmin: boolean,
 ): WorkspaceView {
   const normalized = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (normalized === '/agents') return 'agents';
+  if (normalized === '/tasks') return 'tasks';
+  if (normalized === '/knowledge') return 'knowledge';
+  if (normalized === '/models') return 'models';
+  if (normalized === '/projects') return 'projects';
+  if (normalized === '/activity') return 'activity';
   if (normalized === '/memory') return 'memory';
+  if (normalized === '/settings') return 'settings';
   if (normalized === '/audits') return isAdmin ? 'audits' : 'chat';
   if (normalized === '/greetings') return isAdmin ? 'greetings' : 'chat';
   return 'chat';
@@ -51,9 +65,16 @@ export function normalizeLegacyPathnameToHash(
   if (
     trimmed === '/chat' ||
     /^\/chat\/[^/]+$/i.test(trimmed) ||
+    trimmed === '/agents' ||
+    trimmed === '/tasks' ||
+    trimmed === '/knowledge' ||
+    trimmed === '/models' ||
+    trimmed === '/projects' ||
+    trimmed === '/activity' ||
     trimmed === '/memory' ||
     trimmed === '/audits' ||
     trimmed === '/greetings' ||
+    trimmed === '/settings' ||
     trimmed === '/auth' ||
     trimmed === '/login'
   ) {

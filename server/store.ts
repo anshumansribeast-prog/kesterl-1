@@ -36,6 +36,12 @@ import {
   hashPassword,
   verifyPassword,
 } from './auth.ts';
+import {
+  getUserPreferences,
+  getUserSubscription,
+  listAgentInstances,
+  listApprovalRequests,
+} from './sqliteDb.ts';
 import { createDefaultProjectProfiles } from './websiteAuditor.ts';
 
 export interface UserRecord {
@@ -490,9 +496,20 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
   const publicFacts = store.verifiedFacts.slice(0, 200).map(stripEmbeddingsFromFact);
   const publicGreetings = store.greetingQuotes.slice(0, 60);
 
+  const subscription = getUserSubscription(user.id);
+  const preferences = getUserPreferences(user.id);
+  const pendingApprovalsCount = listApprovalRequests(user.id).filter(
+    (a) => a.status === 'pending',
+  ).length;
+  const activeAgentsCount = listAgentInstances(user.id, 40).length;
+  const enrichedUser: AuthUser = {
+    ...user,
+    subscription,
+  };
+
   if (user.role === 'admin') {
     return {
-      user,
+      user: enrichedUser,
       conversations: userConversations,
       memoryNotes: userMemoryNotes,
       greetingQuotes: publicGreetings,
@@ -503,6 +520,10 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
         recentLogs: store.trainingState.recentLogs.slice(0, 30),
       },
       adminCount: getAdminAccessOverview().totalAdminsCount,
+      subscription,
+      preferences,
+      pendingApprovalsCount,
+      activeAgentsCount,
     };
   }
 
@@ -511,11 +532,15 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
   );
 
   return {
-    user,
+    user: enrichedUser,
     conversations: userConversations,
     memoryNotes: userMemoryNotes,
     greetingQuotes: publicGreetings,
     verifiedFacts: publicFacts,
+    subscription,
+    preferences,
+    pendingApprovalsCount,
+    activeAgentsCount,
     ...(latestReq ? { userAccessRequest: latestReq } : {}),
   };
 }

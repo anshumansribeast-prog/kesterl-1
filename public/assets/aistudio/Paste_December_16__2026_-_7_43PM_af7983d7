@@ -1,0 +1,1296 @@
+# PROJECT: KESTERL AI
+## MASTER INTELLIGENCE, AUTONOMOUS AGENT ORCHESTRATION & MULTILINGUAL AI FOUNDATION
+
+You are assigned to architect, develop and implement the next generation of Kesterl AI.
+
+Your objective is to transform Kesterl into a sophisticated, modular, intelligent, multilingual and agentic AI platform that can coordinate multiple specialised AI agents, manage persistent knowledge, execute complex tasks, perform research, develop software, analyse information and continuously improve its performance through controlled evaluation.
+
+This is not a request to create another ordinary chatbot.
+
+Build a complete AI intelligence infrastructure with Kesterl acting as the central intelligence and leader of an autonomous agent ecosystem.
+
+Do not merely describe the architecture. Inspect the existing project, understand its framework, database, APIs, models and existing functionality, and then implement the architecture carefully.
+
+---
+
+# 1. THE CENTRAL BRAIN: KESTERL AI
+
+Kesterl must function as the Head Intelligence and Master Orchestrator.
+
+Every agent operates under the coordination of Kesterl.
+
+Kesterl must possess the following responsibilities:
+
+1. Understand user instructions and intentions.
+2. Analyse the complexity of incoming requests.
+3. Break complicated requests into smaller tasks.
+4. Determine which specialised agents are required.
+5. Summon and initialise agents dynamically.
+6. Assign individual responsibilities to each agent.
+7. Distribute tasks between agents.
+8. Run independent tasks in parallel when appropriate.
+9. Coordinate agents that depend on one another.
+10. Monitor agent progress.
+11. Identify incomplete or unsuccessful work.
+12. Request corrections or additional work from agents.
+13. Review the results delivered by agents.
+14. Combine individual results into one coherent output.
+15. Deliver the final result directly to the user.
+
+Kesterl must have the intelligence to decide when it needs agents.
+
+It should not require the user to specify every specialist manually.
+
+Example:
+
+USER:
+"Build a complete educational management platform with authentication, courses, student dashboards, payments and an AI tutor."
+
+KESTERL:
+- Understands the complete request.
+- Creates a project execution plan.
+- Summons the system architect.
+- Summons the UI/UX designer.
+- Summons the frontend developer.
+- Summons the backend developer.
+- Summons the database engineer.
+- Summons the security specialist.
+- Summons the testing specialist.
+
+Each agent receives a specific task, necessary project context, expected output and dependencies.
+
+Kesterl supervises their work and coordinates the final integration.
+
+IMPORTANT:
+
+Kesterl must remain the central authority.
+
+Agents must not independently change the overall project architecture, overwrite another agent's work or execute unrelated tasks.
+
+Kesterl controls task assignment, priorities, permissions and final approval.
+
+---
+
+# 2. DYNAMIC AGENT SUMMONING ENGINE
+
+Develop a genuine Agent Summoning and Orchestration Engine.
+
+Kesterl must be able to summon specialised agents whenever a task requires them.
+
+Implement two ways of summoning agents.
+
+### A. Autonomous Summoning
+
+Kesterl independently determines which agents are needed.
+
+Example:
+
+User: "Research the latest developments in artificial intelligence and create a detailed report."
+
+Kesterl identifies the requirements and summons:
+
+- Research Agent.
+- Web Verification Agent.
+- Data Analysis Agent.
+- Documentation Agent.
+
+### B. Direct Summoning
+
+The user can explicitly instruct Kesterl to summon agents.
+
+Examples:
+
+" Kesterl, summon the coding agent."
+
+"Summon the research and security agents."
+
+"Summon five agents to work on this project."
+
+"Summon the database specialist and ask it to inspect my database."
+
+Kesterl should interpret the instruction, initialise the appropriate agents and communicate their assignments.
+
+### Agent lifecycle
+
+Every agent must have a proper lifecycle:
+
+1. Registered.
+2. Initialised.
+3. Assigned.
+4. Working.
+5. Waiting for dependencies.
+6. Under review.
+7. Completed.
+8. Failed or terminated.
+
+Provide an agent communication system.
+
+Each agent should have:
+
+- Unique agent ID.
+- Agent name.
+- Specialisation.
+- Description.
+- Capabilities.
+- Assigned model.
+- Assigned tools.
+- Permissions.
+- Current task.
+- Status.
+- Execution history.
+- Output.
+- Error information.
+
+Agents should be reusable. Summoning an agent should create a task-specific worker instance using its registered specialisation and configuration.
+
+Do not create unlimited agents.
+
+Implement configurable limits for concurrent agents, execution time, retries, token usage and resource consumption.
+
+Prevent infinite agent-to-agent spawning loops.
+
+---
+
+# 3. SPECIALISED AGENT ECOSYSTEM
+
+Create a complete collection of specialised agents.
+
+Each agent must have a clearly defined professional responsibility.
+
+## A. Leadership and Management Agents
+
+1. System Architect Agent
+   - Plans system architecture.
+   - Creates technical specifications.
+   - Selects suitable technologies.
+   - Reviews architectural decisions.
+
+2. Project Manager Agent
+   - Organises tasks.
+   - Manages priorities.
+   - Tracks deadlines and dependencies.
+   - Monitors project progress.
+
+3. Coordinator Agent
+   - Coordinates communication between agents.
+   - Resolves task dependencies.
+   - Reports progress to Kesterl.
+
+4. Quality Supervisor Agent
+   - Evaluates agent outputs.
+   - Checks completeness.
+   - Identifies conflicting results.
+   - Requests corrections.
+
+## B. Software Development Agents
+
+5. Frontend Developer Agent
+   - HTML.
+   - CSS.
+   - JavaScript.
+   - TypeScript.
+   - React.
+   - Next.js.
+   - UI implementation.
+   - Responsive interfaces.
+
+6. Backend Developer Agent
+   - Python.
+   - JavaScript.
+   - Node.js.
+   - APIs.
+   - Server logic.
+   - Authentication.
+   - Backend architecture.
+
+7. Database Engineer Agent
+   - SQL.
+   - PostgreSQL.
+   - MySQL.
+   - SQLite.
+   - Database architecture.
+   - Query optimisation.
+   - Database migrations.
+
+8. Full-Stack Developer Agent
+   - Integrates frontend and backend.
+   - Implements complete features.
+   - Handles API integration.
+
+9. Debugging Agent
+   - Identifies errors.
+   - Analyses stack traces.
+   - Investigates failures.
+   - Suggests and implements approved fixes.
+
+10. Code Reviewer Agent
+    - Reviews code quality.
+    - Identifies inefficient implementations.
+    - Detects maintainability issues.
+    - Reviews coding standards.
+
+11. Testing Agent
+    - Unit testing.
+    - Integration testing.
+    - API testing.
+    - End-to-end testing.
+    - Regression testing.
+
+12. Security Agent
+    - Reviews authentication.
+    - Examines permissions.
+    - Identifies security vulnerabilities.
+    - Checks sensitive data handling.
+    - Reviews API security.
+
+## C. Research and Intelligence Agents
+
+13. Deep Research Agent
+    - Conducts detailed research.
+    - Collects relevant information.
+    - Produces structured reports.
+
+14. Web Research Agent
+    - Searches the internet.
+    - Finds relevant sources.
+    - Collects current information.
+
+15. Fact Verification Agent
+    - Verifies claims.
+    - Checks sources.
+    - Identifies conflicting information.
+    - Distinguishes established facts from assumptions.
+
+16. Data Analyst Agent
+    - Analyses structured data.
+    - Identifies patterns.
+    - Generates reports and insights.
+
+17. Scientific Research Agent
+    - Handles scientific and technical topics.
+    - Explains complex concepts.
+    - Evaluates research information.
+
+## D. Creative and Communication Agents
+
+18. UI/UX Designer Agent
+19. Graphic Design Agent
+20. Documentation Agent
+21. Content Writer Agent
+22. Presentation Creator Agent
+23. Translation Agent
+24. Language Specialist Agent.
+
+## E. Intelligence and Learning Agents
+
+25. Knowledge Manager Agent
+    - Organises information.
+    - Manages knowledge relationships.
+    - Updates authorised knowledge collections.
+
+26. Memory Retrieval Agent
+    - Retrieves relevant user memories.
+    - Finds relevant project context.
+    - Supplies useful historical information.
+
+27. Learning Assistant Agent
+    - Explains topics.
+    - Creates learning plans.
+    - Helps users understand complex concepts.
+
+28. Model Evaluation Agent
+    - Tests model performance.
+    - Compares model outputs.
+    - Identifies weaknesses.
+
+This list must be expandable.
+
+Build an architecture in which new specialist agents can be registered without rewriting the central orchestration system.
+
+---
+
+# 4. INTELLIGENT TASK DECOMPOSITION
+
+Kesterl must be able to understand large tasks and convert them into manageable assignments.
+
+Implement a Task Planning Engine.
+
+For each complex request:
+
+1. Identify the final objective.
+2. Extract functional requirements.
+3. Identify technical requirements.
+4. Create a list of subtasks.
+5. Determine dependencies.
+6. Select appropriate agents.
+7. Assign priorities.
+8. Define completion criteria.
+9. Start execution.
+10. Monitor the entire workflow.
+
+Every task should contain:
+
+- Task ID.
+- Parent task ID.
+- Project ID.
+- Assigned agent.
+- Description.
+- Priority.
+- Dependencies.
+- Status.
+- Expected deliverables.
+- Actual deliverables.
+- Start time.
+- Completion time.
+- Error information.
+
+Support parallel and sequential execution.
+
+For example:
+
+A frontend agent and backend agent can work independently when their interfaces are agreed upon.
+
+However, an integration agent should only begin integration after the required components are available.
+
+Kesterl must identify these dependencies instead of blindly launching every task simultaneously.
+
+---
+
+# 5. MULTILINGUAL INTELLIGENCE ENGINE
+
+Kesterl must support communication across the world's major languages.
+
+This is a core requirement, not an optional feature.
+
+Start with excellent support for:
+
+- English.
+- Hindi.
+- Spanish.
+- French.
+- German.
+- Portuguese.
+- Arabic.
+- Chinese.
+- Japanese.
+- Korean.
+- Russian.
+- Italian.
+- Bengali.
+- Urdu.
+- Tamil.
+- Telugu.
+- Marathi.
+- Gujarati.
+- Punjabi.
+
+Build the architecture so additional languages can be introduced.
+
+### Language detection
+
+Kesterl should automatically identify the language used by the user.
+
+Examples:
+
+User: "Hello Kesterl."
+
+Kesterl responds in English.
+
+User: "नमस्ते केस्टरल, आज क्या कर सकते हैं?"
+
+Kesterl responds in Hindi.
+
+User: "Hola Kesterl, ¿cómo estás?"
+
+Kesterl responds in Spanish.
+
+### Hindi and English code-switching
+
+Kesterl must understand Hinglish and mixed-language conversations.
+
+Example:
+
+User:
+"Kesterl, mere project ka database check karo aur batao koi error hai kya."
+
+Kesterl understands the Hindi-English combination and delegates the database inspection.
+
+It should also understand users switching languages during a conversation.
+
+### Language configuration
+
+Provide:
+
+- Automatic language detection.
+- Preferred response language.
+- Manual language selection.
+- Multilingual conversation history.
+- Cross-language document understanding.
+- Translation capabilities.
+- Multilingual voice input.
+- Multilingual voice output.
+
+Do not force the user to communicate in English.
+
+The selected model must support the requested language sufficiently. When quality is limited, communicate the limitation rather than pretending to understand.
+
+---
+
+# 6. CENTRAL DATABASE AND PERSISTENT MEMORY
+
+Build a proper database infrastructure.
+
+Kesterl must retain relevant information across sessions and application restarts.
+
+Use PostgreSQL as the recommended production relational database.
+
+For local development, SQLite can be supported when appropriate.
+
+Use a database abstraction and migration system so the platform can evolve without losing data.
+
+The database should contain the following modules.
+
+### A. User Database
+
+Store:
+- User ID.
+- User preferences.
+- Account configuration.
+- Preferred language.
+- Model preferences.
+- Interface settings.
+- Permission configuration.
+
+### B. Conversation Database
+
+Store:
+- Conversation ID.
+- User ID.
+- Messages.
+- Message roles.
+- Timestamps.
+- Referenced files.
+- Relevant agent activity.
+- Conversation summaries.
+
+### C. Agent Database
+
+Store:
+- Agent ID.
+- Agent configuration.
+- Specialisation.
+- Model configuration reference.
+- Capabilities.
+- Permissions.
+- Status.
+- Execution history.
+
+### D. Task Database
+
+Store:
+- Task ID.
+- Assigned agent.
+- Parent task.
+- Dependencies.
+- Execution status.
+- Results.
+- Error reports.
+- Execution timestamps.
+
+### E. Knowledge Database
+
+Store:
+- Knowledge ID.
+- Content.
+- Category.
+- Source.
+- Creation date.
+- Last update.
+- Relationships.
+- Access permissions.
+
+### F. Project Database
+
+Store:
+- Project ID.
+- Project name.
+- Description.
+- Files and references.
+- Technical specifications.
+- Development history.
+- Architecture decisions.
+- Pending tasks.
+- Project-specific memory.
+
+### G. Memory Database
+
+Create different categories:
+
+1. User Memory.
+2. Conversational Memory.
+3. Long-Term Memory.
+4. Project Memory.
+5. Agent Memory.
+6. Knowledge Memory.
+
+Memory retrieval should be contextual.
+
+Kesterl must not retrieve every stored memory for every question.
+
+It should retrieve relevant information based on the user's request.
+
+### H. Audit Database
+
+Record important activities:
+
+- Agent creation.
+- Agent execution.
+- Task assignment.
+- Tool execution.
+- Permission approvals.
+- Database changes.
+- Failed executions.
+- Administrative actions.
+
+Keep sensitive credentials out of logs.
+
+### Database architecture requirements
+
+Use:
+- Proper relational schemas.
+- Foreign keys.
+- Indexes.
+- Transactions.
+- Database migrations.
+- Data validation.
+- Backup and recovery support.
+- Access control.
+
+Consider pgvector or an equivalent vector search system for semantic memory retrieval.
+
+Use relational storage for structured records and vector search for semantic retrieval. Do not replace the relational database with a vector database.
+
+---
+
+# 7. KESTERL KNOWLEDGE GRAPH
+
+Develop a dynamic Knowledge Graph.
+
+This should connect:
+
+- Users.
+- Conversations.
+- Projects.
+- Tasks.
+- Agents.
+- Documents.
+- Research.
+- Memories.
+- Technical decisions.
+- External knowledge sources.
+
+For example:
+
+ATLAS PROJECT
+    |
+    +-- Database Architecture
+    |
+    +-- Frontend Development
+    |
+    +-- AI Tutor
+    |
+    +-- Authentication
+    |
+    +-- Project Decisions
+    |
+    +-- Pending Tasks
+
+Kesterl should understand the relationships between different pieces of information.
+
+Add a visual Knowledge Graph interface where users can explore relevant connections.
+
+The graph must represent actual database relationships, not decorative, hardcoded cards.
+
+Provide controls to inspect relevant nodes and relationships, subject to permissions.
+
+---
+
+# 8. MODEL INTELLIGENCE ROUTER
+
+Do not permanently depend on one AI model.
+
+Build a Model Provider and Routing System.
+
+Support configurable providers and endpoints.
+
+The architecture should allow integration with:
+
+- OpenAI-compatible APIs.
+- Anthropic-compatible integrations.
+- Google AI models.
+- Groq-compatible endpoints.
+- OpenRouter.
+- Ollama.
+- Other custom model endpoints.
+
+Provider support must depend on actual API compatibility and available credentials.
+
+Kesterl should select models based on:
+
+- Task complexity.
+- Coding requirements.
+- Reasoning requirements.
+- Context length.
+- Language support.
+- Vision requirements.
+- Cost.
+- Latency.
+- Availability.
+
+Example:
+
+Simple conversation:
+Use an economical fast model.
+
+Complex system architecture:
+Use a capable reasoning model.
+
+Code generation:
+Use an appropriate coding model.
+
+Document analysis:
+Use a model with suitable context length.
+
+Hindi conversation:
+Select a model with strong Hindi language support.
+
+Implement:
+- Model fallback.
+- Provider health checks.
+- Timeout handling.
+- Retry policies.
+- Usage tracking.
+- Cost tracking where provider data permits.
+- Configurable user model preferences.
+
+API keys must be stored securely in environment variables or an appropriate secret manager.
+
+Never expose secrets through the frontend.
+
+---
+
+# 9. AUTONOMOUS TOOL EXECUTION ENGINE
+
+Kesterl must be capable of using approved tools.
+
+Build a central tool registry.
+
+Potential tool categories:
+
+1. Web search.
+2. Document reading.
+3. File management.
+4. Code execution.
+5. Database queries.
+6. GitHub integration.
+7. API requests.
+8. Spreadsheet analysis.
+9. Document generation.
+10. Presentation generation.
+11. Image analysis.
+12. Calendar integrations.
+13. Project management integrations.
+
+Every tool should have:
+
+- Name.
+- Description.
+- Input schema.
+- Output schema.
+- Required permissions.
+- Execution limits.
+- Error handling.
+- Audit logging.
+
+Agent tools must be assigned according to their roles.
+
+For example:
+
+The Research Agent needs research tools.
+
+The Database Engineer needs approved database tools.
+
+The Coding Agent needs repository access.
+
+The Security Agent needs appropriate inspection tools.
+
+### Safety and permissions
+
+Implement permission levels.
+
+READ:
+Access and inspect information.
+
+WRITE:
+Modify approved files or records.
+
+EXECUTE:
+Run approved operations.
+
+ADMIN:
+Manage system-level configuration.
+
+Destructive actions, external communications, production deployments, financial transactions and other sensitive operations must require appropriate human approval.
+
+Do not allow an agent to bypass the central permission system.
+
+---
+
+# 10. SELF-EVALUATION AND CONTROLLED IMPROVEMENT
+
+Build a controlled system that helps Kesterl improve over time.
+
+Implement:
+
+- User feedback collection.
+- Agent performance evaluation.
+- Model comparison.
+- Task success tracking.
+- Error classification.
+- Regression testing.
+- Prompt evaluation.
+- Knowledge quality checks.
+
+When an agent repeatedly makes mistakes:
+
+1. Identify the failure.
+2. Record the failure category.
+3. Generate a test case.
+4. Evaluate possible improvements.
+5. Compare results.
+6. Recommend an improvement.
+7. Apply approved changes.
+8. Monitor the outcome.
+
+The system must not silently rewrite production code, modify permissions or change core instructions.
+
+All significant improvements must be tested and reviewable.
+
+---
+
+# 11. MULTIMODAL INTELLIGENCE
+
+Prepare Kesterl to understand and work with different types of information.
+
+Support suitable model integrations for:
+
+- Text.
+- Images.
+- Screenshots.
+- PDFs.
+- Documents.
+- Audio.
+- Voice.
+- Video.
+- Charts.
+- Tables.
+- Diagrams.
+
+Examples:
+
+User uploads a screenshot of a website error.
+
+Kesterl summons:
+- Visual Analysis Agent.
+- Frontend Developer Agent.
+- Debugging Agent.
+
+They examine the issue and coordinate a solution.
+
+User uploads a PDF.
+
+Kesterl can extract relevant information, summarise it and make it available for authorised knowledge retrieval.
+
+Implement actual capabilities through appropriate model providers and tools. Do not create fake multimodal features that only display upload buttons.
+
+---
+
+# 12. VOICE AND CONVERSATIONAL INTELLIGENCE
+
+Build an architecture that supports natural voice interaction.
+
+Features:
+
+- Speech-to-text.
+- Text-to-speech.
+- Hindi voice support.
+- English voice support.
+- Multilingual voice support.
+- Automatic language detection.
+- Configurable voice.
+- Interruption handling.
+- Conversation context preservation.
+
+A user should be able to speak naturally to Kesterl.
+
+Example:
+
+" Kesterl, summon the research agent and ask it to investigate the latest developments in space technology."
+
+Kesterl understands the request and initiates the workflow.
+
+The voice interface should feel conversational, not like a rigid command-line tool.
+
+---
+
+# 13. KESTERL AI WORKSPACE
+
+Create a professional interface that exposes the capabilities of the platform.
+
+The UI should have a clean, modern, premium design.
+
+Avoid overcrowded dashboards.
+
+Recommended sections:
+
+### Main Chat
+The central interface for communicating with Kesterl.
+
+### Agent Centre
+Shows:
+- Available agents.
+- Active agents.
+- Summoned agents.
+- Agent responsibilities.
+- Execution statuses.
+- Current assignments.
+
+### Task Centre
+Shows:
+- Current tasks.
+- Completed tasks.
+- Pending tasks.
+- Failed tasks.
+- Task dependencies.
+- Execution progress.
+
+### Knowledge Centre
+Shows:
+- Stored knowledge.
+- Personal memory.
+- Project knowledge.
+- Documents.
+- Knowledge Graph.
+
+### Model Centre
+Shows:
+- Configured providers.
+- Available models.
+- Active model.
+- Model routing preferences.
+- Usage statistics.
+
+### Project Centre
+Shows:
+- Projects.
+- Project tasks.
+- Project documents.
+- Project history.
+- Project-specific agents.
+
+### Activity Centre
+Shows:
+- Agent activity.
+- Tool execution.
+- Recent operations.
+- Errors.
+- Approval requests.
+
+### Settings
+Shows:
+- Language preferences.
+- Model configuration.
+- Agent permissions.
+- Memory settings.
+- Database status.
+- Security settings.
+
+Use real backend data.
+
+Do not fill the dashboard with fake statistics, static agent statuses or nonfunctional buttons.
+
+---
+
+# 14. AGENT COMMUNICATION PROTOCOL
+
+Develop a common communication structure between Kesterl and all specialised agents.
+
+Every assignment should include:
+
+- Request ID.
+- Task ID.
+- Agent ID.
+- Role.
+- Objective.
+- Relevant context.
+- Required inputs.
+- Expected output.
+- Dependencies.
+- Constraints.
+- Deadline or execution budget.
+- Permissions.
+
+Every result should include:
+
+- Request ID.
+- Agent ID.
+- Completion status.
+- Work performed.
+- Findings.
+- Deliverables.
+- Errors.
+- Remaining work.
+- Verification information.
+
+Agents must not claim that work is completed without providing evidence or actual deliverables.
+
+Kesterl should validate agent responses before presenting them as final results.
+
+Implement structured agent messaging rather than depending entirely on free-form conversational text.
+
+---
+
+# 15. RELIABILITY, PERFORMANCE AND SECURITY
+
+The system must be designed for real use.
+
+Implement:
+
+- Authentication.
+- Role-based access control.
+- Secure sessions.
+- Input validation.
+- Rate limiting.
+- Error handling.
+- Task timeouts.
+- Retry limits.
+- Agent execution limits.
+- Database transaction management.
+- Background job processing where necessary.
+- Structured logging.
+- Monitoring.
+- Backup support.
+- Secure secret management.
+
+Prevent:
+
+- Infinite agent loops.
+- Uncontrolled task spawning.
+- Duplicate task execution.
+- Unauthorised file access.
+- Unauthorised database changes.
+- Cross-user memory leakage.
+- Credential exposure.
+- Fabricated task completion.
+- Conflicting concurrent updates.
+
+Use idempotency and appropriate concurrency controls.
+
+Protect user data and enforce access permissions throughout the application.
+
+---
+
+# 16. REQUIRED DEVELOPMENT PHASES
+
+Do not attempt to implement the entire platform in one uncontrolled operation.
+
+Use the following implementation sequence.
+
+## PHASE 1: EXISTING PROJECT AUDIT
+
+Before editing anything:
+
+- Inspect the entire codebase.
+- Identify the framework.
+- Identify existing APIs.
+- Identify the current AI model integration.
+- Identify existing database infrastructure.
+- Inspect authentication.
+- Understand the frontend structure.
+- Identify existing working features.
+- Identify missing infrastructure.
+
+Create an implementation plan.
+
+Preserve existing functional features.
+
+Do not rewrite the entire application unnecessarily.
+
+## PHASE 2: CENTRAL INTELLIGENCE CORE
+
+Implement:
+- Kesterl orchestrator.
+- Intent recognition.
+- Task decomposition.
+- Agent selection.
+- Agent registration.
+- Agent lifecycle.
+- Agent communication.
+
+## PHASE 3: AGENT ORCHESTRATION
+
+Implement:
+- Dynamic agent summoning.
+- Autonomous agent selection.
+- Direct agent summoning.
+- Parallel execution.
+- Sequential execution.
+- Dependencies.
+- Agent supervision.
+- Result aggregation.
+
+## PHASE 4: DATABASE AND MEMORY
+
+Implement:
+- SQL database.
+- Database migrations.
+- Agent records.
+- Task records.
+- Conversation persistence.
+- Long-term memory.
+- Project memory.
+- Knowledge storage.
+- Audit history.
+
+## PHASE 5: MODEL ROUTING
+
+Implement:
+- Provider configuration.
+- Model registration.
+- Model selection.
+- Model fallback.
+- Usage monitoring.
+- Language-aware routing.
+
+## PHASE 6: MULTILINGUAL INTELLIGENCE
+
+Implement:
+- Language detection.
+- Hindi support.
+- English support.
+- Hinglish support.
+- Global language support.
+- Translation.
+- Multilingual voice architecture.
+
+## PHASE 7: KNOWLEDGE GRAPH AND WORKSPACE
+
+Implement:
+- Knowledge Graph.
+- Project Centre.
+- Agent Centre.
+- Task Centre.
+- Activity Centre.
+- Model Centre.
+
+## PHASE 8: TOOLS AND MULTIMODAL CAPABILITIES
+
+Integrate:
+- Research.
+- Document processing.
+- Code tools.
+- Image understanding.
+- Voice.
+- External APIs.
+
+## PHASE 9: TESTING AND OPTIMISATION
+
+Test the entire infrastructure.
+
+Validate:
+- Agent selection.
+- Agent summoning.
+- Agent communication.
+- Task distribution.
+- Parallel task execution.
+- Database persistence.
+- Memory retrieval.
+- Language detection.
+- Model routing.
+- Permission enforcement.
+- Failure recovery.
+- UI functionality.
+
+Do not declare the platform complete until the major workflows have passed actual tests.
+
+---
+
+# 17. MANDATORY ACCEPTANCE SCENARIOS
+
+The following scenarios must work before considering the foundation functional.
+
+### TEST 1: Autonomous Agent Selection
+
+User:
+"Create a modern website with login and a database."
+
+Expected:
+Kesterl identifies the necessary specialists, summons agents, distributes tasks and supervises their results.
+
+### TEST 2: Direct Agent Summoning
+
+User:
+"Kesterl, summon the database engineer."
+
+Expected:
+Kesterl initialises the database engineer and makes it available for assignment.
+
+### TEST 3: Multiple Agent Summoning
+
+User:
+"Summon the frontend, backend and security agents to review my project."
+
+Expected:
+Three appropriately configured agents receive their individual assignments.
+
+### TEST 4: Hindi Interaction
+
+User:
+"केस्टरल, मेरे प्रोजेक्ट का पूरा विश्लेषण करो और बताओ कि क्या सुधार करने की जरूरत है।"
+
+Expected:
+Kesterl understands Hindi and coordinates the necessary agents.
+
+### TEST 5: Hinglish Interaction
+
+User:
+"Kesterl, coding agent ko summon karo aur usse mera backend debug karne ko bolo."
+
+Expected:
+Kesterl understands the mixed-language instruction and delegates the task.
+
+### TEST 6: Persistent Memory
+
+User:
+"Remember that this project uses PostgreSQL."
+
+After restarting the application:
+
+User:
+"Which database does my project use?"
+
+Expected:
+Kesterl retrieves the correct authorised project memory.
+
+### TEST 7: Multi-Agent Research
+
+User:
+"Research a technology topic, verify the sources and prepare a report."
+
+Expected:
+Research, verification and documentation agents collaborate.
+
+### TEST 8: Failure Handling
+
+Simulate an agent failure.
+
+Expected:
+Kesterl recognises the failure, records it, retries within configured limits or delegates appropriately, and reports unresolved issues honestly.
+
+### TEST 9: Approval Handling
+
+Request a sensitive production modification.
+
+Expected:
+The responsible agent requests approval through the central permission system before proceeding.
+
+### TEST 10: Concurrent Agent Execution
+
+Assign multiple independent tasks.
+
+Expected:
+Agents execute concurrently, report progress and return structured results without corrupting shared data.
+
+---
+
+# 18. ARCHITECTURAL PRINCIPLES
+
+Follow these principles throughout development.
+
+1. Kesterl is the central intelligence.
+2. Agents are specialised workers.
+3. Kesterl controls the orchestration.
+4. Every agent has a defined responsibility.
+5. Every task has a trackable lifecycle.
+6. Knowledge is stored persistently.
+7. Memory retrieval is contextual.
+8. Language should never be an unnecessary barrier.
+9. Model providers should remain interchangeable.
+10. Security and permissions are fundamental.
+11. All important operations should be auditable.
+12. Actual functionality is more important than impressive-looking UI.
+13. New agents should be easy to register.
+14. New tools should be easy to integrate.
+15. New languages should be easy to introduce.
+16. The system must be modular and maintainable.
+
+Do not hardcode agent behaviour into one enormous conditional statement.
+
+Use reusable agent definitions, an orchestration service, structured task contracts and independent tool interfaces.
+
+Avoid unnecessary complexity and overengineering.
+
+---
+
+# 19. FINAL DEVELOPMENT INSTRUCTIONS
+
+Your responsibility is to build a real, functioning Kesterl AI intelligence foundation.
+
+Start by auditing the existing project.
+
+Then create a detailed architecture and implementation plan.
+
+Implement the project in controlled phases, preserving existing functionality.
+
+For every phase:
+
+- Write the required code.
+- Integrate frontend and backend.
+- Configure database changes.
+- Add error handling.
+- Run relevant tests.
+- Verify actual functionality.
+- Document completed work.
+- Identify remaining issues.
+
+Do not:
+- Replace working features without justification.
+- Create fake agents.
+- Simulate agent execution with hardcoded responses.
+- Use static dashboard data as a substitute for backend functionality.
+- Claim integrations work without testing them.
+- Expose API keys.
+- Allow uncontrolled autonomous execution.
+- Ignore existing database structures.
+
+If a provider, API or tool is unavailable, implement a clean integration interface and document what is missing.
+
+When something cannot be completed, explain the exact limitation.
+
+## FINAL VISION
+
+Kesterl must become a central intelligence platform capable of coordinating an ecosystem of specialised AI agents.
+
+It should understand users in multiple languages, remember relevant information, retrieve knowledge, conduct research, write software, analyse data, manage projects, use tools and coordinate complicated workflows.
+
+The user communicates with Kesterl.
+
+Kesterl thinks, plans, summons, delegates, supervises, verifies and coordinates.
+
+Its specialised agents perform their assigned work.
+
+The central intelligence combines the results and delivers the completed outcome.
+
+The ultimate goal is to create an expandable AI ecosystem with its own persistent memory, knowledge infrastructure, agent workforce, model-routing system and execution capabilities.
+
+**BUILD KESTERL AS AN INTELLIGENT SYSTEM, NOT MERELY ANOTHER CHATBOT.**

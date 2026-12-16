@@ -7,13 +7,21 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { AdminAccessModal } from './components/AdminAccessModal';
+import { ActivityCentreView } from './components/ActivityCentreView';
+import { AgentCentreView } from './components/AgentCentreView';
 import { AuthView } from './components/AuthView';
 import { ChatView, type ForceRouteMode } from './components/ChatView';
 import { GreetingsFactsView } from './components/GreetingsFactsView';
+import { KnowledgeCentreView } from './components/KnowledgeCentreView';
 import { MemoryNotesView } from './components/MemoryNotesView';
+import { ModelCentreView } from './components/ModelCentreView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PlansModal } from './components/PlansModal';
 import { ProjectAuditsTab } from './components/ProjectAuditsTab';
+import { ProjectCentreView } from './components/ProjectCentreView';
+import { SettingsView } from './components/SettingsView';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
+import { TaskCentreView } from './components/TaskCentreView';
 import { TopBar } from './components/TopBar';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
 import {
@@ -65,7 +73,10 @@ import type {
   GreetingCategory,
   GreetingQuote,
   MemoryCategory,
+  MultimodalAttachment,
   ProjectWebsiteProfile,
+  SubscriptionLedgerEntry,
+  SubscriptionTierId,
   VerifiedFact,
 } from './types/assistant';
 
@@ -112,10 +123,15 @@ export default function App() {
   const [lastFailedSend, setLastFailedSend] = useState<{
     text: string;
     forceRoute: ForceRouteMode;
+    attachments?: MultimodalAttachment[];
   } | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
+  const [plansModalOpen, setPlansModalOpen] = useState(false);
+  const [subscriptionLedger, setSubscriptionLedger] = useState<
+    SubscriptionLedgerEntry[]
+  >([]);
   const [adminAccessModalOpen, setAdminAccessModalOpen] = useState(false);
   const [adminAccessOpenedFromSignOut, setAdminAccessOpenedFromSignOut] =
     useState(false);
@@ -670,9 +686,105 @@ export default function App() {
     }
   };
 
+  const refreshSnapshotState = useCallback(async () => {
+    if (!authToken) return;
+    try {
+      const res = await authFetch('/api/state');
+      if (res.ok) {
+        const next = await safeParseJsonResponse<AssistantStateSnapshot>(res);
+        setSnapshot(next);
+      }
+    } catch {
+      // Ignore background refresh error
+    }
+  }, [authToken, authFetch]);
+
+  const handleOpenPlansModal = useCallback(async () => {
+    setPlansModalOpen(true);
+    if (!authToken) return;
+    try {
+      const res = await authFetch('/api/subscription');
+      if (res.ok) {
+        const data = await safeParseJsonResponse<{
+          ledger?: SubscriptionLedgerEntry[];
+        }>(res);
+        if (Array.isArray(data.ledger)) {
+          setSubscriptionLedger(data.ledger);
+        }
+      }
+    } catch {
+      // Ignore ledger fetch failure
+    }
+  }, [authToken, authFetch]);
+
+  const handleSelectPlan = async (planId: SubscriptionTierId) => {
+    const res = await authFetch('/api/subscription/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId, confirmed: true }),
+    });
+    const data = await safeParseJsonResponse<{
+      snapshot?: AssistantStateSnapshot;
+      ledger?: SubscriptionLedgerEntry[];
+      error?: string;
+    }>(res, 'Unable to update subscription plan.');
+    if (!res.ok) {
+      throw new Error(data.error || 'Unable to update subscription plan.');
+    }
+    if (Array.isArray(data.ledger)) {
+      setSubscriptionLedger(data.ledger);
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  const handleDecideApproval = async (
+    approvalId: string,
+    decision: 'approved' | 'denied',
+  ) => {
+    const res = await authFetch(
+      `/api/approvals/${encodeURIComponent(approvalId)}/decision`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      },
+    );
+    const data = await safeParseJsonResponse<{
+      snapshot?: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Failed to process approval decision.');
+    if (!res.ok) {
+      setChatError(data.error || 'Failed to process approval decision.');
+      return;
+    }
+    if (data.snapshot) {
+      const next = data.snapshot;
+      setSnapshot({
+        ...next,
+        conversations: next.conversations.map((conv) => ({
+          ...conv,
+          messages: conv.messages.map((m) =>
+            m.pendingApproval?.id === approvalId
+              ? {
+                  ...m,
+                  pendingApproval: {
+                    ...m.pendingApproval,
+                    status: decision,
+                  },
+                }
+              : m,
+          ),
+        })),
+      });
+    }
+  };
+
   const handleSendMessage = async (
     text: string,
     forceRoute: ForceRouteMode,
+    attachments?: MultimodalAttachment[],
   ) => {
     if (!activeConversation) return;
     setIsSending(true);
@@ -690,6 +802,7 @@ export default function App() {
           forceRoute: isAdmin ? forceRoute : 'auto',
           extraVerifiedFacts: cloudFacts.slice(0, 20),
           extraGreetingQuotes: cloudGreetings.slice(0, 30),
+          attachments: attachments?.slice(0, 4),
         }),
       });
 
@@ -774,7 +887,7 @@ export default function App() {
         }
       }
     } catch (err) {
-      setLastFailedSend({ text, forceRoute });
+      setLastFailedSend({ text, forceRoute, attachments });
       setChatError(
         err instanceof Error ? err.message : 'Unable to send message.',
       );
@@ -1229,6 +1342,11 @@ export default function App() {
 
   const chatPath = pathForView('chat', activeConversation?.id);
 
+  const currentSubscription = snapshot.subscription ?? snapshot.user.subscription;
+  const currentPlanId = currentSubscription?.planId ?? 'free';
+  const currentPlanName = currentSubscription?.planName ?? 'Free';
+  const currentPlanPriceUsd = currentSubscription?.priceMonthlyUsd ?? 0;
+
   const chatViewElement = (
     <ChatView
       isAdmin={isAdmin}
@@ -1236,6 +1354,8 @@ export default function App() {
       messages={activeConversation?.messages ?? []}
       trainingState={snapshot.trainingState}
       verifiedFactCount={snapshot.verifiedFacts?.length ?? 0}
+      preferredLanguage={snapshot.preferences?.preferredLanguage ?? 'auto'}
+      voiceOutputEnabled={snapshot.preferences?.voiceOutputEnabled ?? false}
       isSending={isSending}
       pendingUserText={pendingUserText}
       streamingReplyText={streamingReplyText}
@@ -1247,10 +1367,12 @@ export default function App() {
               handleSendMessage(
                 lastFailedSend.text,
                 lastFailedSend.forceRoute,
+                lastFailedSend.attachments,
               )
           : undefined
       }
       onStopTraining={isAdmin ? handleStopTraining : undefined}
+      onDecideApproval={handleDecideApproval}
       onSendMessage={handleSendMessage}
     />
   );
@@ -1301,11 +1423,17 @@ export default function App() {
         onDeleteConversation={handleDeleteConversation}
         onSignOut={handleSignOut}
         onOpenAdminAccess={handleOpenAdminAccess}
+        onOpenPlansModal={handleOpenPlansModal}
+        currentPlanId={currentPlanId}
+        currentPlanName={currentPlanName}
+        currentPlanPriceUsd={currentPlanPriceUsd}
         adminCount={adminAccessOverview?.totalAdminsCount ?? snapshot.adminCount}
         memoryNoteCount={snapshot.memoryNotes?.length ?? 0}
         projectCount={snapshot.projectProfiles?.length ?? 0}
         greetingCount={activeGreetings.length}
         factCount={snapshot.verifiedFacts?.length ?? 0}
+        pendingApprovalsCount={snapshot.pendingApprovalsCount ?? 0}
+        activeAgentsCount={snapshot.activeAgentsCount ?? 0}
         isTrainingRunning={snapshot.trainingState?.status === 'running'}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -1316,10 +1444,13 @@ export default function App() {
           isAdmin={isAdmin}
           activeView={effectiveView}
           activeConversationTitle={activeConversation?.title ?? 'New Chat'}
+          currentPlanName={currentPlanName}
+          currentPlanPriceUsd={currentPlanPriceUsd}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onPrimaryAction={handleNewChat}
+          onOpenPlansModal={handleOpenPlansModal}
         />
 
         <OfflineIndicator />
@@ -1331,7 +1462,50 @@ export default function App() {
             <Route path="/login" element={<Navigate to={chatPath} replace />} />
             <Route path="/chat" element={chatViewElement} />
             <Route path="/chat/:conversationId" element={chatViewElement} />
+            <Route
+              path="/agents"
+              element={<AgentCentreView authFetch={authFetch} />}
+            />
+            <Route
+              path="/tasks"
+              element={<TaskCentreView authFetch={authFetch} />}
+            />
+            <Route
+              path="/knowledge"
+              element={<KnowledgeCentreView authFetch={authFetch} />}
+            />
+            <Route
+              path="/models"
+              element={<ModelCentreView authFetch={authFetch} />}
+            />
+            <Route
+              path="/projects"
+              element={<ProjectCentreView authFetch={authFetch} />}
+            />
+            <Route
+              path="/activity"
+              element={
+                <ActivityCentreView
+                  authFetch={authFetch}
+                  onApprovalChanged={refreshSnapshotState}
+                />
+              }
+            />
             <Route path="/memory" element={memoryViewElement} />
+            <Route
+              path="/settings"
+              element={
+                <SettingsView
+                  authFetch={authFetch}
+                  onSelectPlan={handleSelectPlan}
+                  onPreferencesUpdated={(prefs) =>
+                    setSnapshot((prev) =>
+                      prev ? { ...prev, preferences: prefs } : prev,
+                    )
+                  }
+                />
+              }
+            />
             <Route
               path="/audits"
               element={
@@ -1348,6 +1522,15 @@ export default function App() {
           </Routes>
         </main>
       </div>
+
+      <PlansModal
+        isOpen={plansModalOpen}
+        onClose={() => setPlansModalOpen(false)}
+        currentPlanId={currentPlanId}
+        subscription={currentSubscription}
+        ledger={subscriptionLedger}
+        onSelectPlan={handleSelectPlan}
+      />
 
       <AdminAccessModal
         isOpen={adminAccessModalOpen}

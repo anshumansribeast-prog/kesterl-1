@@ -1,6 +1,24 @@
-export type WorkspaceView = 'chat' | 'memory' | 'audits' | 'greetings';
+export type WorkspaceView =
+  | 'chat'
+  | 'agents'
+  | 'tasks'
+  | 'knowledge'
+  | 'models'
+  | 'projects'
+  | 'activity'
+  | 'memory'
+  | 'audits'
+  | 'greetings'
+  | 'settings';
 
-export type ChatProviderUsed = 'gemini' | 'kestrel-native';
+export type ChatProviderUsed =
+  | 'gemini'
+  | 'kestrel-native'
+  | 'openai'
+  | 'anthropic'
+  | 'groq'
+  | 'openrouter'
+  | 'ollama';
 
 export type VerificationStatus =
   | 'verified_web'
@@ -8,7 +26,345 @@ export type VerificationStatus =
   | 'unverified_fallback'
   | 'conversational'
   | 'website_artifact'
+  | 'agent_orchestrated'
+  | 'approval_required'
   | 'none';
+
+export type SubscriptionTierId = 'free' | 'pro' | 'max';
+
+export interface SubscriptionPlan {
+  id: SubscriptionTierId;
+  name: string;
+  tagline: string;
+  priceMonthlyUsd: number;
+  maxConcurrentAgents: number;
+  maxDailyTasks: number;
+  features: string[];
+  recommended?: boolean;
+}
+
+export interface UserSubscription {
+  userId: string;
+  planId: SubscriptionTierId;
+  planName: string;
+  priceMonthlyUsd: number;
+  status: 'active' | 'cancelled';
+  maxConcurrentAgents: number;
+  startedAt: string;
+  updatedAt: string;
+}
+
+export interface SubscriptionLedgerEntry {
+  id: string;
+  userId: string;
+  planId: SubscriptionTierId;
+  priceMonthlyUsd: number;
+  action: 'activate' | 'upgrade' | 'downgrade';
+  note: string;
+  createdAt: string;
+}
+
+export type ToolPermissionLevel = 'READ' | 'WRITE' | 'EXECUTE' | 'ADMIN';
+
+export type AgentCategory =
+  | 'Leadership & Management'
+  | 'Software Development'
+  | 'Research & Intelligence'
+  | 'Creative & Communication'
+  | 'Intelligence & Learning';
+
+export type AgentLifecycleStatus =
+  | 'registered'
+  | 'initialized'
+  | 'assigned'
+  | 'working'
+  | 'waiting_dependencies'
+  | 'under_review'
+  | 'completed'
+  | 'failed'
+  | 'terminated';
+
+export interface AgentDefinition {
+  id: string;
+  name: string;
+  role: string;
+  category: AgentCategory;
+  specialisation: string;
+  description: string;
+  capabilities: string[];
+  allowedTools: string[];
+  requiredPermission: ToolPermissionLevel;
+  defaultModelTier: 'fast' | 'balanced' | 'reasoning' | 'coding';
+  keywords: string[];
+  builtIn: boolean;
+  createdAt: string;
+}
+
+export interface AgentInstance {
+  id: string;
+  definitionId: string;
+  agentName: string;
+  role: string;
+  specialisation: string;
+  category: AgentCategory;
+  conversationId: string;
+  ownerId: string;
+  requestId: string;
+  modelId: string;
+  status: AgentLifecycleStatus;
+  permissions: ToolPermissionLevel[];
+  taskDescription: string;
+  outputSummary?: string;
+  artifacts?: string[];
+  toolsUsed?: string[];
+  errorText?: string;
+  retries: number;
+  durationMs?: number;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export type TaskPriority = 'low' | 'normal' | 'high' | 'critical';
+
+export interface OrchestratorTask {
+  id: string;
+  parentTaskId?: string | null;
+  projectId?: string | null;
+  conversationId: string;
+  ownerId: string;
+  assignedAgentId: string;
+  assignedAgentName: string;
+  title: string;
+  description: string;
+  priority: TaskPriority;
+  dependencies: string[];
+  status: AgentLifecycleStatus;
+  expectedDeliverables: string;
+  actualDeliverables?: string;
+  errorText?: string;
+  startedAt: string;
+  completedAt?: string;
+}
+
+export type LanguageCode =
+  | 'auto'
+  | 'en'
+  | 'hi'
+  | 'hi-Latn'
+  | 'es'
+  | 'fr'
+  | 'de'
+  | 'pt'
+  | 'ar'
+  | 'zh'
+  | 'ja'
+  | 'ko'
+  | 'ru'
+  | 'it'
+  | 'bn'
+  | 'ur'
+  | 'ta'
+  | 'te'
+  | 'mr'
+  | 'gu'
+  | 'pa';
+
+export interface LanguageDefinition {
+  code: Exclude<LanguageCode, 'auto'>;
+  name: string;
+  nativeName: string;
+  bcp47: string;
+  rtl?: boolean;
+}
+
+export interface DetectedLanguageResult {
+  code: Exclude<LanguageCode, 'auto'>;
+  name: string;
+  isCodeSwitched: boolean;
+  confidence: number;
+  bcp47: string;
+}
+
+export interface UserKestrelPreferences {
+  userId: string;
+  preferredLanguage: LanguageCode;
+  autoDetectLanguage: boolean;
+  voiceInputEnabled: boolean;
+  voiceOutputEnabled: boolean;
+  preferredModelProvider: string;
+  preferredModelId: string;
+  requireApprovalForSensitiveTools: boolean;
+  updatedAt: string;
+}
+
+export type ModelTaskType =
+  | 'simple_chat'
+  | 'coding'
+  | 'architecture'
+  | 'research'
+  | 'multilingual'
+  | 'multimodal'
+  | 'evaluation';
+
+export interface ModelProviderStatus {
+  id: string;
+  name: string;
+  configured: boolean;
+  healthy: boolean;
+  defaultModel: string;
+  models: string[];
+  notes: string;
+  totalCalls: number;
+  successRate: number;
+  avgLatencyMs: number;
+}
+
+export interface ModelUsageLog {
+  id: string;
+  provider: string;
+  modelId: string;
+  taskType: ModelTaskType;
+  latencyMs: number;
+  success: boolean;
+  estimatedTokens: number;
+  errorText?: string;
+  createdAt: string;
+}
+
+export interface ToolDefinition {
+  id: string;
+  name: string;
+  description: string;
+  permissionLevel: ToolPermissionLevel;
+  requiresApproval: boolean;
+  timeoutMs: number;
+  allowedCategories: AgentCategory[];
+}
+
+export interface ToolExecutionLog {
+  id: string;
+  ownerId: string;
+  conversationId: string;
+  agentInstanceId?: string;
+  toolId: string;
+  permissionLevel: ToolPermissionLevel;
+  actionSummary: string;
+  status: 'executed' | 'blocked_permission' | 'awaiting_approval' | 'failed';
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  ownerId: string;
+  conversationId: string;
+  agentInstanceId?: string;
+  toolId: string;
+  permissionLevel: ToolPermissionLevel;
+  title: string;
+  actionSummary: string;
+  targetResource: string;
+  payloadPreview: string;
+  status: 'pending' | 'approved' | 'denied';
+  reviewedBy?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export type MemoryCategory = 'identity' | 'preference' | 'project' | 'goal' | 'note';
+
+export type StructuredMemoryType =
+  | 'user'
+  | 'conversational'
+  | 'long_term'
+  | 'project'
+  | 'agent'
+  | 'knowledge';
+
+export interface CategorizedMemoryRecord {
+  id: string;
+  ownerId: string;
+  projectId?: string | null;
+  memoryType: StructuredMemoryType;
+  content: string;
+  tags: string[];
+  relevanceScore: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type KnowledgeGraphNodeType =
+  | 'user'
+  | 'project'
+  | 'conversation'
+  | 'task'
+  | 'agent'
+  | 'knowledge'
+  | 'memory'
+  | 'decision'
+  | 'source';
+
+export interface KnowledgeGraphNode {
+  id: string;
+  label: string;
+  nodeType: KnowledgeGraphNodeType;
+  category: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface KnowledgeGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  relation: string;
+}
+
+export interface KnowledgeGraphData {
+  nodes: KnowledgeGraphNode[];
+  edges: KnowledgeGraphEdge[];
+  generatedAt: string;
+}
+
+export interface EvaluationMetricSummary {
+  totalRuns: number;
+  successfulRuns: number;
+  successRate: number;
+  positiveFeedbackCount: number;
+  negativeFeedbackCount: number;
+  failureCategories: { category: string; count: number }[];
+}
+
+export interface ImprovementProposal {
+  id: string;
+  category: string;
+  failurePattern: string;
+  recommendation: string;
+  status: 'pending_review' | 'accepted' | 'dismissed';
+  createdAt: string;
+}
+
+export interface MultimodalAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'document' | 'code';
+  dataUrl?: string;
+  extractedText?: string;
+}
+
+export interface OrchestratedAgentSummary {
+  instanceId: string;
+  definitionId: string;
+  name: string;
+  role: string;
+  status: AgentLifecycleStatus;
+  modelUsed: string;
+  toolsUsed: string[];
+  summary: string;
+  durationMs: number;
+}
 
 export interface VerifiedFact {
   id: string;
@@ -29,7 +385,8 @@ export type RouteDecision =
   | 'google_search'
   | 'training_loop'
   | 'website_builder'
-  | 'project_audit';
+  | 'project_audit'
+  | 'multi_agent_orchestration';
 
 export interface MatchedDocSummary {
   id: string;
@@ -58,6 +415,10 @@ export interface PipelineTrace {
   retrievedFromInternet: boolean;
   sources: GroundingSource[];
   steps: PipelineStep[];
+  detectedLanguage?: DetectedLanguageResult;
+  summonedAgents?: OrchestratedAgentSummary[];
+  pendingApprovalId?: string;
+  executionMode?: 'parallel' | 'sequential' | 'hybrid';
 }
 
 export interface WebsiteArtifact {
@@ -76,6 +437,10 @@ export interface ChatMessage {
   verificationStatus?: VerificationStatus;
   providerUsed?: ChatProviderUsed;
   modelUsed?: string;
+  detectedLanguage?: DetectedLanguageResult;
+  summonedAgents?: OrchestratedAgentSummary[];
+  pendingApproval?: ApprovalRequest;
+  attachments?: Omit<MultimodalAttachment, 'dataUrl'>[];
   trace?: PipelineTrace;
   artifact?: WebsiteArtifact;
 }
@@ -93,6 +458,7 @@ export interface AuthUser {
   isHeadAdmin?: boolean;
   isGuest?: boolean;
   authProvider?: 'local' | 'firebase';
+  subscription?: UserSubscription;
   createdAt: string;
 }
 
@@ -152,8 +518,6 @@ export interface Conversation {
   updatedAt: string;
   messages: ChatMessage[];
 }
-
-export type MemoryCategory = 'identity' | 'preference' | 'project' | 'goal' | 'note';
 
 export interface MemoryNote {
   id: string;
@@ -246,6 +610,17 @@ export interface ProjectWebsiteProfile {
   updatedAt: string;
 }
 
+export interface ProjectRecord {
+  id: string;
+  ownerId: string;
+  name: string;
+  description: string;
+  techSpecs: string;
+  architectureDecisions: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type TrainingLoopStatus =
   | 'idle'
   | 'running'
@@ -290,4 +665,8 @@ export interface AssistantStateSnapshot {
   trainingState?: TrainingLoopState;
   adminCount?: number;
   userAccessRequest?: AdminAccessRequest;
+  subscription?: UserSubscription;
+  preferences?: UserKestrelPreferences;
+  pendingApprovalsCount?: number;
+  activeAgentsCount?: number;
 }

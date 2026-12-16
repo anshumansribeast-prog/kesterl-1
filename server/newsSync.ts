@@ -130,8 +130,20 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
 
+  const wantsNewsOrCurrentEvents =
+    /\b(news|latest|today|headline|headlines|current|breaking|update|updates|2025|2026|president|election|summit|match|score|market|stock|price)\b/i.test(
+      query,
+    );
+  const queryKeywords = tokenize(query).filter(
+    (t) =>
+      t.length >= 4 &&
+      !['kestrel', 'summon', 'design', 'build', 'create', 'write', 'explain', 'schema'].includes(
+        t,
+      ),
+  );
+
   try {
-    const [wikiRes, newsItems] = await Promise.all([
+    const [wikiRes, rawNewsItems] = await Promise.all([
       fetch(
         `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
           cleanQuery,
@@ -141,8 +153,16 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
           headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
         },
       ).catch(() => null),
-      fetchLiveConfirmedNews(cleanQuery).catch(() => [] as ParsedNewsItem[]),
+      wantsNewsOrCurrentEvents
+        ? fetchLiveConfirmedNews(cleanQuery).catch(() => [] as ParsedNewsItem[])
+        : Promise.resolve([] as ParsedNewsItem[]),
     ]);
+
+    const newsItems = rawNewsItems.filter((item) => {
+      if (wantsNewsOrCurrentEvents && queryKeywords.length === 0) return true;
+      const hay = `${item.title} ${item.snippet}`.toLowerCase();
+      return queryKeywords.some((k) => hay.includes(k));
+    });
 
     if (wikiRes && wikiRes.ok) {
       const wikiJson = (await wikiRes.json().catch(() => null)) as {

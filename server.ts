@@ -62,13 +62,56 @@ import {
   stopTrainingLoop,
 } from './server/trainingLoop.ts';
 import { extractReadableError } from './src/utils/modelRouter.ts';
+import {
+  listRegisteredAgents,
+  registerCustomAgentDefinition,
+} from './server/agentRegistry.ts';
+import {
+  reviewImprovementProposal,
+  runControlledSelfEvaluationPass,
+  submitUserEvaluationFeedback,
+} from './server/evaluationEngine.ts';
+import { buildKnowledgeGraphForUser } from './server/knowledgeGraph.ts';
+import { getConfiguredProviders } from './server/modelRouterService.ts';
+import { runAutonomousOrchestration } from './server/orchestratorEngine.ts';
+import {
+  getDatabaseDiagnostics,
+  getEvaluationSummary,
+  getUserPreferences,
+  getUserSubscription,
+  initSqliteDb,
+  listAgentInstances,
+  listApprovalRequests,
+  listCategorizedMemories,
+  listImprovementProposals,
+  listModelUsageLogs,
+  listOrchestratorTasks,
+  listSqlProjects,
+  listSubscriptionLedger,
+  listToolAuditLogs,
+  resolveApprovalRequest,
+  saveCategorizedMemory,
+  setUserSubscriptionPlan,
+  updateUserPreferences,
+  upsertSqlProject,
+} from './server/sqliteDb.ts';
+import { REGISTERED_TOOLS } from './server/toolRegistry.ts';
+import {
+  KESTREL_SUBSCRIPTION_PLANS,
+  isValidSubscriptionTier,
+} from './src/utils/subscriptionPlans.ts';
+import { SUPPORTED_LANGUAGES } from './src/utils/multilingualEngine.ts';
 import type {
+  AgentCategory,
   AuditRecommendationFocus,
   AuthUser,
   GreetingCategory,
   GreetingQuote,
+  LanguageCode,
   MemoryCategory,
+  MultimodalAttachment,
   ProjectWebsiteProfile,
+  StructuredMemoryType,
   VerifiedFact,
 } from './src/types/assistant.ts';
 import {
@@ -183,8 +226,13 @@ function requireHeadAdmin(
 }
 
 async function createApp() {
+  initSqliteDb();
   const app = express();
-  app.use(express.json({ limit: '12mb' }));
+  app.use(express.json({ limit: '16mb' }));
+
+  app.get('/api/plans', (_req, res) => {
+    res.json({ plans: KESTREL_SUBSCRIPTION_PLANS });
+  });
 
   app.get('/api/auth/status', (_req, res) => {
     res.json(getAdminAuthStatus());
@@ -418,6 +466,32 @@ async function createApp() {
       .slice(0, 40);
   }
 
+  function sanitizeAttachments(raw: unknown): MultimodalAttachment[] {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(
+        (a): a is MultimodalAttachment =>
+          Boolean(a) &&
+          typeof a.name === 'string' &&
+          typeof a.mimeType === 'string' &&
+          (a.kind === 'image' || a.kind === 'document' || a.kind === 'code'),
+      )
+      .slice(0, 5)
+      .map((a) => ({
+        id: typeof a.id === 'string' ? a.id.slice(0, 40) : `att-${Date.now()}`,
+        name: a.name.slice(0, 120),
+        mimeType: a.mimeType.slice(0, 80),
+        sizeBytes: Number(a.sizeBytes || 0),
+        kind: a.kind,
+        ...(typeof a.extractedText === 'string'
+          ? { extractedText: a.extractedText.slice(0, 16000) }
+          : {}),
+        ...(typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')
+          ? { dataUrl: a.dataUrl.slice(0, 600_000) }
+          : {}),
+      }));
+  }
+
   app.post('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
     const authUser = req.authUser!;
     const {
@@ -426,6 +500,8 @@ async function createApp() {
       forceRoute,
       extraVerifiedFacts,
       extraGreetingQuotes,
+      attachments,
+      forceAgents,
     } = req.body ?? {};
     if (typeof message !== 'string' || message.trim().length === 0) {
       res.status(400).json({ error: 'Message text is required.' });
@@ -457,6 +533,10 @@ async function createApp() {
           .slice(0, 25)
       : [];
 
+    const cleanForceAgents = Array.isArray(forceAgents)
+      ? forceAgents.filter((a): a is string => typeof a === 'string').slice(0, 16)
+      : undefined;
+
     try {
       const outcome = await executeKestrelChatTurn({
         authUser,
@@ -465,6 +545,8 @@ async function createApp() {
         forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+        attachments: sanitizeAttachments(attachments),
+        forceAgents: cleanForceAgents,
       });
 
       res.json({
@@ -490,6 +572,8 @@ async function createApp() {
       forceRoute,
       extraVerifiedFacts,
       extraGreetingQuotes,
+      attachments,
+      forceAgents,
     } = req.body ?? {};
     if (typeof message !== 'string' || message.trim().length === 0) {
       res.status(400).json({ error: 'Message text is required.' });
@@ -521,6 +605,10 @@ async function createApp() {
           .slice(0, 25)
       : [];
 
+    const cleanForceAgents = Array.isArray(forceAgents)
+      ? forceAgents.filter((a): a is string => typeof a === 'string').slice(0, 16)
+      : undefined;
+
     let outcome;
     try {
       outcome = await executeKestrelChatTurn({
@@ -530,6 +618,8 @@ async function createApp() {
         forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+        attachments: sanitizeAttachments(attachments),
+        forceAgents: cleanForceAgents,
       });
     } catch (err) {
       res.status(502).json({
@@ -1220,6 +1310,418 @@ async function createApp() {
       snapshot: getSnapshotForUser(result.user),
     });
   });
+
+  // --- Kestrel Subscription Plans ($0 Free / $1 Pro / $4 Max) ---
+  app.get('/api/subscription', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    res.json({
+      subscription: getUserSubscription(authUser.id),
+      plans: KESTREL_SUBSCRIPTION_PLANS,
+      ledger: listSubscriptionLedger(authUser.id),
+    });
+  });
+
+  app.post(
+    '/api/subscription/checkout',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const { planId, confirmed } = req.body ?? {};
+      if (!isValidSubscriptionTier(planId)) {
+        res.status(400).json({ error: 'Valid planId (free, pro, max) is required.' });
+        return;
+      }
+      if (confirmed !== true) {
+        res.status(400).json({
+          error: 'Explicit user confirmation is required before switching plans.',
+        });
+        return;
+      }
+      const outcome = setUserSubscriptionPlan(authUser.id, planId);
+      res.json({
+        subscription: outcome.subscription,
+        ledgerEntry: outcome.ledgerEntry,
+        ledger: listSubscriptionLedger(authUser.id),
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
+  // --- Agent Centre (28+ Registry, Instances & Dynamic Summoning) ---
+  app.get('/api/agents', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      registry: listRegisteredAgents(),
+      instances: listAgentInstances(req.authUser!.id, 80),
+      subscription: getUserSubscription(req.authUser!.id),
+    });
+  });
+
+  app.post(
+    '/api/agents/register',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const {
+        name,
+        role,
+        category,
+        specialisation,
+        description,
+        capabilities,
+        requiredPermission,
+      } = req.body ?? {};
+      if (
+        typeof name !== 'string' ||
+        name.trim().length < 2 ||
+        typeof role !== 'string' ||
+        role.trim().length < 2 ||
+        typeof specialisation !== 'string'
+      ) {
+        res
+          .status(400)
+          .json({ error: 'Agent name, role, and specialisation are required.' });
+        return;
+      }
+      const validCategories = new Set<AgentCategory>([
+        'Leadership & Management',
+        'Software Development',
+        'Research & Intelligence',
+        'Creative & Communication',
+        'Intelligence & Learning',
+      ]);
+      const safeCat: AgentCategory = validCategories.has(category)
+        ? category
+        : 'Software Development';
+
+      try {
+        const created = registerCustomAgentDefinition({
+          name,
+          role,
+          category: safeCat,
+          specialisation,
+          description:
+            typeof description === 'string' && description.trim()
+              ? description.trim()
+              : specialisation,
+          capabilities: Array.isArray(capabilities) ? capabilities : undefined,
+          requiredPermission:
+            requiredPermission === 'WRITE' || requiredPermission === 'EXECUTE'
+              ? requiredPermission
+              : 'READ',
+        });
+        res.status(201).json({
+          agent: created,
+          registry: listRegisteredAgents(),
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Unable to register agent.',
+        });
+      }
+    },
+  );
+
+  app.post(
+    '/api/agents/summon',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { agentIds, taskDescription, conversationId } = req.body ?? {};
+      const cleanIds = Array.isArray(agentIds)
+        ? agentIds.filter((i): i is string => typeof i === 'string').slice(0, 16)
+        : [];
+      const prompt =
+        typeof taskDescription === 'string' && taskDescription.trim()
+          ? taskDescription.trim()
+          : `Execute direct specialist assignment (${cleanIds.join(', ') || 'auto'})`;
+
+      const outcome = await runAutonomousOrchestration({
+        authUser: req.authUser!,
+        conversationId:
+          typeof conversationId === 'string' && conversationId.trim()
+            ? conversationId.trim()
+            : `conv-summon-${Date.now().toString(36)}`,
+        userText: prompt,
+        forceAgents: cleanIds.length > 0 ? cleanIds : undefined,
+      });
+
+      res.status(201).json({
+        orchestration: outcome,
+        instances: listAgentInstances(req.authUser!.id, 80),
+        tasks: listOrchestratorTasks(req.authUser!.id, 100),
+        snapshot: getSnapshotForUser(req.authUser!),
+      });
+    },
+  );
+
+  // --- Task Centre ---
+  app.get('/api/tasks', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      tasks: listOrchestratorTasks(req.authUser!.id, 120),
+    });
+  });
+
+  // --- Knowledge Centre & Knowledge Graph ---
+  app.get(
+    '/api/knowledge/graph',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const store = getStore();
+      const userConvs = store.conversations
+        .filter((c) => c.ownerId === req.authUser!.id)
+        .map((c) => ({ id: c.id, title: c.title }));
+      const graph = buildKnowledgeGraphForUser({
+        user: req.authUser!,
+        verifiedFacts: store.verifiedFacts,
+        conversationTitles: userConvs,
+      });
+      res.json({
+        graph,
+        categorizedMemories: listCategorizedMemories(req.authUser!.id),
+        verifiedFactsCount: store.verifiedFacts.length,
+      });
+    },
+  );
+
+  app.post(
+    '/api/memories/categorized',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const { content, memoryType, tags, projectId } = req.body ?? {};
+      if (typeof content !== 'string' || content.trim().length < 2) {
+        res.status(400).json({ error: 'Memory content is required.' });
+        return;
+      }
+      const validTypes = new Set<StructuredMemoryType>([
+        'user',
+        'conversational',
+        'long_term',
+        'project',
+        'agent',
+        'knowledge',
+      ]);
+      const safeType: StructuredMemoryType = validTypes.has(memoryType)
+        ? memoryType
+        : 'long_term';
+
+      const created = saveCategorizedMemory({
+        ownerId: req.authUser!.id,
+        projectId: typeof projectId === 'string' ? projectId : null,
+        memoryType: safeType,
+        content: content.trim(),
+        tags: Array.isArray(tags)
+          ? tags.filter((t): t is string => typeof t === 'string').slice(0, 8)
+          : [],
+      });
+
+      res.status(201).json({
+        memory: created,
+        categorizedMemories: listCategorizedMemories(req.authUser!.id),
+      });
+    },
+  );
+
+  // --- Model Centre ---
+  app.get(
+    '/api/models/router',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      res.json({
+        providers: getConfiguredProviders(),
+        usageLogs: listModelUsageLogs(60),
+        preferences: getUserPreferences(req.authUser!.id),
+      });
+    },
+  );
+
+  // --- Project Centre ---
+  app.get(
+    '/api/projects/overview',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      res.json({
+        sqlProjects: listSqlProjects(req.authUser!.id),
+        tasks: listOrchestratorTasks(req.authUser!.id, 80),
+        projectMemories: listCategorizedMemories(req.authUser!.id, 'project', 60),
+      });
+    },
+  );
+
+  app.post(
+    '/api/projects/sql',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const { id, name, description, techSpecs, architectureDecisions } =
+        req.body ?? {};
+      if (typeof name !== 'string' || name.trim().length < 2) {
+        res.status(400).json({ error: 'Project name is required.' });
+        return;
+      }
+      const saved = upsertSqlProject({
+        id: typeof id === 'string' ? id : undefined,
+        ownerId: req.authUser!.id,
+        name: name.trim(),
+        description:
+          typeof description === 'string' ? description.trim() : '',
+        techSpecs: typeof techSpecs === 'string' ? techSpecs.trim() : '',
+        architectureDecisions:
+          typeof architectureDecisions === 'string'
+            ? architectureDecisions.trim()
+            : '',
+      });
+      res.status(201).json({
+        project: saved,
+        sqlProjects: listSqlProjects(req.authUser!.id),
+      });
+    },
+  );
+
+  // --- Activity Centre & Safety Approvals ---
+  app.get('/api/activity', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      toolLogs: listToolAuditLogs(req.authUser!.id, 80),
+      approvals: listApprovalRequests(req.authUser!.id),
+      registeredTools: REGISTERED_TOOLS,
+    });
+  });
+
+  app.post(
+    '/api/approvals/:id/decision',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const { decision } = req.body ?? {};
+      if (decision !== 'approved' && decision !== 'denied') {
+        res.status(400).json({ error: 'Decision must be approved or denied.' });
+        return;
+      }
+      const resolved = resolveApprovalRequest({
+        id: req.params.id,
+        ownerId: req.authUser!.id,
+        decision,
+        reviewedBy: req.authUser!.email,
+      });
+      if (!resolved) {
+        res.status(404).json({ error: 'Approval request not found.' });
+        return;
+      }
+      res.json({
+        approval: resolved,
+        approvals: listApprovalRequests(req.authUser!.id),
+        toolLogs: listToolAuditLogs(req.authUser!.id, 80),
+        snapshot: getSnapshotForUser(req.authUser!),
+      });
+    },
+  );
+
+  // --- Settings & Self-Evaluation ---
+  app.get(
+    '/api/settings/kestrel',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      res.json({
+        preferences: getUserPreferences(req.authUser!.id),
+        languages: SUPPORTED_LANGUAGES,
+        database: getDatabaseDiagnostics(),
+        evaluation: getEvaluationSummary(),
+        proposals: listImprovementProposals(),
+        subscription: getUserSubscription(req.authUser!.id),
+        plans: KESTREL_SUBSCRIPTION_PLANS,
+        ledger: listSubscriptionLedger(req.authUser!.id),
+      });
+    },
+  );
+
+  app.put(
+    '/api/settings/kestrel',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const {
+        preferredLanguage,
+        autoDetectLanguage,
+        voiceInputEnabled,
+        voiceOutputEnabled,
+        preferredModelProvider,
+        preferredModelId,
+        requireApprovalForSensitiveTools,
+      } = req.body ?? {};
+
+      const updated = updateUserPreferences(req.authUser!.id, {
+        ...(typeof preferredLanguage === 'string'
+          ? { preferredLanguage: preferredLanguage as LanguageCode }
+          : {}),
+        ...(typeof autoDetectLanguage === 'boolean'
+          ? { autoDetectLanguage }
+          : {}),
+        ...(typeof voiceInputEnabled === 'boolean'
+          ? { voiceInputEnabled }
+          : {}),
+        ...(typeof voiceOutputEnabled === 'boolean'
+          ? { voiceOutputEnabled }
+          : {}),
+        ...(typeof preferredModelProvider === 'string'
+          ? { preferredModelProvider }
+          : {}),
+        ...(typeof preferredModelId === 'string' ? { preferredModelId } : {}),
+        ...(typeof requireApprovalForSensitiveTools === 'boolean'
+          ? { requireApprovalForSensitiveTools }
+          : {}),
+      });
+
+      res.json({
+        preferences: updated,
+        snapshot: getSnapshotForUser(req.authUser!),
+      });
+    },
+  );
+
+  app.post(
+    '/api/evaluations/feedback',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const { requestSummary, helpful, note } = req.body ?? {};
+      const summary = submitUserEvaluationFeedback({
+        ownerId: req.authUser!.id,
+        requestSummary:
+          typeof requestSummary === 'string'
+            ? requestSummary
+            : 'Workspace interaction',
+        helpful: Boolean(helpful),
+        note: typeof note === 'string' ? note : undefined,
+      });
+      res.json({
+        evaluation: summary,
+        proposals: listImprovementProposals(),
+      });
+    },
+  );
+
+  app.post(
+    '/api/evaluations/run',
+    requireAuth,
+    (_req: AuthenticatedRequest, res) => {
+      const result = runControlledSelfEvaluationPass();
+      res.json({
+        evaluation: result.summary,
+        proposals: result.proposals,
+      });
+    },
+  );
+
+  app.post(
+    '/api/evaluations/proposals/:id',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const { decision } = req.body ?? {};
+      if (decision !== 'accepted' && decision !== 'dismissed') {
+        res.status(400).json({ error: 'Decision must be accepted or dismissed.' });
+        return;
+      }
+      const ok = reviewImprovementProposal(req.params.id, decision);
+      if (!ok) {
+        res.status(404).json({ error: 'Proposal not found.' });
+        return;
+      }
+      res.json({ proposals: listImprovementProposals() });
+    },
+  );
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });

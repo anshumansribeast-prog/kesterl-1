@@ -48,6 +48,7 @@ function getClient(): GoogleGenAI {
 async function generateWithModelFallback(
   buildParams: (model: string) => GenerateContentParameters,
   preferredModel: string = PRIMARY_MODEL,
+  timeoutMs: number = 5500,
 ): Promise<{ response: GenerateContentResponse; modelUsed: string }> {
   const ai = getClient();
   const candidates = pickModelOrder({
@@ -58,19 +59,39 @@ async function generateWithModelFallback(
 
   let lastError: unknown;
   for (const model of candidates) {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const response = await ai.models.generateContent(buildParams(model));
+      const base = buildParams(model);
+      const params: GenerateContentParameters = {
+        ...base,
+        config: {
+          ...(base.config ?? {}),
+          abortSignal: controller.signal,
+        },
+      };
+      const response = await Promise.race([
+        ai.models.generateContent(params),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`Model ${model} timed out after ${timeoutMs}ms`));
+          }, timeoutMs);
+        }),
+      ]);
       return { response, modelUsed: model };
     } catch (err) {
       lastError = err;
       if (isTransientOrQuotaError(err)) {
         const ttl = isDailyQuotaError(err)
           ? DAILY_QUOTA_COOLDOWN_MS
-          : DEFAULT_COOLDOWN_MS;
+          : Math.max(DEFAULT_COOLDOWN_MS, 180_000);
         recordModelCooldown(modelCooldowns, model, Date.now(), ttl);
         continue;
       }
       throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   throw lastError;

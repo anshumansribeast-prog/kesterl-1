@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   ArrowUp,
+  Bot,
   Brain,
   Check,
   ChevronDown,
@@ -10,22 +11,44 @@ import {
   Code2,
   Copy,
   ExternalLink,
+  FileText,
   Globe,
+  Image as ImageIcon,
   Layout,
   Loader2,
+  Mic,
+  MicOff,
+  Paperclip,
   RotateCcw,
+  ShieldAlert,
   Sparkles,
   Square,
+  Volume2,
+  X,
 } from 'lucide-react';
 import type {
   ChatMessage,
+  LanguageCode,
+  MultimodalAttachment,
   PipelineTrace,
   TrainingLoopState,
   WebsiteArtifact,
 } from '../types/assistant';
+import { getLanguageDefinition } from '../utils/multilingualEngine';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
 
 export type ForceRouteMode = 'auto' | 'website_builder';
+
+interface SpeechRecognitionInstance {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
 
 interface ChatViewProps {
   isAdmin: boolean;
@@ -33,6 +56,8 @@ interface ChatViewProps {
   messages: ChatMessage[];
   trainingState?: TrainingLoopState;
   verifiedFactCount?: number;
+  preferredLanguage?: LanguageCode;
+  voiceOutputEnabled?: boolean;
   isSending: boolean;
   pendingUserText?: string | null;
   streamingReplyText?: string | null;
@@ -40,7 +65,15 @@ interface ChatViewProps {
   canRetry?: boolean;
   onRetry?: () => void;
   onStopTraining?: () => Promise<void>;
-  onSendMessage: (text: string, forceRoute: ForceRouteMode) => Promise<void>;
+  onDecideApproval?: (
+    approvalId: string,
+    decision: 'approved' | 'denied',
+  ) => Promise<void>;
+  onSendMessage: (
+    text: string,
+    forceRoute: ForceRouteMode,
+    attachments?: MultimodalAttachment[],
+  ) => Promise<void>;
 }
 
 const REGULAR_STARTER_PROMPTS: {
@@ -125,18 +158,27 @@ function safeExternalUrl(uri: string): string | null {
 function TraceBanner({ trace }: { trace: PipelineTrace }) {
   const [expanded, setExpanded] = useState(false);
 
+  const baseRouteLabel =
+    trace.route === 'multi_agent_orchestration'
+      ? `Multi-Agent Team (${trace.summonedAgents?.length || 1})`
+      : trace.route === 'google_search'
+        ? 'Google Search & Dataset'
+        : trace.route === 'training_loop'
+          ? 'Training Loop Control'
+          : trace.route === 'conversational'
+            ? 'Direct Conversation'
+            : trace.route === 'verified_database'
+              ? 'Verified Records & Context'
+              : trace.route === 'website_builder'
+                ? 'Website Artifact Builder'
+                : 'Website Project Audit';
+
   const routeLabel =
-    trace.route === 'google_search'
-      ? 'Google Search & Dataset'
-      : trace.route === 'training_loop'
-        ? 'Training Loop Control'
-        : trace.route === 'conversational'
-          ? 'Direct Conversation'
-          : trace.route === 'verified_database'
-            ? 'Verified Records & Context'
-            : trace.route === 'website_builder'
-              ? 'Website Artifact Builder'
-              : 'Website Project Audit';
+    trace.summonedAgents &&
+    trace.summonedAgents.length > 0 &&
+    trace.route !== 'multi_agent_orchestration'
+      ? `Multi-Agent Team (${trace.summonedAgents.length}) · ${baseRouteLabel}`
+      : baseRouteLabel;
 
   return (
     <div className="mb-3 border-b border-zinc-200 pb-2.5 dark:border-zinc-800">
@@ -145,6 +187,21 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
           <span className="font-medium text-teal-700 dark:text-teal-400">
             {routeLabel}
           </span>
+          {trace.detectedLanguage && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>
+                {trace.detectedLanguage.name}
+                {trace.detectedLanguage.isCodeSwitched ? ' (Code-switched)' : ''}
+              </span>
+            </>
+          )}
+          {trace.executionMode && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="capitalize">{trace.executionMode}</span>
+            </>
+          )}
           {trace.matchedDocs.length > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -156,14 +213,14 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
           )}
         </div>
 
-        {trace.steps.length > 0 && (
+        {(trace.steps.length > 0 || (trace.summonedAgents && trace.summonedAgents.length > 0)) && (
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
             className="inline-flex items-center gap-1 text-xs text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 whitespace-nowrap"
           >
-            <span>Context details</span>
+            <span>Orchestration details</span>
             {expanded ? (
               <ChevronUp className="h-3.5 w-3.5" />
             ) : (
@@ -174,7 +231,28 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
       </div>
 
       {expanded && (
-        <div className="mt-2.5 space-y-1.5 rounded-xl bg-zinc-50 p-3 text-xs dark:bg-zinc-950/60">
+        <div className="mt-2.5 space-y-2 rounded-xl bg-zinc-50 p-3 text-xs dark:bg-zinc-950/60">
+          {trace.summonedAgents && trace.summonedAgents.length > 0 && (
+            <div className="space-y-1 border-b border-zinc-200 pb-2 dark:border-zinc-800">
+              <div className="font-semibold text-zinc-800 dark:text-zinc-200">
+                Summoned Specialists
+              </div>
+              {trace.summonedAgents.map((agent) => (
+                <div
+                  key={agent.instanceId}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                >
+                  <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                    {agent.name} ({agent.role})
+                  </span>
+                  <span className="font-mono text-zinc-500 tabular-nums">
+                    {agent.status} · {agent.durationMs}ms · {agent.modelUsed}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {trace.steps.map((step, i) => (
             <div key={i} className="flex items-start gap-2">
               <span className="font-mono text-zinc-400 tabular-nums">
@@ -202,6 +280,8 @@ export function ChatView({
   messages,
   trainingState,
   verifiedFactCount = 0,
+  preferredLanguage = 'auto',
+  voiceOutputEnabled = false,
   isSending,
   pendingUserText,
   streamingReplyText,
@@ -209,15 +289,23 @@ export function ChatView({
   canRetry,
   onRetry,
   onStopTraining,
+  onDecideApproval,
   onSendMessage,
 }: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [forceRoute, setForceRoute] = useState<ForceRouteMode>('auto');
+  const [attachments, setAttachments] = useState<MultimodalAttachment[]>([]);
+  const [isRecording, setIsRecording] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
   const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(
     null,
   );
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const lastAutoSpokenIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -237,15 +325,139 @@ export function ChatView({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending, streamingReplyText]);
 
+  const speakText = (msgId: string, text: string, bcp47?: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    if (speakingMessageId === msgId) {
+      setSpeakingMessageId(null);
+      return;
+    }
+    const clean = text.replace(/```[\s\S]*?```/g, ' Code block omitted. ').slice(0, 1200);
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = bcp47 || getLanguageDefinition(preferredLanguage).bcp47;
+    utterance.onend = () => setSpeakingMessageId(null);
+    utterance.onerror = () => setSpeakingMessageId(null);
+    setSpeakingMessageId(msgId);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  useEffect(() => {
+    if (!voiceOutputEnabled) return;
+    const last = messages[messages.length - 1];
+    if (
+      last?.role === 'assistant' &&
+      last.id !== lastAutoSpokenIdRef.current &&
+      !isSending
+    ) {
+      lastAutoSpokenIdRef.current = last.id;
+      speakText(last.id, last.content, last.detectedLanguage?.bcp47);
+    }
+  }, [messages, voiceOutputEnabled, isSending]);
+
+  const handleFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const next: MultimodalAttachment[] = [];
+    for (const file of Array.from(files).slice(0, 4)) {
+      const id = `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      if (file.type.startsWith('image/')) {
+        if (file.size > 1_500_000) continue;
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(file);
+        });
+        if (dataUrl) {
+          next.push({
+            id,
+            name: file.name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            kind: 'image',
+            dataUrl,
+          });
+        }
+      } else {
+        const text = await file.text().catch(() => '');
+        const isCode = /\.(ts|tsx|js|jsx|py|sql|html|css|json|yml|yaml)$/i.test(
+          file.name,
+        );
+        next.push({
+          id,
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          sizeBytes: file.size,
+          kind: isCode ? 'code' : 'document',
+          extractedText: text.slice(0, 24000),
+        });
+      }
+    }
+    if (next.length > 0) {
+      setAttachments((prev) => [...prev, ...next].slice(0, 4));
+    }
+  };
+
+  const toggleVoiceInput = () => {
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstance;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    if (isRecording && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsRecording(false);
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    recognition.lang = getLanguageDefinition(preferredLanguage).bcp47;
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event) => {
+      const first = event.results?.[0]?.[0]?.transcript;
+      if (first) {
+        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${first}` : first));
+      }
+    };
+    recognition.onerror = () => setIsRecording(false);
+    recognition.onend = () => setIsRecording(false);
+    recognitionRef.current = recognition;
+    setIsRecording(true);
+    recognition.start();
+  };
+
+  const speechInputSupported =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+        .SpeechRecognition ||
+        (window as unknown as { webkitSpeechRecognition?: unknown })
+          .webkitSpeechRecognition,
+    );
+
   const handleSubmit = async (textOverride?: string) => {
-    const text = (textOverride ?? draft).trim();
+    const raw = (textOverride ?? draft).trim();
+    const pendingFiles = textOverride ? [] : attachments;
+    const text =
+      raw ||
+      (pendingFiles.length > 0
+        ? `Please analyze the attached file(s): ${pendingFiles.map((f) => f.name).join(', ')}`
+        : '');
     if (!text || isSending) {
       return;
     }
     if (!textOverride) {
       setDraft('');
+      setAttachments([]);
     }
-    await onSendMessage(text, isAdmin ? forceRoute : 'auto');
+    await onSendMessage(
+      text,
+      isAdmin ? forceRoute : 'auto',
+      pendingFiles.length > 0 ? pendingFiles : undefined,
+    );
   };
 
   const handleCopyMessage = async (msgId: string, content: string) => {
@@ -335,7 +547,24 @@ export function ChatView({
                 {messages.map((msg) => {
                   if (msg.role === 'user') {
                     return (
-                      <div key={msg.id} className="animate-kestrel-in flex justify-end">
+                      <div key={msg.id} className="animate-kestrel-in flex flex-col items-end gap-1.5">
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {msg.attachments.map((att) => (
+                              <span
+                                key={att.id}
+                                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                              >
+                                {att.kind === 'image' ? (
+                                  <ImageIcon className="h-3 w-3 text-teal-600" />
+                                ) : (
+                                  <FileText className="h-3 w-3 text-teal-600" />
+                                )}
+                                <span>{att.name}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         <div className="max-w-[85%] rounded-2xl border border-teal-700/20 bg-teal-700 px-4 py-3 text-sm leading-relaxed text-white shadow-xs whitespace-pre-wrap break-words dark:border-teal-500/20 dark:bg-teal-800">
                           {msg.content}
                         </div>
@@ -343,22 +572,97 @@ export function ChatView({
                     );
                   }
 
+                  const showTrace =
+                    Boolean(msg.trace) &&
+                    (msg.trace!.route === 'multi_agent_orchestration' ||
+                      Boolean(msg.trace!.summonedAgents?.length) ||
+                      Boolean(msg.trace!.pendingApprovalId) ||
+                      (isAdmin && msg.trace!.route !== 'conversational'));
+
                   return (
                     <article
                       key={msg.id}
                       className="animate-kestrel-in rounded-2xl border border-zinc-200 bg-white p-5 transition-colors dark:border-zinc-800 dark:bg-zinc-900"
                     >
-                      {isAdmin &&
-                        msg.trace &&
-                        msg.trace.route !== 'conversational' && (
-                          <TraceBanner trace={msg.trace} />
-                        )}
+                      {showTrace && msg.trace && <TraceBanner trace={msg.trace} />}
+
+                      {msg.summonedAgents && msg.summonedAgents.length > 0 && !showTrace && (
+                        <div className="mb-3 flex flex-wrap items-center gap-1.5 border-b border-zinc-100 pb-2 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+                          <Bot className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                          <span className="font-medium text-zinc-700 dark:text-zinc-200">
+                            {msg.summonedAgents.map((a) => a.name).join(', ')}
+                          </span>
+                          {msg.detectedLanguage && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{msg.detectedLanguage.name}</span>
+                            </>
+                          )}
+                        </div>
+                      )}
 
                       <div className="space-y-2.5 text-sm leading-relaxed text-zinc-800 dark:text-zinc-200 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-teal-600/50 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 dark:[&_blockquote]:text-zinc-400 [&_pre]:max-h-96 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:leading-relaxed [&_pre]:text-zinc-100 [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-zinc-100 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs dark:[&_:not(pre)>code]:bg-zinc-800 [&_a]:text-teal-700 [&_a]:underline dark:[&_a]:text-teal-400 [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-zinc-300 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-zinc-700 [&_td]:border [&_td]:border-zinc-300 [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-zinc-700">
                         <Markdown remarkPlugins={[remarkGfm]}>
                           {msg.content}
                         </Markdown>
                       </div>
+
+                      {msg.pendingApproval && (
+                        <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-300">
+                              <ShieldAlert className="h-4 w-4 shrink-0" />
+                              <span>
+                                Safety Approval Gate · {msg.pendingApproval.title}
+                              </span>
+                            </div>
+                            <span className="font-mono uppercase text-[11px] text-amber-700 dark:text-amber-400">
+                              {msg.pendingApproval.status}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-zinc-700 dark:text-zinc-300">
+                            {msg.pendingApproval.actionSummary}
+                          </p>
+                          {msg.pendingApproval.status === 'pending' && onDecideApproval && (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={decidingApprovalId === msg.pendingApproval.id}
+                                onClick={async () => {
+                                  if (!msg.pendingApproval) return;
+                                  setDecidingApprovalId(msg.pendingApproval.id);
+                                  try {
+                                    await onDecideApproval(msg.pendingApproval.id, 'approved');
+                                  } finally {
+                                    setDecidingApprovalId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                <span>Approve Execution</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={decidingApprovalId === msg.pendingApproval.id}
+                                onClick={async () => {
+                                  if (!msg.pendingApproval) return;
+                                  setDecidingApprovalId(msg.pendingApproval.id);
+                                  try {
+                                    await onDecideApproval(msg.pendingApproval.id, 'denied');
+                                  } finally {
+                                    setDecidingApprovalId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:bg-zinc-900 dark:text-red-300"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                                <span>Deny</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {(() => {
                         const messageSources =
@@ -415,6 +719,32 @@ export function ChatView({
                         </div>
 
                         <div className="flex items-center gap-1">
+                          {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                speakText(
+                                  msg.id,
+                                  msg.content,
+                                  msg.detectedLanguage?.bcp47,
+                                )
+                              }
+                              aria-label="Read response aloud"
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 whitespace-nowrap"
+                            >
+                              <Volume2
+                                className={`h-3.5 w-3.5 ${
+                                  speakingMessageId === msg.id
+                                    ? 'text-teal-600 dark:text-teal-400'
+                                    : ''
+                                }`}
+                              />
+                              <span>
+                                {speakingMessageId === msg.id ? 'Stop' : 'Speak'}
+                              </span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleCopyMessage(msg.id, msg.content)}
@@ -562,13 +892,83 @@ export function ChatView({
               </div>
             )}
 
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {attachments.map((att) => (
+                  <span
+                    key={att.id}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                  >
+                    {att.kind === 'image' ? (
+                      <ImageIcon className="h-3.5 w-3.5 text-teal-600" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 text-teal-600" />
+                    )}
+                    <span className="max-w-[160px] truncate">{att.name}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                      }
+                      aria-label={`Remove ${att.name}`}
+                      className="text-zinc-400 hover:text-red-500"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSubmit();
               }}
-              className="flex items-end gap-2 rounded-2xl border border-zinc-300 bg-white p-2.5 shadow-xs transition-colors focus-within:border-teal-700 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-teal-500"
+              className="flex items-end gap-1.5 rounded-2xl border border-zinc-300 bg-white p-2.5 shadow-xs transition-colors focus-within:border-teal-700 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-teal-500"
             >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.sql,.csv,.html,.css,.yml,.yaml"
+                className="hidden"
+                onChange={(e) => {
+                  void handleFilesSelected(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach files or screenshots"
+                title="Attach images, logs, docs, or source files"
+                className="rounded-xl p-2 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+
+              {speechInputSupported && (
+                <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
+                  title="Speak in English, Hindi, Hinglish, or 17+ languages"
+                  className={`rounded-xl p-2 transition-colors ${
+                    isRecording
+                      ? 'bg-red-600 text-white hover:bg-red-700'
+                      : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
+                  }`}
+                >
+                  {isRecording ? (
+                    <MicOff className="h-4 w-4" />
+                  ) : (
+                    <Mic className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+
               <textarea
                 rows={2}
                 value={draft}
@@ -582,15 +982,15 @@ export function ChatView({
                 aria-label="Message Kestrel"
                 placeholder={
                   isAdmin
-                    ? 'Ask Kestrel anything, audit cosmso.punah.pro, or describe a website to build...'
-                    : 'Message Kestrel...'
+                    ? 'Ask in English/Hindi/Hinglish, summon agents, attach screenshots/code, or build websites...'
+                    : 'Message Kestrel in English, Hindi, Hinglish, or summon specialist agents...'
                 }
                 className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100"
               />
 
               <button
                 type="submit"
-                disabled={isSending || !draft.trim()}
+                disabled={isSending || (!draft.trim() && attachments.length === 0)}
                 aria-label="Send message"
                 className="rounded-xl bg-teal-700 p-2.5 text-white transition-all hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
               >
