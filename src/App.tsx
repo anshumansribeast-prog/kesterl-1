@@ -1347,6 +1347,31 @@ export default function App() {
   const currentPlanName = currentSubscription?.planName ?? 'Free';
   const currentPlanPriceUsd = currentSubscription?.priceMonthlyUsd ?? 0;
 
+  const handleVoicePreferencesChange = (
+    patch: Partial<{
+      preferredLanguage: NonNullable<
+        AssistantStateSnapshot['preferences']
+      >['preferredLanguage'];
+      voiceProfile: NonNullable<AssistantStateSnapshot['preferences']>['voiceProfile'];
+      voicePersona: NonNullable<AssistantStateSnapshot['preferences']>['voicePersona'];
+      voiceRate: number;
+      voicePitch: number;
+    }>,
+  ) => {
+    setSnapshot((prev) => {
+      if (!prev?.preferences) return prev;
+      return {
+        ...prev,
+        preferences: { ...prev.preferences, ...patch },
+      };
+    });
+    void authFetch('/api/settings/kestrel', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).catch(() => {});
+  };
+
   const chatViewElement = (
     <ChatView
       isAdmin={isAdmin}
@@ -1356,6 +1381,11 @@ export default function App() {
       verifiedFactCount={snapshot.verifiedFacts?.length ?? 0}
       preferredLanguage={snapshot.preferences?.preferredLanguage ?? 'auto'}
       voiceOutputEnabled={snapshot.preferences?.voiceOutputEnabled ?? false}
+      voiceProfile={snapshot.preferences?.voiceProfile}
+      voicePersona={snapshot.preferences?.voicePersona}
+      voiceRate={snapshot.preferences?.voiceRate}
+      voicePitch={snapshot.preferences?.voicePitch}
+      onVoicePreferencesChange={handleVoicePreferencesChange}
       isSending={isSending}
       pendingUserText={pendingUserText}
       streamingReplyText={streamingReplyText}

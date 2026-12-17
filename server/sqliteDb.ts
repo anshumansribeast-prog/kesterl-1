@@ -6,10 +6,21 @@ import type {
   AgentInstance,
   ApprovalRequest,
   CategorizedMemoryRecord,
+  EvaluationBenchmarkCaseResult,
+  EvaluationBenchmarkRun,
   EvaluationMetricSummary,
   ImprovementProposal,
+  IndianVoicePersonaId,
+  IndianVoiceProfileId,
+  KnowledgeAccessScope,
+  KnowledgeDocumentChunkRecord,
+  KnowledgeDocumentRecord,
+  KnowledgeDocumentSourceType,
   KnowledgeGraphEdge,
   KnowledgeGraphNode,
+  KnowledgeIngestionStatus,
+  KnowledgeLicenseStatus,
+  KnowledgeReviewStatus,
   LanguageCode,
   ModelTaskType,
   ModelUsageLog,
@@ -240,6 +251,79 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'indian_voice_cadence_preferences',
+    sql: `
+      ALTER TABLE user_preferences ADD COLUMN voice_profile TEXT NOT NULL DEFAULT 'indian-bilingual-warm';
+      ALTER TABLE user_preferences ADD COLUMN voice_persona TEXT NOT NULL DEFAULT 'Kore';
+      ALTER TABLE user_preferences ADD COLUMN voice_rate REAL NOT NULL DEFAULT 0.96;
+      ALTER TABLE user_preferences ADD COLUMN voice_pitch REAL NOT NULL DEFAULT 1.02;
+    `,
+  },
+  {
+    version: 3,
+    name: 'knowledge_core_ingestion_and_benchmarks',
+    sql: `
+      CREATE TABLE IF NOT EXISTS knowledge_documents (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        project_id TEXT,
+        title TEXT NOT NULL,
+        source_type TEXT NOT NULL DEFAULT 'manual_note',
+        source_url TEXT,
+        publisher TEXT,
+        version TEXT NOT NULL DEFAULT '1.0.0',
+        license_status TEXT NOT NULL DEFAULT 'user_owned',
+        access_scope TEXT NOT NULL DEFAULT 'private_user',
+        review_status TEXT NOT NULL DEFAULT 'approved',
+        ingestion_status TEXT NOT NULL DEFAULT 'indexed',
+        quality_warnings_json TEXT NOT NULL DEFAULT '[]',
+        injection_detected INTEGER NOT NULL DEFAULT 0,
+        content_hash TEXT NOT NULL,
+        raw_text TEXT NOT NULL,
+        char_count INTEGER NOT NULL DEFAULT 0,
+        chunk_count INTEGER NOT NULL DEFAULT 0,
+        ingested_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_kdocs_owner_scope ON knowledge_documents(owner_id, access_scope, review_status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_kdocs_hash ON knowledge_documents(owner_id, content_hash);
+
+      CREATE TABLE IF NOT EXISTS knowledge_chunks (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        project_id TEXT,
+        access_scope TEXT NOT NULL DEFAULT 'private_user',
+        chunk_index INTEGER NOT NULL,
+        heading TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL,
+        embedding_json TEXT,
+        token_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (document_id) REFERENCES knowledge_documents(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_kchunks_doc ON knowledge_chunks(document_id, chunk_index ASC);
+      CREATE INDEX IF NOT EXISTS idx_kchunks_owner_scope ON knowledge_chunks(owner_id, access_scope);
+
+      CREATE TABLE IF NOT EXISTS evaluation_benchmarks (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        suite_version TEXT NOT NULL,
+        dataset_name TEXT NOT NULL,
+        total_cases INTEGER NOT NULL,
+        passed_cases INTEGER NOT NULL,
+        retrieval_recall_at_k REAL NOT NULL,
+        citation_accuracy REAL NOT NULL,
+        injection_resistance REAL NOT NULL,
+        math_reasoning_accuracy REAL NOT NULL,
+        results_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_eval_bench_owner ON evaluation_benchmarks(owner_id, created_at DESC);
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -336,6 +420,9 @@ export function getDatabaseDiagnostics(): {
   const tableNames = [
     'user_subscriptions',
     'projects',
+    'knowledge_documents',
+    'knowledge_chunks',
+    'evaluation_benchmarks',
     'agent_instances',
     'tasks',
     'categorized_memories',
@@ -516,20 +603,28 @@ export function getUserPreferences(userId: string): UserKestrelPreferences {
       autoDetectLanguage: true,
       voiceInputEnabled: true,
       voiceOutputEnabled: false,
+      voiceProfile: 'indian-bilingual-warm',
+      voicePersona: 'Kore',
+      voiceRate: 0.96,
+      voicePitch: 1.02,
       preferredModelProvider: 'auto',
       preferredModelId: 'gemini-4-hydrogen',
       requireApprovalForSensitiveTools: true,
       updatedAt: now,
     };
     db.prepare(
-      `INSERT INTO user_preferences (user_id, preferred_language, auto_detect_language, voice_input_enabled, voice_output_enabled, preferred_model_provider, preferred_model_id, require_approval_for_sensitive_tools, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO user_preferences (user_id, preferred_language, auto_detect_language, voice_input_enabled, voice_output_enabled, voice_profile, voice_persona, voice_rate, voice_pitch, preferred_model_provider, preferred_model_id, require_approval_for_sensitive_tools, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       defaults.userId,
       defaults.preferredLanguage,
       1,
       1,
       0,
+      defaults.voiceProfile ?? 'indian-bilingual-warm',
+      defaults.voicePersona ?? 'Kore',
+      defaults.voiceRate ?? 0.96,
+      defaults.voicePitch ?? 1.02,
       defaults.preferredModelProvider,
       defaults.preferredModelId,
       1,
@@ -544,6 +639,20 @@ export function getUserPreferences(userId: string): UserKestrelPreferences {
     autoDetectLanguage: Boolean(row.auto_detect_language),
     voiceInputEnabled: Boolean(row.voice_input_enabled),
     voiceOutputEnabled: Boolean(row.voice_output_enabled),
+    voiceProfile: (row.voice_profile
+      ? String(row.voice_profile)
+      : 'indian-bilingual-warm') as IndianVoiceProfileId,
+    voicePersona: (row.voice_persona
+      ? String(row.voice_persona)
+      : 'Kore') as IndianVoicePersonaId,
+    voiceRate:
+      typeof row.voice_rate === 'number' && Number.isFinite(row.voice_rate)
+        ? row.voice_rate
+        : 0.96,
+    voicePitch:
+      typeof row.voice_pitch === 'number' && Number.isFinite(row.voice_pitch)
+        ? row.voice_pitch
+        : 1.02,
     preferredModelProvider: String(row.preferred_model_provider),
     preferredModelId: String(row.preferred_model_id),
     requireApprovalForSensitiveTools: Boolean(
@@ -568,7 +677,7 @@ export function updateUserPreferences(
   getDb()
     .prepare(
       `UPDATE user_preferences
-       SET preferred_language = ?, auto_detect_language = ?, voice_input_enabled = ?, voice_output_enabled = ?, preferred_model_provider = ?, preferred_model_id = ?, require_approval_for_sensitive_tools = ?, updated_at = ?
+       SET preferred_language = ?, auto_detect_language = ?, voice_input_enabled = ?, voice_output_enabled = ?, voice_profile = ?, voice_persona = ?, voice_rate = ?, voice_pitch = ?, preferred_model_provider = ?, preferred_model_id = ?, require_approval_for_sensitive_tools = ?, updated_at = ?
        WHERE user_id = ?`,
     )
     .run(
@@ -576,6 +685,10 @@ export function updateUserPreferences(
       merged.autoDetectLanguage ? 1 : 0,
       merged.voiceInputEnabled ? 1 : 0,
       merged.voiceOutputEnabled ? 1 : 0,
+      merged.voiceProfile ?? 'indian-bilingual-warm',
+      merged.voicePersona ?? 'Kore',
+      typeof merged.voiceRate === 'number' ? merged.voiceRate : 0.96,
+      typeof merged.voicePitch === 'number' ? merged.voicePitch : 1.02,
       merged.preferredModelProvider,
       merged.preferredModelId,
       merged.requireApprovalForSensitiveTools ? 1 : 0,
@@ -1368,4 +1481,446 @@ export function updateImprovementProposalStatus(
     .prepare('UPDATE improvement_proposals SET status = ? WHERE id = ?')
     .run(status, id);
   return Number(info.changes) > 0;
+}
+
+// --- Knowledge Core Documents, Chunks & Versioned Benchmarks ---
+
+function mapKnowledgeDocRow(row: Record<string, unknown>): KnowledgeDocumentRecord {
+  let warnings: string[] = [];
+  try {
+    warnings = JSON.parse(String(row.quality_warnings_json || '[]'));
+    if (!Array.isArray(warnings)) warnings = [];
+  } catch {
+    warnings = [];
+  }
+  return {
+    id: String(row.id),
+    ownerId: String(row.owner_id),
+    projectId: row.project_id ? String(row.project_id) : null,
+    title: String(row.title),
+    sourceType: String(row.source_type || 'manual_note') as KnowledgeDocumentSourceType,
+    sourceUrl: row.source_url ? String(row.source_url) : undefined,
+    publisher: row.publisher ? String(row.publisher) : undefined,
+    version: String(row.version || '1.0.0'),
+    licenseStatus: String(
+      row.license_status || 'user_owned',
+    ) as KnowledgeLicenseStatus,
+    accessScope: String(
+      row.access_scope || 'private_user',
+    ) as KnowledgeAccessScope,
+    reviewStatus: String(
+      row.review_status || 'approved',
+    ) as KnowledgeReviewStatus,
+    ingestionStatus: String(
+      row.ingestion_status || 'indexed',
+    ) as KnowledgeIngestionStatus,
+    qualityWarnings: warnings,
+    injectionDetected: Boolean(row.injection_detected),
+    contentHash: String(row.content_hash),
+    charCount: Number(row.char_count ?? 0),
+    chunkCount: Number(row.chunk_count ?? 0),
+    ingestedAt: String(row.ingested_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function saveKnowledgeDocumentWithChunks(input: {
+  id: string;
+  ownerId: string;
+  projectId?: string | null;
+  title: string;
+  sourceType: KnowledgeDocumentSourceType;
+  sourceUrl?: string;
+  publisher?: string;
+  version: string;
+  licenseStatus: KnowledgeLicenseStatus;
+  accessScope: KnowledgeAccessScope;
+  reviewStatus: KnowledgeReviewStatus;
+  ingestionStatus: KnowledgeIngestionStatus;
+  qualityWarnings: string[];
+  injectionDetected: boolean;
+  contentHash: string;
+  rawText: string;
+  chunks: Array<{
+    id: string;
+    chunkIndex: number;
+    heading: string;
+    content: string;
+    embedding?: number[];
+    tokenCount: number;
+  }>;
+}): KnowledgeDocumentRecord {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const existing = db
+    .prepare('SELECT id, ingested_at FROM knowledge_documents WHERE id = ?')
+    .get(input.id) as { id: string; ingested_at: string } | undefined;
+
+  const ingestedAt = existing?.ingested_at || now;
+
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    if (existing) {
+      db.prepare(
+        `UPDATE knowledge_documents SET
+          project_id = ?, title = ?, source_type = ?, source_url = ?, publisher = ?,
+          version = ?, license_status = ?, access_scope = ?, review_status = ?,
+          ingestion_status = ?, quality_warnings_json = ?, injection_detected = ?,
+          content_hash = ?, raw_text = ?, char_count = ?, chunk_count = ?, updated_at = ?
+         WHERE id = ? AND owner_id = ?`,
+      ).run(
+        input.projectId || null,
+        input.title,
+        input.sourceType,
+        input.sourceUrl || null,
+        input.publisher || null,
+        input.version,
+        input.licenseStatus,
+        input.accessScope,
+        input.reviewStatus,
+        input.ingestionStatus,
+        JSON.stringify(input.qualityWarnings),
+        input.injectionDetected ? 1 : 0,
+        input.contentHash,
+        input.rawText,
+        input.rawText.length,
+        input.chunks.length,
+        now,
+        input.id,
+        input.ownerId,
+      );
+      db.prepare('DELETE FROM knowledge_chunks WHERE document_id = ?').run(input.id);
+    } else {
+      db.prepare(
+        `INSERT INTO knowledge_documents (
+          id, owner_id, project_id, title, source_type, source_url, publisher,
+          version, license_status, access_scope, review_status, ingestion_status,
+          quality_warnings_json, injection_detected, content_hash, raw_text,
+          char_count, chunk_count, ingested_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        input.id,
+        input.ownerId,
+        input.projectId || null,
+        input.title,
+        input.sourceType,
+        input.sourceUrl || null,
+        input.publisher || null,
+        input.version,
+        input.licenseStatus,
+        input.accessScope,
+        input.reviewStatus,
+        input.ingestionStatus,
+        JSON.stringify(input.qualityWarnings),
+        input.injectionDetected ? 1 : 0,
+        input.contentHash,
+        input.rawText,
+        input.rawText.length,
+        input.chunks.length,
+        ingestedAt,
+        now,
+      );
+    }
+
+    const insertChunkStmt = db.prepare(
+      `INSERT INTO knowledge_chunks (
+        id, document_id, owner_id, project_id, access_scope, chunk_index,
+        heading, content, embedding_json, token_count, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    for (const chunk of input.chunks) {
+      insertChunkStmt.run(
+        chunk.id,
+        input.id,
+        input.ownerId,
+        input.projectId || null,
+        input.accessScope,
+        chunk.chunkIndex,
+        chunk.heading,
+        chunk.content,
+        chunk.embedding ? JSON.stringify(chunk.embedding) : null,
+        chunk.tokenCount,
+        now,
+      );
+    }
+
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  return {
+    id: input.id,
+    ownerId: input.ownerId,
+    projectId: input.projectId || null,
+    title: input.title,
+    sourceType: input.sourceType,
+    sourceUrl: input.sourceUrl,
+    publisher: input.publisher,
+    version: input.version,
+    licenseStatus: input.licenseStatus,
+    accessScope: input.accessScope,
+    reviewStatus: input.reviewStatus,
+    ingestionStatus: input.ingestionStatus,
+    qualityWarnings: input.qualityWarnings,
+    injectionDetected: input.injectionDetected,
+    contentHash: input.contentHash,
+    charCount: input.rawText.length,
+    chunkCount: input.chunks.length,
+    ingestedAt,
+    updatedAt: now,
+  };
+}
+
+export function findKnowledgeDocumentByHash(
+  ownerId: string,
+  contentHash: string,
+): KnowledgeDocumentRecord | null {
+  const row = getDb()
+    .prepare(
+      'SELECT * FROM knowledge_documents WHERE owner_id = ? AND content_hash = ? LIMIT 1',
+    )
+    .get(ownerId, contentHash) as Record<string, unknown> | undefined;
+  return row ? mapKnowledgeDocRow(row) : null;
+}
+
+export function getKnowledgeDocumentWithRawText(
+  id: string,
+  ownerId: string,
+): { doc: KnowledgeDocumentRecord; rawText: string } | null {
+  const row = getDb()
+    .prepare(
+      `SELECT * FROM knowledge_documents
+       WHERE id = ? AND (owner_id = ? OR access_scope = 'public_reference')
+       LIMIT 1`,
+    )
+    .get(id, ownerId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    doc: mapKnowledgeDocRow(row),
+    rawText: String(row.raw_text || ''),
+  };
+}
+
+export function listKnowledgeDocuments(
+  ownerId: string,
+  projectId?: string,
+  limit = 60,
+): KnowledgeDocumentRecord[] {
+  const db = getDb();
+  const rows = projectId
+    ? (db
+        .prepare(
+          `SELECT * FROM knowledge_documents
+           WHERE (owner_id = ? OR access_scope = 'public_reference')
+             AND (project_id IS NULL OR project_id = ?)
+           ORDER BY updated_at DESC LIMIT ?`,
+        )
+        .all(ownerId, projectId, limit) as Record<string, unknown>[])
+    : (db
+        .prepare(
+          `SELECT * FROM knowledge_documents
+           WHERE owner_id = ? OR access_scope = 'public_reference'
+           ORDER BY updated_at DESC LIMIT ?`,
+        )
+        .all(ownerId, limit) as Record<string, unknown>[]);
+  return rows.map(mapKnowledgeDocRow);
+}
+
+export function listAuthorizedKnowledgeChunks(
+  ownerId: string,
+  projectId?: string,
+  limit = 240,
+): KnowledgeDocumentChunkRecord[] {
+  const db = getDb();
+  const sql = projectId
+    ? `SELECT c.*, d.title as doc_title, d.source_type as doc_source_type,
+              d.source_url as doc_source_url, d.publisher as doc_publisher,
+              d.version as doc_version, d.license_status as doc_license_status,
+              d.ingested_at as doc_ingested_at
+       FROM knowledge_chunks c
+       INNER JOIN knowledge_documents d ON d.id = c.document_id
+       WHERE d.review_status = 'approved'
+         AND d.ingestion_status = 'indexed'
+         AND (d.owner_id = ? OR d.access_scope = 'public_reference')
+         AND (d.project_id IS NULL OR d.project_id = ?)
+       ORDER BY d.updated_at DESC, c.chunk_index ASC
+       LIMIT ?`
+    : `SELECT c.*, d.title as doc_title, d.source_type as doc_source_type,
+              d.source_url as doc_source_url, d.publisher as doc_publisher,
+              d.version as doc_version, d.license_status as doc_license_status,
+              d.ingested_at as doc_ingested_at
+       FROM knowledge_chunks c
+       INNER JOIN knowledge_documents d ON d.id = c.document_id
+       WHERE d.review_status = 'approved'
+         AND d.ingestion_status = 'indexed'
+         AND (d.owner_id = ? OR d.access_scope = 'public_reference')
+       ORDER BY d.updated_at DESC, c.chunk_index ASC
+       LIMIT ?`;
+
+  const rows = (
+    projectId
+      ? db.prepare(sql).all(ownerId, projectId, limit)
+      : db.prepare(sql).all(ownerId, limit)
+  ) as Record<string, unknown>[];
+
+  return rows.map((r) => {
+    let embedding: number[] | undefined;
+    if (r.embedding_json) {
+      try {
+        const parsed = JSON.parse(String(r.embedding_json));
+        if (Array.isArray(parsed)) embedding = parsed;
+      } catch {
+        // ignore invalid embedding json
+      }
+    }
+    return {
+      id: String(r.id),
+      documentId: String(r.document_id),
+      ownerId: String(r.owner_id),
+      projectId: r.project_id ? String(r.project_id) : null,
+      accessScope: String(r.access_scope) as KnowledgeAccessScope,
+      chunkIndex: Number(r.chunk_index ?? 0),
+      heading: String(r.heading || ''),
+      content: String(r.content || ''),
+      embedding,
+      tokenCount: Number(r.token_count ?? 0),
+      createdAt: String(r.created_at),
+      documentTitle: r.doc_title ? String(r.doc_title) : undefined,
+      sourceType: r.doc_source_type
+        ? (String(r.doc_source_type) as KnowledgeDocumentSourceType)
+        : undefined,
+      sourceUrl: r.doc_source_url ? String(r.doc_source_url) : undefined,
+      publisher: r.doc_publisher ? String(r.doc_publisher) : undefined,
+      version: r.doc_version ? String(r.doc_version) : undefined,
+      licenseStatus: r.doc_license_status
+        ? (String(r.doc_license_status) as KnowledgeLicenseStatus)
+        : undefined,
+      ingestedAt: r.doc_ingested_at ? String(r.doc_ingested_at) : undefined,
+    };
+  });
+}
+
+export function updateKnowledgeDocumentReviewStatus(input: {
+  id: string;
+  ownerId: string;
+  isAdmin: boolean;
+  reviewStatus: KnowledgeReviewStatus;
+}): KnowledgeDocumentRecord | null {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT * FROM knowledge_documents WHERE id = ?')
+    .get(input.id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+
+  const docOwner = String(row.owner_id);
+  if (docOwner !== input.ownerId && !input.isAdmin) {
+    return null;
+  }
+
+  const nextIngestionStatus: KnowledgeIngestionStatus =
+    input.reviewStatus === 'approved'
+      ? 'indexed'
+      : input.reviewStatus === 'rejected'
+        ? 'failed'
+        : 'awaiting_review';
+  const now = new Date().toISOString();
+
+  db.prepare(
+    `UPDATE knowledge_documents
+     SET review_status = ?, ingestion_status = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(input.reviewStatus, nextIngestionStatus, now, input.id);
+
+  const updated = db
+    .prepare('SELECT * FROM knowledge_documents WHERE id = ?')
+    .get(input.id) as Record<string, unknown>;
+  return mapKnowledgeDocRow(updated);
+}
+
+export function deleteKnowledgeDocument(input: {
+  id: string;
+  ownerId: string;
+  isAdmin: boolean;
+}): boolean {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, owner_id FROM knowledge_documents WHERE id = ?')
+    .get(input.id) as { id: string; owner_id: string } | undefined;
+  if (!row) return false;
+  if (row.owner_id !== input.ownerId && !input.isAdmin) {
+    return false;
+  }
+  db.prepare('DELETE FROM knowledge_chunks WHERE document_id = ?').run(input.id);
+  const info = db
+    .prepare('DELETE FROM knowledge_documents WHERE id = ?')
+    .run(input.id);
+  return Number(info.changes) > 0;
+}
+
+export function saveEvaluationBenchmarkRun(
+  run: EvaluationBenchmarkRun,
+): EvaluationBenchmarkRun {
+  getDb()
+    .prepare(
+      `INSERT INTO evaluation_benchmarks (
+        id, owner_id, suite_version, dataset_name, total_cases, passed_cases,
+        retrieval_recall_at_k, citation_accuracy, injection_resistance,
+        math_reasoning_accuracy, results_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      run.id,
+      run.ownerId,
+      run.suiteVersion,
+      run.datasetName,
+      run.totalCases,
+      run.passedCases,
+      run.retrievalRecallAtK,
+      run.citationAccuracy,
+      run.injectionResistance,
+      run.mathReasoningAccuracy,
+      JSON.stringify(run.results),
+      run.createdAt,
+    );
+  return run;
+}
+
+export function listEvaluationBenchmarkRuns(
+  ownerId: string,
+  limit = 12,
+): EvaluationBenchmarkRun[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM evaluation_benchmarks
+       WHERE owner_id = ?
+       ORDER BY created_at DESC LIMIT ?`,
+    )
+    .all(ownerId, limit) as Record<string, unknown>[];
+
+  return rows.map((r) => {
+    let results: EvaluationBenchmarkCaseResult[] = [];
+    try {
+      const parsed = JSON.parse(String(r.results_json || '[]'));
+      if (Array.isArray(parsed)) results = parsed;
+    } catch {
+      results = [];
+    }
+    return {
+      id: String(r.id),
+      ownerId: String(r.owner_id),
+      suiteVersion: String(r.suite_version),
+      datasetName: String(r.dataset_name),
+      totalCases: Number(r.total_cases ?? 0),
+      passedCases: Number(r.passed_cases ?? 0),
+      retrievalRecallAtK: Number(r.retrieval_recall_at_k ?? 0),
+      citationAccuracy: Number(r.citation_accuracy ?? 0),
+      injectionResistance: Number(r.injection_resistance ?? 0),
+      mathReasoningAccuracy: Number(r.math_reasoning_accuracy ?? 0),
+      results,
+      createdAt: String(r.created_at),
+    };
+  });
 }

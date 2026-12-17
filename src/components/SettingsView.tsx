@@ -3,6 +3,8 @@ import { Check, Database, Globe, ShieldCheck, Sparkles, Volume2 } from 'lucide-r
 import type {
   EvaluationMetricSummary,
   ImprovementProposal,
+  IndianVoicePersonaId,
+  IndianVoiceProfileId,
   LanguageCode,
   LanguageDefinition,
   SubscriptionLedgerEntry,
@@ -10,7 +12,16 @@ import type {
   UserKestrelPreferences,
   UserSubscription,
 } from '../types/assistant';
+import {
+  DEFAULT_VOICE_PERSONA_ID,
+  DEFAULT_VOICE_PROFILE_ID,
+  getSpeechProfile,
+  INDIAN_VOICE_PERSONA_LIST,
+  INDIAN_VOICE_PROFILE_LIST,
+  speakWithIndianVoicePipeline,
+} from '../utils/indianSpeechEngine';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
+import { KnowledgeCorePanel } from './KnowledgeCorePanel';
 import { PlansGrid } from './PlansModal';
 
 interface SettingsViewProps {
@@ -255,7 +266,7 @@ export function SettingsView({
               <label className="flex items-center justify-between gap-3 text-xs">
                 <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300">
                   <Volume2 className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>Auto-Speak Assistant Replies (Web Speech TTS)</span>
+                  <span>Auto-Speak Assistant Replies (Indian Bilingual)</span>
                 </span>
                 <input
                   type="checkbox"
@@ -266,6 +277,143 @@ export function SettingsView({
                   className="h-4 w-4 accent-teal-700"
                 />
               </label>
+
+              <div className="space-y-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                    Indian Accent &amp; Cadence Tuning
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const activeProf =
+                        prefs.voiceProfile ?? DEFAULT_VOICE_PROFILE_ID;
+                      const profDef = getSpeechProfile(activeProf);
+                      void speakWithIndianVoicePipeline({
+                        text: 'नमस्ते! मैं केस्टरल हूँ — I speak fluent Hindi and natural Indian English with warm Indian cadence.',
+                        authFetch,
+                        preferNeuralTts: true,
+                        options: {
+                          profileId: activeProf,
+                          personaId:
+                            prefs.voicePersona ?? DEFAULT_VOICE_PERSONA_ID,
+                          preferredLanguage: prefs.preferredLanguage,
+                          rateOverride: prefs.voiceRate ?? profDef.baseRate,
+                          pitchOverride: prefs.voicePitch ?? profDef.basePitch,
+                          lexiconEnabled: true,
+                          bilingualSegmentSwitch: true,
+                        },
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal-600/30 bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-300"
+                  >
+                    <Volume2 className="h-3 w-3" />
+                    <span>Test Indian Voice</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="settings-voice-profile"
+                      className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                    >
+                      Accent &amp; Cadence Profile
+                    </label>
+                    <select
+                      id="settings-voice-profile"
+                      disabled={saving}
+                      value={prefs.voiceProfile ?? DEFAULT_VOICE_PROFILE_ID}
+                      onChange={(e) => {
+                        const nextId = e.target.value as IndianVoiceProfileId;
+                        const profDef = getSpeechProfile(nextId);
+                        void updatePref({
+                          voiceProfile: nextId,
+                          voiceRate: profDef.baseRate,
+                          voicePitch: profDef.basePitch,
+                        });
+                      }}
+                      className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    >
+                      {INDIAN_VOICE_PROFILE_LIST.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="settings-voice-persona"
+                      className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+                    >
+                      Voice Persona
+                    </label>
+                    <select
+                      id="settings-voice-persona"
+                      disabled={saving}
+                      value={prefs.voicePersona ?? DEFAULT_VOICE_PERSONA_ID}
+                      onChange={(e) =>
+                        updatePref({
+                          voicePersona: e.target.value as IndianVoicePersonaId,
+                        })
+                      }
+                      className="w-full rounded-xl border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    >
+                      {INDIAN_VOICE_PERSONA_LIST.map((persona) => (
+                        <option key={persona.id} value={persona.id}>
+                          {persona.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
+                      <label htmlFor="settings-voice-rate">Cadence Pace</label>
+                      <span className="font-mono tabular-nums">
+                        {(prefs.voiceRate ?? 0.96).toFixed(2)}x
+                      </span>
+                    </div>
+                    <input
+                      id="settings-voice-rate"
+                      type="range"
+                      min={0.78}
+                      max={1.2}
+                      step={0.02}
+                      value={prefs.voiceRate ?? 0.96}
+                      onChange={(e) =>
+                        updatePref({ voiceRate: Number(e.target.value) })
+                      }
+                      className="w-full accent-teal-700"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px] text-zinc-600 dark:text-zinc-400">
+                      <label htmlFor="settings-voice-pitch">Pitch Modulation</label>
+                      <span className="font-mono tabular-nums">
+                        {(prefs.voicePitch ?? 1.02).toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      id="settings-voice-pitch"
+                      type="range"
+                      min={0.85}
+                      max={1.2}
+                      step={0.01}
+                      value={prefs.voicePitch ?? 1.02}
+                      onChange={(e) =>
+                        updatePref({ voicePitch: Number(e.target.value) })
+                      }
+                      className="w-full accent-teal-700"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="rounded-2xl border border-zinc-200 bg-white p-5 space-y-4 dark:border-zinc-800 dark:bg-zinc-900">
@@ -403,6 +551,8 @@ export function SettingsView({
             </div>
           )}
         </section>
+
+        <KnowledgeCorePanel authFetch={authFetch} />
       </div>
     </div>
   );

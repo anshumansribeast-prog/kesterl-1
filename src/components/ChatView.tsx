@@ -30,15 +30,25 @@ import {
 import type {
   AgentInstance,
   ChatMessage,
+  IndianVoicePersonaId,
+  IndianVoiceProfileId,
   LanguageCode,
   MultimodalAttachment,
   OrchestratorTask,
   PipelineTrace,
   TrainingLoopState,
+  UserKestrelPreferences,
   VerifiedFact,
   WebsiteArtifact,
 } from '../types/assistant';
-import { getLanguageDefinition } from '../utils/multilingualEngine';
+import {
+  DEFAULT_VOICE_PERSONA_ID,
+  DEFAULT_VOICE_PROFILE_ID,
+  resolveIndianBcp47,
+  speakWithIndianVoicePipeline,
+  stopIndianSpeechPlayback,
+} from '../utils/indianSpeechEngine';
+import { sanitizeAccountDisplayName } from '../utils/greetingsCatalog';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
 import { LiveVoiceCallPane } from './LiveVoiceCallPane';
 
@@ -63,6 +73,13 @@ interface ChatViewProps {
   verifiedFactCount?: number;
   preferredLanguage?: LanguageCode;
   voiceOutputEnabled?: boolean;
+  voiceProfile?: IndianVoiceProfileId;
+  voicePersona?: IndianVoicePersonaId;
+  voiceRate?: number;
+  voicePitch?: number;
+  onVoicePreferencesChange?: (
+    patch: Partial<Omit<UserKestrelPreferences, 'userId' | 'updatedAt'>>,
+  ) => void;
   isSending: boolean;
   pendingUserText?: string | null;
   streamingReplyText?: string | null;
@@ -291,6 +308,11 @@ export function ChatView({
   verifiedFactCount = 0,
   preferredLanguage = 'auto',
   voiceOutputEnabled = false,
+  voiceProfile = DEFAULT_VOICE_PROFILE_ID,
+  voicePersona = DEFAULT_VOICE_PERSONA_ID,
+  voiceRate,
+  voicePitch,
+  onVoicePreferencesChange,
   isSending,
   pendingUserText,
   streamingReplyText,
@@ -340,23 +362,35 @@ export function ChatView({
   }, [messages.length, isSending, streamingReplyText]);
 
   const speakText = (msgId: string, text: string, bcp47?: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
+    stopIndianSpeechPlayback();
     if (speakingMessageId === msgId) {
       setSpeakingMessageId(null);
       return;
     }
-    const clean = text.replace(/```[\s\S]*?```/g, ' Code block omitted. ').slice(0, 1200);
-    const utterance = new SpeechSynthesisUtterance(clean);
-    utterance.lang = bcp47 || getLanguageDefinition(preferredLanguage).bcp47;
-    utterance.onend = () => setSpeakingMessageId(null);
-    utterance.onerror = () => setSpeakingMessageId(null);
     setSpeakingMessageId(msgId);
-    window.speechSynthesis.speak(utterance);
+    void speakWithIndianVoicePipeline({
+      text,
+      authFetch,
+      preferNeuralTts: true,
+      options: {
+        profileId: voiceProfile,
+        personaId: voicePersona,
+        preferredLanguage,
+        hintedBcp47: bcp47,
+        rateOverride: voiceRate,
+        pitchOverride: voicePitch,
+        lexiconEnabled: true,
+        bilingualSegmentSwitch: true,
+      },
+      onEnd: () =>
+        setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
+      onError: () =>
+        setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
+    });
   };
 
   useEffect(() => {
-    if (!voiceOutputEnabled) return;
+    if (!voiceOutputEnabled || voiceCallOpen) return;
     const last = messages[messages.length - 1];
     if (
       last?.role === 'assistant' &&
@@ -366,7 +400,7 @@ export function ChatView({
       lastAutoSpokenIdRef.current = last.id;
       speakText(last.id, last.content, last.detectedLanguage?.bcp47);
     }
-  }, [messages, voiceOutputEnabled, isSending]);
+  }, [messages, voiceOutputEnabled, voiceCallOpen, isSending]);
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -427,7 +461,10 @@ export function ChatView({
     }
 
     const recognition = new SpeechRec();
-    recognition.lang = getLanguageDefinition(preferredLanguage).bcp47;
+    recognition.lang = resolveIndianBcp47(
+      preferredLanguage === 'hi' ? 'hi-IN' : 'en-IN',
+      preferredLanguage,
+    );
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     recognition.onresult = (event) => {
@@ -484,7 +521,8 @@ export function ChatView({
     }
   };
 
-  const firstName = userName.trim().split(/\s+/)[0] || 'there';
+  const cleanDisplayName = sanitizeAccountDisplayName(userName);
+  const firstName = cleanDisplayName ? cleanDisplayName.split(/\s+/)[0] : '';
   const starterPrompts = isAdmin ? ADMIN_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
   const hasMessages = messages.length > 0 || Boolean(pendingUserText);
   const lastMessage = messages[messages.length - 1];
@@ -517,14 +555,20 @@ export function ChatView({
                 <div className="mb-3 inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
                   <Sparkles className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
                   <span>
-                    {isAdmin ? 'Kestrel Admin Workspace' : `Welcome back, ${firstName}`}
+                    {isAdmin
+                      ? 'Kestrel Admin Workspace'
+                      : firstName
+                        ? `Welcome back, ${firstName}`
+                        : 'Free Chat Workspace'}
                   </span>
                 </div>
 
                 <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 md:text-3xl [text-wrap:balance]">
                   {isAdmin
-                    ? `Ready when you are, ${firstName}.`
-                    : `Hello, ${firstName}. What are we building today?`}
+                    ? `Ready when you are${firstName ? `, ${firstName}` : ''}.`
+                    : firstName
+                      ? `Hello, ${firstName}. What are we building today?`
+                      : 'Hello. What are we building today?'}
                 </h1>
                 <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
                   {isAdmin
@@ -970,8 +1014,8 @@ export function ChatView({
                 aria-label="Message Kestrel"
                 placeholder={
                   isAdmin
-                    ? 'Ask in English/Hindi/Hinglish, summon agents, attach screenshots/code, or build websites...'
-                    : 'Message Kestrel in English, Hindi, Hinglish, or summon specialist agents...'
+                    ? 'Ask in English, Hindi, or Hinglish, attach code, or audit projects...'
+                    : 'Ask Kestrel in English, Hindi, or Hinglish...'
                 }
                 className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100"
               />
@@ -1006,6 +1050,12 @@ export function ChatView({
           lastAssistantMessage={messages[messages.length - 1]}
           isSending={isSending}
           preferredLanguage={preferredLanguage}
+          voiceProfile={voiceProfile}
+          voicePersona={voicePersona}
+          voiceRate={voiceRate}
+          voicePitch={voicePitch}
+          authFetch={authFetch}
+          onVoicePreferencesChange={onVoicePreferencesChange}
         />
       )}
     </div>

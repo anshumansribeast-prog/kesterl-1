@@ -55,7 +55,12 @@ import {
 } from './orchestratorEngine.ts';
 import {
   getUserPreferences,
+  listAuthorizedKnowledgeChunks,
 } from './sqliteDb.ts';
+import {
+  detectExactMathQuery,
+  safeEvaluateMathExpression,
+} from './knowledgeIngestion.ts';
 import {
   getSnapshotForUser,
   getStore,
@@ -398,6 +403,39 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
+  // 1C. Deterministic Exact Arithmetic Reasoning Tool (zero eval)
+  const exactMathExpr = detectExactMathQuery(trimmed);
+  if (exactMathExpr) {
+    const calc = safeEvaluateMathExpression(exactMathExpr);
+    if (calc.ok && calc.formatted !== undefined) {
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: `**Exact Calculation Result:** \`${exactMathExpr}\` = **${calc.formatted}**\n\nComputed via Kestrel's deterministic arithmetic parser (no floating-point guesswork).`,
+        route: 'verified_database',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-deterministic-math-v1',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        detectedLanguage: orchestration?.plan.detectedLanguage,
+        steps: [
+          {
+            label: 'Deterministic Math Tool',
+            detail: `Evaluated "${exactMathExpr}" cleanly -> ${calc.formatted}.`,
+            status: 'done',
+          },
+        ],
+      });
+    }
+  }
+
   // 2. Preserve specialized local handlers: Audits, Fed Project Data, Non-Admin audit guard, Pure Greetings, System Prompt inquiry
   const isSpecialLocalHandled =
     Boolean(preFetchedAudits && preFetchedAudits.length > 0) ||
@@ -408,12 +446,65 @@ export async function executeKestrelChatTurn(input: {
     isPureGreeting ||
     isAskingSystemInstructions(trimmed);
 
+  const authorizedDocChunks = listAuthorizedKnowledgeChunks(input.authUser.id);
+
   const geminiAvailable = input.deps?.hasGeminiKey
     ? input.deps.hasGeminiKey()
     : hasGeminiApiKey();
 
   // Use native engine if specialized local handler OR Gemini key isn't configured
   if (isSpecialLocalHandled || !geminiAvailable) {
+    const docMatches = !isSpecialLocalHandled
+      ? retrieveContextChunks({
+          query: trimmed,
+          verifiedFacts: [],
+          knowledgeChunks: authorizedDocChunks,
+          topK: 4,
+          minScore: 0.3,
+        })
+      : [];
+    const docSources: GroundingSource[] = docMatches
+      .filter((c) => Boolean(c.sourceUrl))
+      .map((c) => ({ title: c.title, uri: c.sourceUrl! }));
+
+    if (docMatches.length > 0 && docMatches[0].score >= 0.45) {
+      const bullets = docMatches
+        .slice(0, 3)
+        .map(
+          (c) =>
+            `- **${c.title}**${c.heading ? ` (${c.heading})` : ''}${c.version ? ` v${c.version}` : ''}: ${c.text.slice(0, 420)}`,
+        )
+        .join('\n');
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: `Based on Kestrel's approved Knowledge Core documents:\n\n${bullets}\n\n${
+          docSources.length > 0
+            ? 'Verified document references are attached below.'
+            : 'Indexed privately under your Knowledge Core workspace.'
+        }`,
+        route: 'verified_database',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-knowledge-rag-v1',
+        retrievedFromInternet: false,
+        sources: docSources,
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: docMatches,
+        extractedMemories: [],
+        detectedLanguage: orchestration?.plan.detectedLanguage,
+        steps: [
+          {
+            label: 'Knowledge Core Hybrid Retrieval',
+            detail: `Matched ${docMatches.length} authorized document chunk(s) cleanly.`,
+            status: 'done',
+          },
+        ],
+      });
+    }
     const result = runKestrelNativeEngine({
       ownerId: input.authUser.id,
       isAdmin,
@@ -642,6 +733,7 @@ export async function executeKestrelChatTurn(input: {
   const contextChunksUsed = retrieveContextChunks({
     query: trimmed,
     verifiedFacts: combinedVerifiedFacts,
+    knowledgeChunks: authorizedDocChunks,
     projectProfiles: activeProjects,
     queryEmbedding,
     topK: 5,
@@ -690,7 +782,7 @@ export async function executeKestrelChatTurn(input: {
     .join('\n\n');
 
   const datasetSources: GroundingSource[] = [];
-  for (const chunk of contextChunksUsed.slice(0, 3)) {
+  for (const chunk of contextChunksUsed.slice(0, 4)) {
     if (chunk.sourceType === 'verified_fact') {
       const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
       if (matchedFact?.sourceUrls?.[0]) {
@@ -699,6 +791,11 @@ export async function executeKestrelChatTurn(input: {
           uri: matchedFact.sourceUrls[0],
         });
       }
+    } else if (chunk.sourceType === 'knowledge_document' && chunk.sourceUrl) {
+      datasetSources.push({
+        title: `${chunk.title}${chunk.version ? ` (v${chunk.version})` : ''}`,
+        uri: chunk.sourceUrl,
+      });
     }
   }
 

@@ -12,7 +12,11 @@ import {
   verifyPassword,
   verifySessionToken,
 } from './server/auth.ts';
-import { embedText } from './server/gemini.ts';
+import {
+  embedText,
+  hasGeminiApiKey,
+  synthesizeBilingualIndianSpeech,
+} from './server/gemini.ts';
 import { executeKestrelChatTurn } from './server/chatOrchestrator.ts';
 import { HEAD_ADMIN_EMAIL } from './server/adminAccess.ts';
 import {
@@ -75,7 +79,14 @@ import {
 import { buildKnowledgeGraphForUser } from './server/knowledgeGraph.ts';
 import { getConfiguredProviders } from './server/modelRouterService.ts';
 import { runAutonomousOrchestration } from './server/orchestratorEngine.ts';
+import { runVersionedBenchmarkSuite } from './server/evaluationBenchmark.ts';
+import { retrieveContextChunks } from './server/contextRetrieval.ts';
 import {
+  ingestKnowledgeDocument,
+  reindexKnowledgeDocument,
+} from './server/knowledgeIngestion.ts';
+import {
+  deleteKnowledgeDocument,
   getDatabaseDiagnostics,
   getEvaluationSummary,
   getUserPreferences,
@@ -83,8 +94,11 @@ import {
   initSqliteDb,
   listAgentInstances,
   listApprovalRequests,
+  listAuthorizedKnowledgeChunks,
   listCategorizedMemories,
+  listEvaluationBenchmarkRuns,
   listImprovementProposals,
+  listKnowledgeDocuments,
   listModelUsageLogs,
   listOrchestratorTasks,
   listSqlProjects,
@@ -93,6 +107,7 @@ import {
   resolveApprovalRequest,
   saveCategorizedMemory,
   setUserSubscriptionPlan,
+  updateKnowledgeDocumentReviewStatus,
   updateUserPreferences,
   upsertSqlProject,
 } from './server/sqliteDb.ts';
@@ -102,12 +117,21 @@ import {
   isValidSubscriptionTier,
 } from './src/utils/subscriptionPlans.ts';
 import { SUPPORTED_LANGUAGES } from './src/utils/multilingualEngine.ts';
+import {
+  getSpeechPersona,
+  getSpeechProfile,
+  INDIAN_VOICE_PERSONAS,
+  INDIAN_VOICE_PROFILES,
+  resolveIndianBcp47,
+} from './src/utils/indianSpeechEngine.ts';
 import type {
   AgentCategory,
   AuditRecommendationFocus,
   AuthUser,
   GreetingCategory,
   GreetingQuote,
+  IndianVoicePersonaId,
+  IndianVoiceProfileId,
   LanguageCode,
   MemoryCategory,
   MultimodalAttachment,
@@ -1486,7 +1510,168 @@ async function createApp() {
         graph,
         categorizedMemories: listCategorizedMemories(req.authUser!.id),
         verifiedFactsCount: store.verifiedFacts.length,
+        documents: listKnowledgeDocuments(req.authUser!.id),
       });
+    },
+  );
+
+  // --- Knowledge Core Document Ingestion, Provenance, Search & Review Queue ---
+  app.get(
+    '/api/knowledge/documents',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const projectId =
+        typeof req.query.projectId === 'string' && req.query.projectId.trim()
+          ? req.query.projectId.trim()
+          : undefined;
+      res.json({
+        documents: listKnowledgeDocuments(req.authUser!.id, projectId),
+      });
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const {
+        title,
+        content,
+        fileName,
+        sourceType,
+        sourceUrl,
+        publisher,
+        version,
+        licenseStatus,
+        accessScope,
+        projectId,
+      } = req.body ?? {};
+
+      if (typeof title !== 'string' || typeof content !== 'string') {
+        res.status(400).json({ error: 'Document title and content are required.' });
+        return;
+      }
+
+      const result = await ingestKnowledgeDocument({
+        ownerId: req.authUser!.id,
+        isAdmin: req.authUser!.role === 'admin',
+        projectId: typeof projectId === 'string' ? projectId : null,
+        title,
+        content,
+        fileName: typeof fileName === 'string' ? fileName : undefined,
+        sourceType,
+        sourceUrl: typeof sourceUrl === 'string' ? sourceUrl : undefined,
+        publisher: typeof publisher === 'string' ? publisher : undefined,
+        version: typeof version === 'string' ? version : undefined,
+        licenseStatus,
+        accessScope,
+        embedFn: hasGeminiApiKey() ? embedText : undefined,
+      });
+
+      if (!result.ok || !result.document) {
+        res.status(400).json({ error: result.error || 'Document ingestion failed.' });
+        return;
+      }
+
+      res.status(201).json({
+        document: result.document,
+        documents: listKnowledgeDocuments(req.authUser!.id),
+      });
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents/:id/reindex',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { content, title, version } = req.body ?? {};
+      const result = await reindexKnowledgeDocument({
+        id: req.params.id,
+        ownerId: req.authUser!.id,
+        isAdmin: req.authUser!.role === 'admin',
+        updatedContent: typeof content === 'string' ? content : undefined,
+        updatedTitle: typeof title === 'string' ? title : undefined,
+        updatedVersion: typeof version === 'string' ? version : undefined,
+        embedFn: hasGeminiApiKey() ? embedText : undefined,
+      });
+
+      if (!result.ok || !result.document) {
+        res.status(404).json({ error: result.error || 'Unable to re-index document.' });
+        return;
+      }
+
+      res.json({
+        document: result.document,
+        documents: listKnowledgeDocuments(req.authUser!.id),
+      });
+    },
+  );
+
+  app.post(
+    '/api/knowledge/documents/:id/review',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const { status } = req.body ?? {};
+      if (status !== 'approved' && status !== 'rejected' && status !== 'awaiting_review') {
+        res.status(400).json({ error: 'Review status must be approved, rejected, or awaiting_review.' });
+        return;
+      }
+      const updated = updateKnowledgeDocumentReviewStatus({
+        id: req.params.id,
+        ownerId: req.authUser!.id,
+        isAdmin: req.authUser!.role === 'admin',
+        reviewStatus: status,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Document not found or permission denied.' });
+        return;
+      }
+      res.json({
+        document: updated,
+        documents: listKnowledgeDocuments(req.authUser!.id),
+      });
+    },
+  );
+
+  app.delete(
+    '/api/knowledge/documents/:id',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const removed = deleteKnowledgeDocument({
+        id: req.params.id,
+        ownerId: req.authUser!.id,
+        isAdmin: req.authUser!.role === 'admin',
+      });
+      if (!removed) {
+        res.status(404).json({ error: 'Knowledge document not found or access denied.' });
+        return;
+      }
+      res.json({
+        documents: listKnowledgeDocuments(req.authUser!.id),
+      });
+    },
+  );
+
+  app.get(
+    '/api/knowledge/search',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const queryText = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+      if (!queryText) {
+        res.json({ chunks: [] });
+        return;
+      }
+      const store = getStore();
+      const authorizedChunks = listAuthorizedKnowledgeChunks(req.authUser!.id);
+      const chunks = retrieveContextChunks({
+        query: queryText,
+        verifiedFacts: store.verifiedFacts,
+        knowledgeChunks: authorizedChunks,
+        projectProfiles: req.authUser!.role === 'admin' ? listProjectProfiles() : [],
+        topK: 6,
+        minScore: 0.2,
+      });
+      res.json({ chunks });
     },
   );
 
@@ -1647,10 +1832,31 @@ async function createApp() {
         autoDetectLanguage,
         voiceInputEnabled,
         voiceOutputEnabled,
+        voiceProfile,
+        voicePersona,
+        voiceRate,
+        voicePitch,
         preferredModelProvider,
         preferredModelId,
         requireApprovalForSensitiveTools,
       } = req.body ?? {};
+
+      const validProfile =
+        typeof voiceProfile === 'string' && voiceProfile in INDIAN_VOICE_PROFILES
+          ? (voiceProfile as IndianVoiceProfileId)
+          : undefined;
+      const validPersona =
+        typeof voicePersona === 'string' && voicePersona in INDIAN_VOICE_PERSONAS
+          ? (voicePersona as IndianVoicePersonaId)
+          : undefined;
+      const validRate =
+        typeof voiceRate === 'number' && Number.isFinite(voiceRate)
+          ? Math.max(0.75, Math.min(1.25, Number(voiceRate.toFixed(2))))
+          : undefined;
+      const validPitch =
+        typeof voicePitch === 'number' && Number.isFinite(voicePitch)
+          ? Math.max(0.8, Math.min(1.25, Number(voicePitch.toFixed(2))))
+          : undefined;
 
       const updated = updateUserPreferences(req.authUser!.id, {
         ...(typeof preferredLanguage === 'string'
@@ -1665,6 +1871,10 @@ async function createApp() {
         ...(typeof voiceOutputEnabled === 'boolean'
           ? { voiceOutputEnabled }
           : {}),
+        ...(validProfile ? { voiceProfile: validProfile } : {}),
+        ...(validPersona ? { voicePersona: validPersona } : {}),
+        ...(validRate !== undefined ? { voiceRate: validRate } : {}),
+        ...(validPitch !== undefined ? { voicePitch: validPitch } : {}),
         ...(typeof preferredModelProvider === 'string'
           ? { preferredModelProvider }
           : {}),
@@ -1678,6 +1888,62 @@ async function createApp() {
         preferences: updated,
         snapshot: getSnapshotForUser(req.authUser!),
       });
+    },
+  );
+
+  app.post(
+    '/api/voice/synthesize',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { text, profileId, personaId, preferredLanguage, hintedBcp47 } =
+        req.body ?? {};
+      if (typeof text !== 'string' || !text.trim()) {
+        res.status(400).json({ error: 'Text for voice synthesis is required.' });
+        return;
+      }
+
+      if (!hasGeminiApiKey()) {
+        res.json({
+          available: false,
+          engine: 'indian-web-speech',
+        });
+        return;
+      }
+
+      const profile = getSpeechProfile(
+        typeof profileId === 'string' ? profileId : undefined,
+      );
+      const persona = getSpeechPersona(
+        typeof personaId === 'string' ? personaId : undefined,
+      );
+      const resolvedLocale = resolveIndianBcp47(
+        typeof hintedBcp47 === 'string' ? hintedBcp47 : undefined,
+        (typeof preferredLanguage === 'string'
+          ? preferredLanguage
+          : 'auto') as LanguageCode,
+        text,
+      );
+      const targetLocale: 'hi-IN' | 'en-IN' =
+        resolvedLocale === 'hi-IN' ? 'hi-IN' : 'en-IN';
+
+      try {
+        const synthesized = await synthesizeBilingualIndianSpeech({
+          text,
+          styleDirective: `${profile.ttsStyleDirective} Voice persona: ${persona.toneHint}.`,
+          locale: targetLocale,
+          voicePersona: persona.id,
+        });
+        res.json({
+          available: true,
+          engine: 'gemini-neural-indian',
+          ...synthesized,
+        });
+      } catch {
+        res.json({
+          available: false,
+          engine: 'indian-web-speech',
+        });
+      }
     },
   );
 
@@ -1729,6 +1995,31 @@ async function createApp() {
         return;
       }
       res.json({ proposals: listImprovementProposals() });
+    },
+  );
+
+  app.get(
+    '/api/evaluations/benchmarks',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      res.json({
+        benchmarks: listEvaluationBenchmarkRuns(req.authUser!.id),
+      });
+    },
+  );
+
+  app.post(
+    '/api/evaluations/benchmarks/run',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const run = await runVersionedBenchmarkSuite({
+        ownerId: req.authUser!.id,
+        persist: true,
+      });
+      res.status(201).json({
+        run,
+        benchmarks: listEvaluationBenchmarkRuns(req.authUser!.id),
+      });
     },
   );
 

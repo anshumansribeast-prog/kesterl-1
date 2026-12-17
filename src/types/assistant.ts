@@ -185,12 +185,29 @@ export interface DetectedLanguageResult {
   bcp47: string;
 }
 
+export type IndianVoiceProfileId =
+  | 'indian-bilingual-warm'
+  | 'hindi-native-fluent'
+  | 'indian-english-crisp'
+  | 'calm-storyteller';
+
+export type IndianVoicePersonaId =
+  | 'Kore'
+  | 'Puck'
+  | 'Zephyr'
+  | 'Charon'
+  | 'Fenrir';
+
 export interface UserKestrelPreferences {
   userId: string;
   preferredLanguage: LanguageCode;
   autoDetectLanguage: boolean;
   voiceInputEnabled: boolean;
   voiceOutputEnabled: boolean;
+  voiceProfile?: IndianVoiceProfileId;
+  voicePersona?: IndianVoicePersonaId;
+  voiceRate?: number;
+  voicePitch?: number;
   preferredModelProvider: string;
   preferredModelId: string;
   requireApprovalForSensitiveTools: boolean;
@@ -666,6 +683,107 @@ export interface TrainingLoopState {
   recentLogs: TrainingLogEntry[];
 }
 
+export type KnowledgeDocumentSourceType =
+  | 'uploaded_file'
+  | 'official_docs'
+  | 'licensed_dataset'
+  | 'public_reference'
+  | 'manual_note';
+
+export type KnowledgeLicenseStatus =
+  | 'verified_permitted'
+  | 'user_owned'
+  | 'public_domain'
+  | 'pending_review';
+
+export type KnowledgeAccessScope =
+  | 'private_user'
+  | 'project_scoped'
+  | 'public_reference';
+
+export type KnowledgeReviewStatus = 'approved' | 'awaiting_review' | 'rejected';
+
+export type KnowledgeIngestionStatus =
+  | 'queued'
+  | 'processing'
+  | 'indexed'
+  | 'failed'
+  | 'awaiting_review';
+
+export interface KnowledgeDocumentRecord {
+  id: string;
+  ownerId: string;
+  projectId?: string | null;
+  title: string;
+  sourceType: KnowledgeDocumentSourceType;
+  sourceUrl?: string;
+  publisher?: string;
+  version: string;
+  licenseStatus: KnowledgeLicenseStatus;
+  accessScope: KnowledgeAccessScope;
+  reviewStatus: KnowledgeReviewStatus;
+  ingestionStatus: KnowledgeIngestionStatus;
+  qualityWarnings: string[];
+  injectionDetected: boolean;
+  contentHash: string;
+  charCount: number;
+  chunkCount: number;
+  ingestedAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeDocumentChunkRecord {
+  id: string;
+  documentId: string;
+  ownerId: string;
+  projectId?: string | null;
+  accessScope: KnowledgeAccessScope;
+  chunkIndex: number;
+  heading: string;
+  content: string;
+  embedding?: number[];
+  tokenCount: number;
+  createdAt: string;
+  // Enriched provenance from parent document
+  documentTitle?: string;
+  sourceType?: KnowledgeDocumentSourceType;
+  sourceUrl?: string;
+  publisher?: string;
+  version?: string;
+  licenseStatus?: KnowledgeLicenseStatus;
+  ingestedAt?: string;
+}
+
+export interface EvaluationBenchmarkCaseResult {
+  id: string;
+  category:
+    | 'knowledge_ingestion'
+    | 'retrieval_citation'
+    | 'tenant_isolation'
+    | 'prompt_injection'
+    | 'math_reasoning'
+    | 'deletion_reindex';
+  title: string;
+  passed: boolean;
+  detail: string;
+  durationMs: number;
+}
+
+export interface EvaluationBenchmarkRun {
+  id: string;
+  ownerId: string;
+  suiteVersion: string;
+  datasetName: string;
+  totalCases: number;
+  passedCases: number;
+  retrievalRecallAtK: number;
+  citationAccuracy: number;
+  injectionResistance: number;
+  mathReasoningAccuracy: number;
+  results: EvaluationBenchmarkCaseResult[];
+  createdAt: string;
+}
+
 export interface AssistantStateSnapshot {
   user: AuthUser;
   conversations: Conversation[];
@@ -681,3 +799,4 @@ export interface AssistantStateSnapshot {
   pendingApprovalsCount?: number;
   activeAgentsCount?: number;
 }
+

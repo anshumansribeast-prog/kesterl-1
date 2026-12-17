@@ -45,6 +45,29 @@ function getClient(): GoogleGenAI {
   });
 }
 
+let cachedAudioAiKey: string | undefined;
+let cachedAudioAiClient: GoogleGenAI | null = null;
+
+function getAudioClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  if (!cachedAudioAiClient || cachedAudioAiKey !== apiKey) {
+    cachedAudioAiKey = apiKey;
+    cachedAudioAiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedAudioAiClient;
+}
+
 async function generateWithModelFallback(
   buildParams: (model: string) => GenerateContentParameters,
   preferredModel: string = PRIMARY_MODEL,
@@ -537,3 +560,76 @@ Avoid duplicating any of these already-trained topics: ${recentList}`,
     return [];
   }
 }
+
+export interface IndianTtsSynthesisResult {
+  audioBase64: string;
+  mimeType: string;
+  modelUsed: string;
+  locale: 'hi-IN' | 'en-IN';
+}
+
+export async function synthesizeBilingualIndianSpeech(input: {
+  text: string;
+  styleDirective: string;
+  locale: 'hi-IN' | 'en-IN';
+  voicePersona?: 'Kore' | 'Puck' | 'Zephyr' | 'Charon' | 'Fenrir';
+}): Promise<IndianTtsSynthesisResult> {
+  const audioAi = getAudioClient();
+  const voice = input.voicePersona || 'Kore';
+  const cleanText = input.text.trim().slice(0, 950);
+  if (!cleanText) {
+    throw new Error('Speech synthesis text cannot be empty.');
+  }
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    const interaction = await Promise.race([
+      audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: cleanText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: input.styleDirective,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: input.locale,
+              voice,
+            },
+          ],
+        },
+        store: false,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('Gemini TTS timed out; falling back to Indian Web Speech.'));
+        }, 5500);
+      }),
+    ]);
+
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      throw new Error('TTS model returned no audio output.');
+    }
+
+    return {
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+      modelUsed: 'gemini-3.8-flash-lite-tts',
+      locale: input.locale,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+

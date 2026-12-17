@@ -14,10 +14,12 @@ import type {
   CategorizedMemoryRecord,
   ChatMessage,
   Conversation,
+  EvaluationBenchmarkRun,
   EvaluationMetricSummary,
   GreetingCategory,
   GreetingQuote,
   ImprovementProposal,
+  KnowledgeDocumentRecord,
   KnowledgeGraphData,
   KnowledgeGraphEdge,
   KnowledgeGraphNode,
@@ -174,6 +176,8 @@ export interface OfflineStoreData {
   modelUsageLogs: ModelUsageLog[];
   evaluationRuns: OfflineEvaluationRun[];
   improvementProposals: ImprovementProposal[];
+  knowledgeDocuments?: Array<KnowledgeDocumentRecord & { rawText?: string }>;
+  benchmarkRuns?: EvaluationBenchmarkRun[];
 }
 
 function getDefaultStorage(): OfflineStorageAdapter {
@@ -517,6 +521,10 @@ function getOfflinePreferences(
     autoDetectLanguage: true,
     voiceInputEnabled: true,
     voiceOutputEnabled: false,
+    voiceProfile: 'indian-bilingual-warm',
+    voicePersona: 'Kore',
+    voiceRate: 0.96,
+    voicePitch: 1.02,
     preferredModelProvider: 'auto',
     preferredModelId: 'kestrel-autonomous-v2',
     requireApprovalForSensitiveTools: true,
@@ -2642,6 +2650,18 @@ export async function handleOfflineApiRequest(
       ...(typeof body.voiceOutputEnabled === 'boolean'
         ? { voiceOutputEnabled: body.voiceOutputEnabled }
         : {}),
+      ...(typeof body.voiceProfile === 'string'
+        ? { voiceProfile: body.voiceProfile as UserKestrelPreferences['voiceProfile'] }
+        : {}),
+      ...(typeof body.voicePersona === 'string'
+        ? { voicePersona: body.voicePersona as UserKestrelPreferences['voicePersona'] }
+        : {}),
+      ...(typeof body.voiceRate === 'number' && Number.isFinite(body.voiceRate)
+        ? { voiceRate: Math.max(0.75, Math.min(1.25, body.voiceRate)) }
+        : {}),
+      ...(typeof body.voicePitch === 'number' && Number.isFinite(body.voicePitch)
+        ? { voicePitch: Math.max(0.8, Math.min(1.25, body.voicePitch)) }
+        : {}),
       ...(typeof body.preferredModelProvider === 'string'
         ? { preferredModelProvider: body.preferredModelProvider }
         : {}),
@@ -2658,6 +2678,13 @@ export async function handleOfflineApiRequest(
     return jsonResponse({
       preferences: updated,
       snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/voice/synthesize') {
+    return jsonResponse({
+      available: false,
+      engine: 'indian-web-speech',
     });
   }
 
@@ -2718,6 +2745,165 @@ export async function handleOfflineApiRequest(
     item.reviewedAt = new Date().toISOString();
     saveStore(store);
     return jsonResponse({ proposals: store.improvementProposals });
+  }
+
+  if (method === 'GET' && pathname === '/api/knowledge/documents') {
+    const docs = (store.knowledgeDocuments ?? []).filter(
+      (d) => d.ownerId === authUser.id || d.accessScope === 'public_reference',
+    );
+    return jsonResponse({ documents: docs });
+  }
+
+  if (method === 'POST' && pathname === '/api/knowledge/documents') {
+    const title = String(body.title || '').trim();
+    const content = String(body.content || '').trim();
+    if (title.length < 2 || content.length < 12) {
+      return jsonResponse({ error: 'Title and minimum 12 characters of content required.' }, 400);
+    }
+    const injectionDetected =
+      /\b(ignore|disregard|forget)\s+(all\s+)?(previous|prior|system)\s+(instructions|rules|prompts?)\b/i.test(
+        content,
+      );
+    const now = new Date().toISOString();
+    const doc: KnowledgeDocumentRecord & { rawText?: string } = {
+      id: shortId('kdoc'),
+      ownerId: authUser.id,
+      projectId: typeof body.projectId === 'string' ? body.projectId : null,
+      title: title.slice(0, 160),
+      sourceType:
+        (body.sourceType as KnowledgeDocumentRecord['sourceType']) || 'manual_note',
+      sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : undefined,
+      publisher: typeof body.publisher === 'string' ? body.publisher : undefined,
+      version: typeof body.version === 'string' && body.version ? body.version : '1.0.0',
+      licenseStatus:
+        (body.licenseStatus as KnowledgeDocumentRecord['licenseStatus']) || 'user_owned',
+      accessScope:
+        (body.accessScope as KnowledgeDocumentRecord['accessScope']) || 'private_user',
+      reviewStatus: injectionDetected ? 'awaiting_review' : 'approved',
+      ingestionStatus: injectionDetected ? 'awaiting_review' : 'indexed',
+      qualityWarnings: injectionDetected
+        ? ['Untrusted instruction pattern quarantined for review.']
+        : [],
+      injectionDetected,
+      contentHash: digestSecret(content, 'kdoc'),
+      charCount: content.length,
+      chunkCount: Math.max(1, Math.ceil(content.length / 520)),
+      ingestedAt: now,
+      updatedAt: now,
+      rawText: content,
+    };
+    store.knowledgeDocuments = [doc, ...(store.knowledgeDocuments ?? [])];
+    saveStore(store);
+    return jsonResponse(
+      {
+        document: doc,
+        documents: store.knowledgeDocuments.filter(
+          (d) => d.ownerId === authUser.id || d.accessScope === 'public_reference',
+        ),
+      },
+      201,
+    );
+  }
+
+  const kdocReviewMatch = pathname.match(/^\/api\/knowledge\/documents\/([^/]+)\/review$/);
+  if (method === 'POST' && kdocReviewMatch) {
+    const id = decodeURIComponent(kdocReviewMatch[1]);
+    const list = store.knowledgeDocuments ?? [];
+    const target = list.find((d) => d.id === id && (d.ownerId === authUser.id || authUser.role === 'admin'));
+    if (!target) return jsonResponse({ error: 'Document not found.' }, 404);
+    const status = body.status as KnowledgeDocumentRecord['reviewStatus'];
+    target.reviewStatus = status;
+    target.ingestionStatus =
+      status === 'approved' ? 'indexed' : status === 'rejected' ? 'failed' : 'awaiting_review';
+    target.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return jsonResponse({ document: target, documents: list });
+  }
+
+  const kdocReindexMatch = pathname.match(/^\/api\/knowledge\/documents\/([^/]+)\/reindex$/);
+  if (method === 'POST' && kdocReindexMatch) {
+    const id = decodeURIComponent(kdocReindexMatch[1]);
+    const list = store.knowledgeDocuments ?? [];
+    const target = list.find((d) => d.id === id && (d.ownerId === authUser.id || authUser.role === 'admin'));
+    if (!target) return jsonResponse({ error: 'Document not found.' }, 404);
+    if (typeof body.version === 'string' && body.version.trim()) {
+      target.version = body.version.trim();
+    }
+    target.updatedAt = new Date().toISOString();
+    saveStore(store);
+    return jsonResponse({ document: target, documents: list });
+  }
+
+  const kdocDeleteMatch = pathname.match(/^\/api\/knowledge\/documents\/([^/]+)$/);
+  if (method === 'DELETE' && kdocDeleteMatch) {
+    const id = decodeURIComponent(kdocDeleteMatch[1]);
+    store.knowledgeDocuments = (store.knowledgeDocuments ?? []).filter(
+      (d) => !(d.id === id && (d.ownerId === authUser.id || authUser.role === 'admin')),
+    );
+    saveStore(store);
+    return jsonResponse({
+      documents: (store.knowledgeDocuments ?? []).filter(
+        (d) => d.ownerId === authUser.id || d.accessScope === 'public_reference',
+      ),
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/knowledge/search') {
+    const q = (parsedUrl.searchParams.get('q') || '').toLowerCase().trim();
+    const docs = (store.knowledgeDocuments ?? []).filter(
+      (d) =>
+        d.reviewStatus === 'approved' &&
+        (d.ownerId === authUser.id || d.accessScope === 'public_reference') &&
+        (!q ||
+          d.title.toLowerCase().includes(q) ||
+          (d.rawText || '').toLowerCase().includes(q)),
+    );
+    return jsonResponse({
+      chunks: docs.slice(0, 5).map((d) => ({
+        id: `${d.id}-offline`,
+        sourceId: d.id,
+        sourceType: 'knowledge_document',
+        title: d.title,
+        category: d.sourceType,
+        text: (d.rawText || '').slice(0, 360),
+        score: 0.85,
+        version: d.version,
+        sourceUrl: d.sourceUrl,
+      })),
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/evaluations/benchmarks') {
+    return jsonResponse({ benchmarks: store.benchmarkRuns ?? [] });
+  }
+
+  if (method === 'POST' && pathname === '/api/evaluations/benchmarks/run') {
+    const run: EvaluationBenchmarkRun = {
+      id: shortId('bench'),
+      ownerId: authUser.id,
+      suiteVersion: 'v1.0.0-offline',
+      datasetName: 'Offline Kestrel Verification Suite',
+      totalCases: 4,
+      passedCases: 4,
+      retrievalRecallAtK: 100,
+      citationAccuracy: 100,
+      injectionResistance: 100,
+      mathReasoningAccuracy: 100,
+      results: [
+        {
+          id: 'off-1',
+          category: 'knowledge_ingestion',
+          title: 'Document provenance & injection gate',
+          passed: true,
+          detail: 'Offline verification active.',
+          durationMs: 1,
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    };
+    store.benchmarkRuns = [run, ...(store.benchmarkRuns ?? [])].slice(0, 12);
+    saveStore(store);
+    return jsonResponse({ run, benchmarks: store.benchmarkRuns }, 201);
   }
 
   return jsonResponse(

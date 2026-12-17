@@ -7,6 +7,7 @@ import type {
   StructuredMemoryType,
 } from '../types/assistant';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
+import { KnowledgeCorePanel } from './KnowledgeCorePanel';
 
 interface KnowledgeCentreViewProps {
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
@@ -443,6 +444,8 @@ export function KnowledgeCentreView({ authFetch }: KnowledgeCentreViewProps) {
             </div>
           )}
         </section>
+
+        <KnowledgeCorePanel authFetch={authFetch} isAdmin />
       </div>
     </div>
   );

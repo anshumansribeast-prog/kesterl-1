@@ -344,3 +344,17 @@ test('custom Firebase greeting quotes override defaults cleanly', () => {
     'Feelin great, Maya! "Stay curious, stay kind, keep shipping." Ready when you are!',
   );
 });
+
+test('Free Chat Guest is not addressed as "Free" in Hindi casual replies', () => {
+  const res = runKestrelNativeEngine({
+    ownerId: 'guest-1',
+    userName: 'Free Chat Guest',
+    userText: 'नमस्ते! मेरे दोस्त के साथ एक मज़ेदार बातचीत शुरू करो',
+    history: [],
+    verifiedFacts: [],
+    memoryNotes: [],
+  });
+  assert.doesNotMatch(res.replyText, /\bFree\b/i);
+  assert.match(res.replyText, /दोस्त|बातचीत|किस्सा/);
+});
+

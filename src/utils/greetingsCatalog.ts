@@ -196,6 +196,12 @@ export const DEFAULT_GREETING_QUOTES: GreetingQuote[] = [
 
 const GENERIC_ACCOUNT_NAMES = new Set([
   'guest',
+  'guest user',
+  'free',
+  'free chat',
+  'free guest',
+  'free chat guest',
+  'free user',
   'friend',
   'user',
   'kestrel user',
@@ -208,7 +214,9 @@ const GENERIC_ACCOUNT_NAMES = new Set([
 export function sanitizeAccountDisplayName(raw?: string | null): string | null {
   const clean = (raw || '').trim().replace(/\s+/g, ' ');
   if (!clean || clean.length < 2) return null;
-  if (GENERIC_ACCOUNT_NAMES.has(clean.toLowerCase())) return null;
+  const lower = clean.toLowerCase();
+  if (GENERIC_ACCOUNT_NAMES.has(lower)) return null;
+  if (/^(free\s+chat|guest\b)/i.test(lower)) return null;
   return clean.slice(0, 60);
 }
 

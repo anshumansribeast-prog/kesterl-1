@@ -1881,6 +1881,57 @@ export function runKestrelNativeEngine(input: {
     };
   }
 
+  const isCasualConversation =
+    /\b(friend|friends|dost|yaar|bhai|family|parivar|mood|happy|sad|tired|bored|story|joke|tea|chai|coffee|weather|day|life|advice|talk|chat)\b/i.test(
+      userQuery,
+    ) ||
+    /(?:दोस्त|मित्र|यार|भाई|परिवार|कहानी|चुटकुला|जोक|मौसम|चाय|कॉफ़ी|सलाह|मूड|तबीयत|ज़िंदगी|बातचीत|बात करो|सुनाओ)/.test(
+      userQuery,
+    );
+
+  if (isCasualConversation) {
+    const mentionsFriend =
+      /\b(friend|friends|dost|yaar|bhai)\b/i.test(userQuery) ||
+      /(?:दोस्त|मित्र|यार|भाई)/.test(userQuery);
+    const mentionsJokeOrStory =
+      /\b(story|joke)\b/i.test(userQuery) ||
+      /(?:कहानी|चुटकुला|जोक|मज़ेदार)/.test(userQuery);
+
+    if (mentionsFriend || mentionsJokeOrStory) {
+      return {
+        replyText: l(
+          `${memoryAckPrefix}${namePrefix}sounds great! Let's jump into a fun chat—what's your friend like, or what happened the last time you two hung out?`,
+          `${memoryAckPrefix}${namePrefix}बिल्कुल! मज़ा आएगा — बताइए आपके दोस्त का क्या नाम है और आप दोनों की सबसे मज़ेदार आदत या किस्सा क्या है? मैं भी मज़ेदार बातचीत में शामिल होने के लिए तैयार हूँ!`,
+          `${memoryAckPrefix}${namePrefix}bilkul! Mazaa aayega — batayein aapke dost ka naam kya hai aur aap dono ka sabse funny kissa kya hai? Chaliye shuru karte hain!`,
+        ),
+        verificationStatus: 'conversational',
+        modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
+        messagesSent,
+        memoryNotesUsed,
+        contextChunksUsed,
+        extractedMemories,
+        updatedOwnerMemories,
+      };
+    }
+
+    return {
+      replyText: l(
+        `${memoryAckPrefix}${namePrefix}I'd love to chat about that! How is your day going so far, and what's on your mind right now?`,
+        `${memoryAckPrefix}${namePrefix}बिल्कुल! मुझे आपसे बात करके बहुत अच्छा लग रहा है। बताइए, आज आपका दिन कैसा जा रहा है और अभी किस विषय पर गपशप करें?`,
+        `${memoryAckPrefix}${namePrefix}bilkul! Aapse baat karke bahut accha lag raha hai. Batayein aaj din kaisa ja raha hai aur kis topic par baat karein?`,
+      ),
+      verificationStatus: 'conversational',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
+
   const topicPreview = userQuery.replace(/\s+/g, ' ').slice(0, 90);
   return {
     replyText: l(
