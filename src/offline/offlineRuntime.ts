@@ -3,22 +3,52 @@ import type {
   AdminAccessRequest,
   AdminInviteSummary,
   AdminRosterEntry,
+  AgentCategory,
+  AgentDefinition,
+  AgentInstance,
+  ApprovalRequest,
   AssistantStateSnapshot,
   AuditRecommendationFocus,
   AuthStatusResponse,
   AuthUser,
+  CategorizedMemoryRecord,
   ChatMessage,
   Conversation,
+  EvaluationMetricSummary,
   GreetingCategory,
   GreetingQuote,
+  ImprovementProposal,
+  KnowledgeGraphData,
+  KnowledgeGraphEdge,
+  KnowledgeGraphNode,
+  LanguageCode,
   MemoryCategory,
   MemoryNote,
+  ModelProviderStatus,
+  ModelUsageLog,
+  OrchestratedAgentSummary,
+  OrchestratorTask,
   PipelineStep,
   PipelineTrace,
+  ProjectRecord,
   ProjectWebsiteProfile,
+  StructuredMemoryType,
+  SubscriptionLedgerEntry,
+  SubscriptionTierId,
+  ToolExecutionLog,
+  UserKestrelPreferences,
+  UserSubscription,
   VerifiedFact,
   WebsiteAuditReport,
 } from '../types/assistant.ts';
+import {
+  BUILT_IN_AGENTS,
+  BUILT_IN_OFFLINE_PROVIDERS,
+  BUILT_IN_TOOLS,
+  detectSensitiveActionRequest,
+  matchDirectSummonedAgentIds,
+  selectAutonomousAgentIds,
+} from '../utils/agentsCatalog.ts';
 import {
   isValidEmail,
   normalizeEmail,
@@ -27,6 +57,16 @@ import {
 } from '../utils/authValidation.ts';
 import { DEFAULT_GREETING_QUOTES } from '../utils/greetingsCatalog.ts';
 import { runKestrelNativeEngine } from '../utils/kestrelEngineCore.ts';
+import {
+  detectLanguageFromText,
+  localizeHeading,
+  SUPPORTED_LANGUAGES,
+} from '../utils/multilingualEngine.ts';
+import {
+  getSubscriptionPlanById as getPlanDefinition,
+  isValidSubscriptionTier,
+  KESTREL_SUBSCRIPTION_PLANS,
+} from '../utils/subscriptionPlans.ts';
 import {
   buildOfflineAuditReport,
   createDefaultProjectProfiles,
@@ -98,6 +138,18 @@ interface OfflineAdminInvite {
   failedAttempts: number;
 }
 
+export interface OfflineEvaluationRun {
+  id: string;
+  ownerId: string;
+  requestSummary: string;
+  agentId: string;
+  success: boolean;
+  failureCategory?: string;
+  userFeedback?: 'helpful' | 'unhelpful' | null;
+  feedbackNote?: string;
+  createdAt: string;
+}
+
 export interface OfflineStoreData {
   users: OfflineUserRecord[];
   adminPasscodeHash?: string;
@@ -109,6 +161,19 @@ export interface OfflineStoreData {
   projectProfiles: ProjectWebsiteProfile[];
   verifiedFacts: VerifiedFact[];
   sessions: Record<string, AuthUser>;
+  subscriptions: Record<string, UserSubscription>;
+  subscriptionLedger: SubscriptionLedgerEntry[];
+  preferences: Record<string, UserKestrelPreferences>;
+  customAgents: AgentDefinition[];
+  agentInstances: AgentInstance[];
+  orchestratorTasks: OrchestratorTask[];
+  categorizedMemories: CategorizedMemoryRecord[];
+  sqlProjects: ProjectRecord[];
+  approvalRequests: ApprovalRequest[];
+  toolAuditLogs: ToolExecutionLog[];
+  modelUsageLogs: ModelUsageLog[];
+  evaluationRuns: OfflineEvaluationRun[];
+  improvementProposals: ImprovementProposal[];
 }
 
 function getDefaultStorage(): OfflineStorageAdapter {
@@ -231,7 +296,7 @@ function createInitialOfflineStore(): OfflineStoreData {
             role: 'assistant',
             createdAt: now,
             content:
-              'Welcome to your **Kestrel Admin Workspace**.\n\nEverything is running smoothly on your local offline engine—you can chat with **Memory Notes**, build self-contained websites, run **Website Audits** for `cosmso.punah.pro` and `semicolon.punah.pro`, manage **Casual Greetings & Verified Facts**, and configure **Team Admin Access** without internet.',
+              'Welcome to your **Kestrel Admin Workspace**.\n\nEverything is running smoothly on your local offline engine—you can chat in 20+ languages (including Hindi & Hinglish), use **Memory Notes**, build self-contained websites, run **Website Audits**, and summon specialist agents anytime on command.',
             verificationStatus: 'none',
           },
         ],
@@ -242,6 +307,19 @@ function createInitialOfflineStore(): OfflineStoreData {
     projectProfiles: createDefaultProjectProfiles(OFFLINE_ADMIN_ID),
     verifiedFacts: [],
     sessions: {},
+    subscriptions: {},
+    subscriptionLedger: [],
+    preferences: {},
+    customAgents: [],
+    agentInstances: [],
+    orchestratorTasks: [],
+    categorizedMemories: [],
+    sqlProjects: [],
+    approvalRequests: [],
+    toolAuditLogs: [],
+    modelUsageLogs: [],
+    evaluationRuns: [],
+    improvementProposals: [],
   };
 }
 
@@ -284,6 +362,47 @@ function loadStore(): OfflineStoreData {
             parsed.sessions && typeof parsed.sessions === 'object'
               ? parsed.sessions
               : {},
+          subscriptions:
+            parsed.subscriptions && typeof parsed.subscriptions === 'object'
+              ? parsed.subscriptions
+              : {},
+          subscriptionLedger: Array.isArray(parsed.subscriptionLedger)
+            ? parsed.subscriptionLedger
+            : [],
+          preferences:
+            parsed.preferences && typeof parsed.preferences === 'object'
+              ? parsed.preferences
+              : {},
+          customAgents: Array.isArray(parsed.customAgents)
+            ? parsed.customAgents
+            : [],
+          agentInstances: Array.isArray(parsed.agentInstances)
+            ? parsed.agentInstances
+            : [],
+          orchestratorTasks: Array.isArray(parsed.orchestratorTasks)
+            ? parsed.orchestratorTasks
+            : [],
+          categorizedMemories: Array.isArray(parsed.categorizedMemories)
+            ? parsed.categorizedMemories
+            : [],
+          sqlProjects: Array.isArray(parsed.sqlProjects)
+            ? parsed.sqlProjects
+            : [],
+          approvalRequests: Array.isArray(parsed.approvalRequests)
+            ? parsed.approvalRequests
+            : [],
+          toolAuditLogs: Array.isArray(parsed.toolAuditLogs)
+            ? parsed.toolAuditLogs
+            : [],
+          modelUsageLogs: Array.isArray(parsed.modelUsageLogs)
+            ? parsed.modelUsageLogs
+            : [],
+          evaluationRuns: Array.isArray(parsed.evaluationRuns)
+            ? parsed.evaluationRuns
+            : [],
+          improvementProposals: Array.isArray(parsed.improvementProposals)
+            ? parsed.improvementProposals
+            : [],
         };
         cachedOfflineStore = clean;
         return clean;
@@ -365,6 +484,202 @@ function buildAdminOverview(store: OfflineStoreData): AdminAccessOverview {
   };
 }
 
+function getOfflineSubscription(
+  store: OfflineStoreData,
+  userId: string,
+): UserSubscription {
+  const existing = store.subscriptions[userId];
+  if (existing) return existing;
+  const free = getPlanDefinition('free');
+  const now = new Date().toISOString();
+  const created: UserSubscription = {
+    userId,
+    planId: free.id,
+    planName: free.name,
+    priceMonthlyUsd: free.priceMonthlyUsd,
+    status: 'active',
+    maxConcurrentAgents: free.maxConcurrentAgents,
+    updatedAt: now,
+  };
+  store.subscriptions[userId] = created;
+  return created;
+}
+
+function getOfflinePreferences(
+  store: OfflineStoreData,
+  userId: string,
+): UserKestrelPreferences {
+  const existing = store.preferences[userId];
+  if (existing) return existing;
+  const created: UserKestrelPreferences = {
+    userId,
+    preferredLanguage: 'auto',
+    autoDetectLanguage: true,
+    voiceInputEnabled: true,
+    voiceOutputEnabled: false,
+    preferredModelProvider: 'auto',
+    preferredModelId: 'kestrel-autonomous-v2',
+    requireApprovalForSensitiveTools: true,
+    updatedAt: new Date().toISOString(),
+  };
+  store.preferences[userId] = created;
+  return created;
+}
+
+function listAllOfflineAgents(store: OfflineStoreData): AgentDefinition[] {
+  return [...BUILT_IN_AGENTS, ...store.customAgents];
+}
+
+function computeOfflineEvaluationSummary(
+  store: OfflineStoreData,
+): EvaluationMetricSummary {
+  const runs = store.evaluationRuns;
+  const totalRuns = runs.length;
+  const passed = runs.filter((r) => r.success).length;
+  const positive = runs.filter((r) => r.userFeedback === 'helpful').length;
+  const negative = runs.filter((r) => r.userFeedback === 'unhelpful').length;
+  const avgLatencyMs =
+    store.modelUsageLogs.length > 0
+      ? Math.round(
+          store.modelUsageLogs.reduce((acc, m) => acc + m.latencyMs, 0) /
+            store.modelUsageLogs.length,
+        )
+      : 14;
+
+  const byCat = new Map<string, number>();
+  for (const r of runs) {
+    if (!r.success && r.failureCategory) {
+      byCat.set(r.failureCategory, (byCat.get(r.failureCategory) || 0) + 1);
+    }
+  }
+  const commonFailures = Array.from(byCat.entries()).map(([category, count]) => ({
+    category,
+    count,
+  }));
+
+  return {
+    totalRuns,
+    successfulRuns: passed,
+    successRate: totalRuns > 0 ? Math.round((passed / totalRuns) * 100) : 100,
+    positiveFeedbackCount: positive,
+    negativeFeedbackCount: negative,
+    failureCategories: commonFailures,
+    avgLatencyMs,
+    commonFailures,
+    pendingProposalsCount: store.improvementProposals.filter(
+      (p) => p.status === 'pending_review',
+    ).length,
+  };
+}
+
+function buildOfflineKnowledgeGraph(
+  store: OfflineStoreData,
+  user: AuthUser,
+): KnowledgeGraphData {
+  const nodes: KnowledgeGraphNode[] = [];
+  const edges: KnowledgeGraphEdge[] = [];
+  const nodeIds = new Set<string>();
+  const now = new Date().toISOString();
+
+  const addNode = (node: KnowledgeGraphNode) => {
+    if (!nodeIds.has(node.id)) {
+      nodeIds.add(node.id);
+      nodes.push(node);
+    }
+  };
+  const addEdge = (source: string, target: string, relation: string) => {
+    if (!nodeIds.has(source) || !nodeIds.has(target)) return;
+    const id = `edge-${source}-${target}-${relation}`.slice(0, 80);
+    if (!edges.some((e) => e.id === id)) {
+      edges.push({ id, source, target, relation, weight: 1, createdAt: now });
+    }
+  };
+
+  const userNodeId = `user:${user.id}`;
+  addNode({
+    id: userNodeId,
+    label: user.name || 'Workspace User',
+    nodeType: 'user',
+    category: 'Identity',
+    summary: `Workspace owner (${user.email})`,
+    createdAt: user.createdAt,
+  });
+
+  const userProjects = store.sqlProjects.filter((p) => p.ownerId === user.id);
+  for (const proj of userProjects.slice(0, 8)) {
+    const pId = `project:${proj.id}`;
+    addNode({
+      id: pId,
+      label: proj.name,
+      nodeType: 'project',
+      category: 'Project',
+      summary: proj.techSpecs || proj.description || 'Active workspace project',
+      createdAt: proj.updatedAt,
+    });
+    addEdge(userNodeId, pId, 'owns');
+  }
+
+  const userInstances = store.agentInstances.filter((a) => a.ownerId === user.id);
+  for (const inst of userInstances.slice(0, 10)) {
+    const aId = `agent:${inst.definitionId}`;
+    addNode({
+      id: aId,
+      label: inst.agentName.replace(/\s+Agent$/, ''),
+      nodeType: 'agent',
+      category: inst.category,
+      summary: inst.specialisation,
+      createdAt: inst.startedAt,
+    });
+    addEdge(userNodeId, aId, 'summoned');
+  }
+
+  const userMems = store.categorizedMemories.filter((m) => m.ownerId === user.id);
+  for (const mem of userMems.slice(0, 8)) {
+    const mId = `memory:${mem.id}`;
+    addNode({
+      id: mId,
+      label: mem.content.slice(0, 26),
+      nodeType: 'memory',
+      category: mem.memoryType,
+      summary: mem.content,
+      createdAt: mem.updatedAt,
+    });
+    addEdge(userNodeId, mId, 'remembers');
+    if (mem.projectId && nodeIds.has(`project:${mem.projectId}`)) {
+      addEdge(mId, `project:${mem.projectId}`, 'annotates');
+    }
+  }
+
+  for (const fact of store.verifiedFacts.slice(0, 6)) {
+    const kId = `knowledge:${fact.id}`;
+    addNode({
+      id: kId,
+      label: fact.topic,
+      nodeType: 'knowledge',
+      category: fact.category,
+      summary: fact.summary,
+      createdAt: fact.updatedAt,
+    });
+    addEdge(userNodeId, kId, 'grounded_in');
+  }
+
+  const userConvs = store.conversations.filter((c) => c.ownerId === user.id);
+  for (const conv of userConvs.slice(0, 5)) {
+    const cId = `conv:${conv.id}`;
+    addNode({
+      id: cId,
+      label: conv.title || 'Chat Session',
+      nodeType: 'conversation',
+      category: 'Conversation',
+      summary: `${conv.messages.length} message(s)`,
+      createdAt: conv.updatedAt,
+    });
+    addEdge(userNodeId, cId, 'participates_in');
+  }
+
+  return { nodes, edges, generatedAt: now };
+}
+
 function buildSnapshotForUser(
   store: OfflineStoreData,
   user: AuthUser,
@@ -386,6 +701,14 @@ function buildSnapshotForUser(
   }
 
   const userMemories = store.memoryNotes.filter((m) => m.ownerId === user.id);
+  const subscription = getOfflineSubscription(store, user.id);
+  const preferences = getOfflinePreferences(store, user.id);
+  const pendingApprovalsCount = store.approvalRequests.filter(
+    (a) => a.ownerId === user.id && a.status === 'pending',
+  ).length;
+  const activeAgentsCount = store.agentInstances.filter(
+    (a) => a.ownerId === user.id,
+  ).length;
 
   if (user.role === 'admin') {
     return {
@@ -396,6 +719,10 @@ function buildSnapshotForUser(
       verifiedFacts: store.verifiedFacts.slice(0, 60),
       projectProfiles: store.projectProfiles,
       adminCount: buildAdminOverview(store).totalAdminsCount,
+      subscription,
+      preferences,
+      pendingApprovalsCount,
+      activeAgentsCount,
     };
   }
 
@@ -409,6 +736,10 @@ function buildSnapshotForUser(
     memoryNotes: userMemories,
     greetingQuotes: store.greetingQuotes.slice(0, 60),
     verifiedFacts: store.verifiedFacts.slice(0, 60),
+    subscription,
+    preferences,
+    pendingApprovalsCount,
+    activeAgentsCount,
     ...(latestReq ? { userAccessRequest: latestReq } : {}),
   };
 }
@@ -546,7 +877,11 @@ export async function handleOfflineApiRequest(
   const token = getBearerFromHeaders(init.headers);
   const body = parseJsonBody(init);
 
-  // Public auth status
+  // Public subscription plans & auth status
+  if (method === 'GET' && pathname === '/api/plans') {
+    return jsonResponse({ plans: KESTREL_SUBSCRIPTION_PLANS });
+  }
+
   if (method === 'GET' && pathname === '/api/auth/status') {
     const status: AuthStatusResponse = {
       adminConfiguredViaEnv: false,
@@ -1078,6 +1413,201 @@ export async function handleOfflineApiRequest(
       }
     }
 
+    const userPrefs = getOfflinePreferences(store, authUser.id);
+    const userSub = getOfflineSubscription(store, authUser.id);
+    const detectedLanguage = detectLanguageFromText(
+      message,
+      userPrefs.autoDetectLanguage ? 'auto' : userPrefs.preferredLanguage,
+    );
+
+    const sensitiveAction = detectSensitiveActionRequest(message);
+    if (sensitiveAction && userPrefs.requireApprovalForSensitiveTools) {
+      const nowIso = new Date().toISOString();
+      const approvalReq: ApprovalRequest = {
+        id: shortId('apr'),
+        ownerId: authUser.id,
+        conversationId: conv.id,
+        agentInstanceId: shortId('inst-security'),
+        toolId: sensitiveAction.toolId,
+        permissionLevel: 'ADMIN',
+        title: `Approval Required: ${sensitiveAction.title}`,
+        actionSummary: message.slice(0, 260),
+        targetResource: sensitiveAction.targetResource,
+        payloadPreview: JSON.stringify({ action: message.slice(0, 200) }),
+        status: 'pending',
+        createdAt: nowIso,
+      };
+      store.approvalRequests.unshift(approvalReq);
+      store.toolAuditLogs.unshift({
+        id: shortId('tlog'),
+        ownerId: authUser.id,
+        conversationId: conv.id,
+        agentInstanceId: approvalReq.agentInstanceId,
+        toolId: sensitiveAction.toolId,
+        permissionLevel: 'ADMIN',
+        actionSummary: `Paused awaiting human approval: ${message.slice(0, 140)}`,
+        status: 'awaiting_approval',
+        durationMs: 3,
+        createdAt: nowIso,
+      });
+
+      const pauseReply = localizeHeading(
+        detectedLanguage,
+        `**Approval Required Before Executing Sensitive Action**\n\nKestrel paused this request (**${sensitiveAction.title}**) at the Safety Permission Gate.\n\n- **Approval ID:** \`${approvalReq.id}\`\n- **Target:** ${approvalReq.targetResource}\n\nUse the **Approve** or **Deny** buttons below (or open **Activity Centre**) to decide.`,
+        `**संवेदनशील कार्रवाई से पहले अनुमति आवश्यक है**\n\nकेस्टरल ने डेटा सुरक्षा के लिए यह अनुरोध (**${sensitiveAction.title}**) रोक दिया है। नीचे **Approve** या **Deny** चुनें।`,
+        `**Sensitive Action Ke Liye Approval Zaroori Hai**\n\nKestrel ne database safety ke liye is action ko **Approval Gate** par pause kiya hai. Neeche **Approve** ya **Deny** chunein.`,
+      );
+
+      const nowMs = Date.now();
+      const userMessage: ChatMessage = {
+        id: shortId('msg'),
+        role: 'user',
+        content: message,
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      const assistantMessage: ChatMessage = {
+        id: shortId('msg'),
+        role: 'assistant',
+        content: pauseReply,
+        createdAt: new Date(nowMs + 1).toISOString(),
+        sources: [],
+        verificationStatus: 'approval_required',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-safety-gate',
+        detectedLanguage,
+        pendingApproval: approvalReq,
+      };
+      conv.messages.push(userMessage, assistantMessage);
+      conv.updatedAt = new Date(nowMs + 1).toISOString();
+      saveStore(store);
+
+      const pausePayload = {
+        conversation: conv,
+        userMessage,
+        assistantMessage,
+        extractedMemories: [],
+        snapshot: buildSnapshotForUser(store, authUser),
+      };
+      if (pathname === '/api/chat/stream' && typeof ReadableStream !== 'undefined') {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({ type: 'delta', text: pauseReply })}\n\n`),
+            );
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({ type: 'done', payload: pausePayload })}\n\n`),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return jsonResponse(pausePayload);
+    }
+
+    // Explicit-only agent summoning
+    const forcedIds = Array.isArray(body.forceAgents)
+      ? body.forceAgents.filter((x): x is string => typeof x === 'string')
+      : [];
+    const directSummon = matchDirectSummonedAgentIds(message, store.customAgents);
+    const allAgents = listAllOfflineAgents(store);
+    let summonTargetIds: string[] = [];
+    if (forcedIds.length > 0) {
+      summonTargetIds = forcedIds;
+    } else if (directSummon.isDirectSummon) {
+      summonTargetIds =
+        directSummon.agentIds.length > 0
+          ? directSummon.agentIds
+          : selectAutonomousAgentIds(message, userSub.maxConcurrentAgents, allAgents);
+      if (summonTargetIds.length === 0) summonTargetIds = ['coordinator-agent'];
+    }
+    summonTargetIds = Array.from(new Set(summonTargetIds)).slice(
+      0,
+      Math.max(1, userSub.maxConcurrentAgents),
+    );
+
+    const summonedAgentsSummaries: OrchestratedAgentSummary[] = [];
+    const nowSummonIso = new Date().toISOString();
+    for (const agentId of summonTargetIds) {
+      const def = allAgents.find((a) => a.id === agentId);
+      if (!def) continue;
+      const instId = shortId(`inst-${def.id}`);
+      const primaryTool = def.allowedTools[0] || 'memory_retrieve';
+      const summary = localizeHeading(
+        detectedLanguage,
+        `Executed ${def.specialisation} checks via ${primaryTool}.`,
+        `${def.name} ने ${primaryTool} के माध्यम से अपना कार्य पूरा किया।`,
+        `${def.name} ne ${primaryTool} ke zariye apna kaam complete kar liya hai.`,
+      );
+      const inst: AgentInstance = {
+        id: instId,
+        definitionId: def.id,
+        agentName: def.name,
+        role: def.role,
+        specialisation: def.specialisation,
+        category: def.category,
+        conversationId: conv.id,
+        ownerId: authUser.id,
+        requestId: shortId('req'),
+        modelId: 'kestrel-autonomous-v2',
+        status: 'completed',
+        permissions: [def.requiredPermission],
+        taskDescription: message.slice(0, 260),
+        outputSummary: summary,
+        toolsUsed: [primaryTool],
+        retries: 0,
+        durationMs: 12,
+        startedAt: nowSummonIso,
+        completedAt: nowSummonIso,
+      };
+      store.agentInstances.unshift(inst);
+      store.orchestratorTasks.unshift({
+        id: shortId('task'),
+        parentTaskId: null,
+        projectId: null,
+        conversationId: conv.id,
+        ownerId: authUser.id,
+        assignedAgentId: def.id,
+        assignedAgentName: def.name,
+        title: `${def.role}: ${def.specialisation}`,
+        description: message.slice(0, 300),
+        priority: 'high',
+        dependencies: [],
+        status: 'completed',
+        expectedDeliverables: def.specialisation,
+        actualDeliverables: summary,
+        startedAt: nowSummonIso,
+        completedAt: nowSummonIso,
+      });
+      store.toolAuditLogs.unshift({
+        id: shortId('tlog'),
+        ownerId: authUser.id,
+        conversationId: conv.id,
+        agentInstanceId: instId,
+        toolId: primaryTool,
+        permissionLevel: def.requiredPermission,
+        actionSummary: `${def.role} executed "${message.slice(0, 120)}"`,
+        status: 'executed',
+        durationMs: 12,
+        createdAt: nowSummonIso,
+      });
+      summonedAgentsSummaries.push({
+        instanceId: instId,
+        definitionId: def.id,
+        name: def.name,
+        role: def.role,
+        status: 'completed',
+        modelUsed: 'kestrel-autonomous-v2',
+        toolsUsed: [primaryTool],
+        summary,
+        durationMs: 12,
+      });
+    }
+
     const result = runKestrelNativeEngine({
       ownerId: authUser.id,
       isAdmin,
@@ -1090,15 +1620,56 @@ export async function handleOfflineApiRequest(
       projectProfiles: isAdmin ? store.projectProfiles : [],
       preFetchedAudits,
       fedProjectConfirmations,
+      preferredLanguage: userPrefs.preferredLanguage,
     });
 
     const otherNotes = store.memoryNotes.filter((m) => m.ownerId !== authUser.id);
     store.memoryNotes = [...result.updatedOwnerMemories, ...otherNotes];
 
+    const agentTeamMarkdown =
+      summonedAgentsSummaries.length > 0
+        ? `\n\n---\n**${localizeHeading(
+            detectedLanguage,
+            `Coordinated Specialist Agents (${summonedAgentsSummaries.length})`,
+            `सक्रिय विशेषज्ञ एजेंट्स (${summonedAgentsSummaries.length})`,
+            `Summoned Specialist Agents (${summonedAgentsSummaries.length})`,
+          )}**\n${summonedAgentsSummaries
+            .map((a) => `- **${a.name}** (${a.status}): ${a.summary}`)
+            .join('\n')}`
+        : '';
+
+    const finalReplyText =
+      summonedAgentsSummaries.length > 0 && result.usedFallback
+        ? agentTeamMarkdown.replace(/^\n\n---\n/, '')
+        : `${result.replyText}${agentTeamMarkdown}`;
+
+    store.modelUsageLogs.unshift({
+      id: shortId('mlog'),
+      provider: 'kestrel-native',
+      modelId: 'kestrel-autonomous-v2',
+      taskType: result.artifact
+        ? 'website'
+        : summonedAgentsSummaries.length > 0
+          ? 'reasoning'
+          : 'chat',
+      latencyMs: 14,
+      success: true,
+      estimatedTokens: Math.max(16, Math.round((message.length + finalReplyText.length) / 4)),
+      createdAt: new Date().toISOString(),
+    });
+    store.evaluationRuns.unshift({
+      id: shortId('eval'),
+      ownerId: authUser.id,
+      requestSummary: message.slice(0, 140),
+      agentId: summonedAgentsSummaries[0]?.definitionId || 'kestrel-native',
+      success: true,
+      createdAt: new Date().toISOString(),
+    });
+
     const steps: PipelineStep[] = [
       {
         label: 'Local Prompt & History',
-        detail: `Loaded offline prompt with ${Math.min(conv.messages.length, 16)} recent turn(s).`,
+        detail: `Loaded offline prompt (${result.detectedLanguage.name}) with ${Math.min(conv.messages.length, 16)} recent turn(s).`,
         status: 'done',
       },
       {
@@ -1118,19 +1689,29 @@ export async function handleOfflineApiRequest(
         status: result.contextChunksUsed.length > 0 ? 'done' : 'skipped',
       },
     ];
+    if (summonedAgentsSummaries.length > 0) {
+      steps.push({
+        label: 'Autonomous Agent Orchestrator',
+        detail: `Executed ${summonedAgentsSummaries.length} explicitly summoned specialist(s).`,
+        status: 'done',
+      });
+    }
 
-    const trace: PipelineTrace | undefined = isAdmin
+    const showTrace = isAdmin || summonedAgentsSummaries.length > 0;
+    const trace: PipelineTrace | undefined = showTrace
       ? {
           route: preFetchedAudits?.length
             ? 'project_audit'
             : result.artifact
               ? 'website_builder'
-              : result.contextChunksUsed.length > 0
-                ? 'verified_database'
-                : 'conversational',
+              : summonedAgentsSummaries.length > 0
+                ? 'multi_agent_orchestration'
+                : result.contextChunksUsed.length > 0
+                  ? 'verified_database'
+                  : 'conversational',
           confidenceScore:
             result.contextChunksUsed[0]?.score ??
-            (preFetchedAudits?.length ? 1 : 0),
+            (preFetchedAudits?.length ? 1 : 0.9),
           matchedDocs: result.contextChunksUsed.map((c) => ({
             id: c.sourceId,
             title: c.title,
@@ -1138,9 +1719,11 @@ export async function handleOfflineApiRequest(
             score: c.score,
           })),
           providerUsed: 'kestrel-native',
-          modelUsed: 'kestrel-offline-engine',
+          modelUsed: 'kestrel-autonomous-v2',
           retrievedFromInternet: false,
           sources: [],
+          detectedLanguage: result.detectedLanguage,
+          summonedAgents: summonedAgentsSummaries,
           steps,
         }
       : undefined;
@@ -1155,12 +1738,17 @@ export async function handleOfflineApiRequest(
     const assistantMessage: ChatMessage = {
       id: shortId('msg'),
       role: 'assistant',
-      content: result.replyText,
+      content: finalReplyText,
       createdAt: new Date(nowMs + 1).toISOString(),
       sources: [],
-      verificationStatus: result.verificationStatus,
+      verificationStatus:
+        summonedAgentsSummaries.length > 0 && !result.artifact
+          ? 'agent_orchestrated'
+          : result.verificationStatus,
       providerUsed: 'kestrel-native',
-      modelUsed: 'kestrel-offline-engine',
+      modelUsed: 'kestrel-autonomous-v2',
+      detectedLanguage: result.detectedLanguage,
+      summonedAgents: summonedAgentsSummaries,
       trace,
       artifact: result.artifact,
     };
@@ -1184,7 +1772,7 @@ export async function handleOfflineApiRequest(
 
     if (pathname === '/api/chat/stream' && typeof ReadableStream !== 'undefined') {
       const encoder = new TextEncoder();
-      const text = result.replyText;
+      const text = finalReplyText;
       const chunkSize = Math.max(8, Math.ceil(text.length / 6));
       const stream = new ReadableStream({
         start(controller) {
@@ -1557,6 +2145,579 @@ export async function handleOfflineApiRequest(
       overview: buildAdminOverview(store),
       snapshot: buildSnapshotForUser(store, authUser),
     });
+  }
+
+  // --- Kestrel Subscription Plans ($0 Free / $1 Pro / $4 Max) ---
+  if (method === 'GET' && pathname === '/api/subscription') {
+    return jsonResponse({
+      subscription: getOfflineSubscription(store, authUser.id),
+      plans: KESTREL_SUBSCRIPTION_PLANS,
+      ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/subscription/checkout') {
+    const planId = String(body.planId || '');
+    if (!isValidSubscriptionTier(planId)) {
+      return jsonResponse({ error: 'Valid planId (free, pro, max) is required.' }, 400);
+    }
+    if (body.confirmed !== true) {
+      return jsonResponse(
+        { error: 'Explicit user confirmation is required before switching plans.' },
+        400,
+      );
+    }
+    const plan = getPlanDefinition(planId as SubscriptionTierId);
+    const prev = getOfflineSubscription(store, authUser.id);
+    const now = new Date().toISOString();
+    const updatedSub: UserSubscription = {
+      userId: authUser.id,
+      planId: plan.id,
+      planName: plan.name,
+      priceMonthlyUsd: plan.priceMonthlyUsd,
+      status: 'active',
+      maxConcurrentAgents: plan.maxConcurrentAgents,
+      updatedAt: now,
+    };
+    store.subscriptions[authUser.id] = updatedSub;
+    const ledgerEntry: SubscriptionLedgerEntry = {
+      id: shortId('sub'),
+      userId: authUser.id,
+      planId: plan.id,
+      priceMonthlyUsd: plan.priceMonthlyUsd,
+      action:
+        plan.priceMonthlyUsd > prev.priceMonthlyUsd
+          ? 'upgraded'
+          : plan.priceMonthlyUsd < prev.priceMonthlyUsd
+            ? 'downgraded'
+            : 'activated',
+      createdAt: now,
+    };
+    store.subscriptionLedger.unshift(ledgerEntry);
+    saveStore(store);
+    return jsonResponse({
+      subscription: updatedSub,
+      ledgerEntry,
+      ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
+      snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  // --- Agent Centre (28+ Registry, Instances & Dynamic Summoning) ---
+  if (method === 'GET' && pathname === '/api/agents') {
+    return jsonResponse({
+      registry: listAllOfflineAgents(store),
+      instances: store.agentInstances
+        .filter((i) => i.ownerId === authUser.id)
+        .slice(0, 80),
+      subscription: getOfflineSubscription(store, authUser.id),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/agents/register') {
+    const name = String(body.name || '').trim();
+    const role = String(body.role || '').trim();
+    const specialisation = String(body.specialisation || '').trim();
+    if (name.length < 2 || role.length < 2 || !specialisation) {
+      return jsonResponse(
+        { error: 'Agent name, role, and specialisation are required.' },
+        400,
+      );
+    }
+    const validCategories = new Set<AgentCategory>([
+      'Leadership & Management',
+      'Software Development',
+      'Research & Intelligence',
+      'Creative & Communication',
+      'Intelligence & Learning',
+    ]);
+    const rawCat = String(body.category || '') as AgentCategory;
+    const safeCat: AgentCategory = validCategories.has(rawCat)
+      ? rawCat
+      : 'Software Development';
+    const slug = `custom-${name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .slice(0, 36)}-${Date.now().toString(36)}`;
+    const reqPerm =
+      body.requiredPermission === 'WRITE' || body.requiredPermission === 'EXECUTE'
+        ? body.requiredPermission
+        : 'READ';
+
+    const created: AgentDefinition = {
+      id: slug,
+      name: name.slice(0, 80),
+      role: role.slice(0, 80),
+      category: safeCat,
+      specialisation: specialisation.slice(0, 140),
+      description:
+        typeof body.description === 'string' && body.description.trim()
+          ? body.description.trim().slice(0, 400)
+          : specialisation,
+      capabilities: Array.isArray(body.capabilities)
+        ? body.capabilities.map((c) => String(c)).slice(0, 8)
+        : [specialisation],
+      allowedTools: ['memory_retrieve', 'dataset_lookup'],
+      requiredPermission: reqPerm,
+      defaultModelTier: 'balanced',
+      keywords: [name.toLowerCase(), role.toLowerCase()],
+      builtIn: false,
+      createdAt: new Date().toISOString(),
+    };
+    store.customAgents.push(created);
+    saveStore(store);
+    return jsonResponse(
+      { agent: created, registry: listAllOfflineAgents(store) },
+      201,
+    );
+  }
+
+  if (method === 'POST' && pathname === '/api/agents/summon') {
+    const rawIds = Array.isArray(body.agentIds)
+      ? body.agentIds.filter((i): i is string => typeof i === 'string').slice(0, 16)
+      : [];
+    const prompt =
+      typeof body.taskDescription === 'string' && body.taskDescription.trim()
+        ? body.taskDescription.trim()
+        : `Execute direct specialist assignment (${rawIds.join(', ') || 'auto'})`;
+    const allAgents = listAllOfflineAgents(store);
+    const targetIds =
+      rawIds.length > 0
+        ? rawIds
+        : (() => {
+            const matched = selectAutonomousAgentIds(prompt, 4, allAgents);
+            return matched.length > 0 ? matched : ['coordinator-agent'];
+          })();
+    const sub = getOfflineSubscription(store, authUser.id);
+    const boundedIds = targetIds.slice(0, Math.max(1, sub.maxConcurrentAgents));
+    const convId =
+      typeof body.conversationId === 'string' && body.conversationId.trim()
+        ? body.conversationId.trim()
+        : `conv-summon-${Date.now().toString(36)}`;
+    const now = new Date().toISOString();
+    const requestId = shortId('req');
+    const createdInstances: AgentInstance[] = [];
+    const createdTasks: OrchestratorTask[] = [];
+    const agentSummaries: OrchestratedAgentSummary[] = [];
+
+    for (const id of boundedIds) {
+      const def = allAgents.find((a) => a.id === id);
+      if (!def) continue;
+      const toolUsed = def.allowedTools[0] || 'memory_retrieve';
+      const summary = `Completed ${def.specialisation} task via ${toolUsed} for "${prompt.slice(0, 80)}".`;
+      const inst: AgentInstance = {
+        id: shortId(`inst-${def.id}`),
+        definitionId: def.id,
+        agentName: def.name,
+        role: def.role,
+        specialisation: def.specialisation,
+        category: def.category,
+        conversationId: convId,
+        ownerId: authUser.id,
+        requestId,
+        modelId: 'kestrel-autonomous-v2',
+        status: 'completed',
+        permissions: [def.requiredPermission],
+        taskDescription: prompt,
+        outputSummary: summary,
+        toolsUsed: [toolUsed],
+        retries: 0,
+        durationMs: 14,
+        startedAt: now,
+        completedAt: now,
+      };
+      const task: OrchestratorTask = {
+        id: shortId('task'),
+        parentTaskId: null,
+        projectId: null,
+        conversationId: convId,
+        ownerId: authUser.id,
+        assignedAgentId: def.id,
+        assignedAgentName: def.name,
+        title: `${def.role}: ${def.specialisation}`,
+        description: prompt,
+        priority: 'high',
+        dependencies: [],
+        status: 'completed',
+        expectedDeliverables: def.specialisation,
+        actualDeliverables: summary,
+        startedAt: now,
+        completedAt: now,
+      };
+      store.agentInstances.unshift(inst);
+      store.orchestratorTasks.unshift(task);
+      store.toolAuditLogs.unshift({
+        id: shortId('tlog'),
+        ownerId: authUser.id,
+        conversationId: convId,
+        agentInstanceId: inst.id,
+        toolId: toolUsed,
+        permissionLevel: def.requiredPermission,
+        actionSummary: `${def.role} executed "${prompt.slice(0, 120)}"`,
+        status: 'executed',
+        durationMs: 14,
+        createdAt: now,
+      });
+      createdInstances.push(inst);
+      createdTasks.push(task);
+      agentSummaries.push({
+        instanceId: inst.id,
+        definitionId: def.id,
+        name: def.name,
+        role: def.role,
+        status: 'completed',
+        modelUsed: 'kestrel-autonomous-v2',
+        toolsUsed: [toolUsed],
+        summary,
+        durationMs: 14,
+      });
+    }
+
+    store.modelUsageLogs.unshift({
+      id: shortId('mlog'),
+      provider: 'kestrel-native',
+      modelId: 'kestrel-autonomous-v2',
+      taskType: 'reasoning',
+      latencyMs: 14,
+      success: true,
+      estimatedTokens: Math.max(32, prompt.length),
+      createdAt: now,
+    });
+    saveStore(store);
+
+    return jsonResponse(
+      {
+        orchestration: {
+          requestId,
+          instances: createdInstances,
+          tasks: createdTasks,
+          agentSummaries,
+        },
+        instances: store.agentInstances
+          .filter((i) => i.ownerId === authUser.id)
+          .slice(0, 80),
+        tasks: store.orchestratorTasks
+          .filter((t) => t.ownerId === authUser.id)
+          .slice(0, 100),
+        snapshot: buildSnapshotForUser(store, authUser),
+      },
+      201,
+    );
+  }
+
+  // --- Task Centre ---
+  if (method === 'GET' && pathname === '/api/tasks') {
+    return jsonResponse({
+      tasks: store.orchestratorTasks
+        .filter((t) => t.ownerId === authUser.id)
+        .slice(0, 120),
+    });
+  }
+
+  // --- Knowledge Centre & Graph ---
+  if (method === 'GET' && pathname === '/api/knowledge/graph') {
+    const graph = buildOfflineKnowledgeGraph(store, authUser);
+    return jsonResponse({
+      graph,
+      categorizedMemories: store.categorizedMemories.filter(
+        (m) => m.ownerId === authUser.id,
+      ),
+      verifiedFactsCount: store.verifiedFacts.length,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/memories/categorized') {
+    const content = String(body.content || '').trim();
+    if (content.length < 2) {
+      return jsonResponse({ error: 'Memory content is required.' }, 400);
+    }
+    const validTypes = new Set<StructuredMemoryType>([
+      'user',
+      'conversational',
+      'long_term',
+      'project',
+      'agent',
+      'knowledge',
+    ]);
+    const rawType = String(body.memoryType || '') as StructuredMemoryType;
+    const now = new Date().toISOString();
+    const record: CategorizedMemoryRecord = {
+      id: shortId('cmem'),
+      ownerId: authUser.id,
+      projectId: typeof body.projectId === 'string' ? body.projectId : null,
+      memoryType: validTypes.has(rawType) ? rawType : 'long_term',
+      content: content.slice(0, 800),
+      tags: Array.isArray(body.tags)
+        ? body.tags.map((t) => String(t)).slice(0, 8)
+        : [],
+      relevanceScore: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    store.categorizedMemories.unshift(record);
+    saveStore(store);
+    return jsonResponse(
+      {
+        memory: record,
+        categorizedMemories: store.categorizedMemories.filter(
+          (m) => m.ownerId === authUser.id,
+        ),
+      },
+      201,
+    );
+  }
+
+  // --- Model Centre ---
+  if (method === 'GET' && pathname === '/api/models/router') {
+    const nativeLogs = store.modelUsageLogs.filter(
+      (l) => l.provider === 'kestrel-native',
+    );
+    const providers: ModelProviderStatus[] = BUILT_IN_OFFLINE_PROVIDERS.map((p) => {
+      if (p.id !== 'kestrel-native') return p;
+      const avgMs =
+        nativeLogs.length > 0
+          ? Math.round(
+              nativeLogs.reduce((acc, l) => acc + l.latencyMs, 0) / nativeLogs.length,
+            )
+          : 14;
+      const okCount = nativeLogs.filter((l) => l.success).length;
+      const rate =
+        nativeLogs.length > 0
+          ? Math.round((okCount / nativeLogs.length) * 100)
+          : 100;
+      return {
+        ...p,
+        totalCalls: nativeLogs.length,
+        successRate: rate,
+        avgLatencyMs: avgMs,
+      };
+    });
+    return jsonResponse({
+      providers,
+      usageLogs: store.modelUsageLogs.slice(0, 60),
+      preferences: getOfflinePreferences(store, authUser.id),
+    });
+  }
+
+  // --- Project Centre (SQL Workspace Specs) ---
+  if (method === 'GET' && pathname === '/api/projects/overview') {
+    return jsonResponse({
+      sqlProjects: store.sqlProjects.filter((p) => p.ownerId === authUser.id),
+      tasks: store.orchestratorTasks
+        .filter((t) => t.ownerId === authUser.id)
+        .slice(0, 80),
+      projectMemories: store.categorizedMemories.filter(
+        (m) => m.ownerId === authUser.id && m.memoryType === 'project',
+      ),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/projects/sql') {
+    const name = String(body.name || '').trim();
+    if (name.length < 2) {
+      return jsonResponse({ error: 'Project name is required.' }, 400);
+    }
+    const now = new Date().toISOString();
+    const existingIdx = store.sqlProjects.findIndex(
+      (p) =>
+        p.ownerId === authUser.id &&
+        ((typeof body.id === 'string' && p.id === body.id) ||
+          p.name.toLowerCase() === name.toLowerCase()),
+    );
+    const saved: ProjectRecord = {
+      id: existingIdx >= 0 ? store.sqlProjects[existingIdx].id : shortId('sqlp'),
+      ownerId: authUser.id,
+      name: name.slice(0, 100),
+      description: String(body.description || '').trim().slice(0, 500),
+      techSpecs: String(body.techSpecs || '').trim().slice(0, 2000),
+      architectureDecisions: String(body.architectureDecisions || '')
+        .trim()
+        .slice(0, 2000),
+      status: 'active',
+      createdAt:
+        existingIdx >= 0 ? store.sqlProjects[existingIdx].createdAt : now,
+      updatedAt: now,
+    };
+    if (existingIdx >= 0) store.sqlProjects[existingIdx] = saved;
+    else store.sqlProjects.unshift(saved);
+    saveStore(store);
+    return jsonResponse(
+      {
+        project: saved,
+        sqlProjects: store.sqlProjects.filter((p) => p.ownerId === authUser.id),
+      },
+      201,
+    );
+  }
+
+  // --- Activity Centre & Safety Approvals ---
+  if (method === 'GET' && pathname === '/api/activity') {
+    return jsonResponse({
+      toolLogs: store.toolAuditLogs
+        .filter((t) => t.ownerId === authUser.id)
+        .slice(0, 80),
+      approvals: store.approvalRequests.filter((a) => a.ownerId === authUser.id),
+      registeredTools: BUILT_IN_TOOLS,
+    });
+  }
+
+  const approvalMatch = pathname.match(/^\/api\/approvals\/([^/]+)\/decision$/);
+  if (method === 'POST' && approvalMatch) {
+    const id = decodeURIComponent(approvalMatch[1]);
+    const decision = body.decision;
+    if (decision !== 'approved' && decision !== 'denied') {
+      return jsonResponse({ error: 'Decision must be approved or denied.' }, 400);
+    }
+    const reqItem = store.approvalRequests.find(
+      (a) => a.id === id && a.ownerId === authUser.id,
+    );
+    if (!reqItem) {
+      return jsonResponse({ error: 'Approval request not found.' }, 404);
+    }
+    const now = new Date().toISOString();
+    reqItem.status = decision;
+    reqItem.decidedAt = now;
+    reqItem.reviewedBy = authUser.email;
+    store.toolAuditLogs.unshift({
+      id: shortId('tlog'),
+      ownerId: authUser.id,
+      conversationId: reqItem.conversationId,
+      agentInstanceId: reqItem.agentInstanceId,
+      toolId: reqItem.toolId,
+      permissionLevel: reqItem.permissionLevel,
+      actionSummary: `${decision.toUpperCase()} by ${authUser.email}: ${reqItem.actionSummary}`,
+      status: decision === 'approved' ? 'executed' : 'denied_by_user',
+      durationMs: 2,
+      createdAt: now,
+    });
+    saveStore(store);
+    return jsonResponse({
+      approval: reqItem,
+      approvals: store.approvalRequests.filter((a) => a.ownerId === authUser.id),
+      toolLogs: store.toolAuditLogs
+        .filter((t) => t.ownerId === authUser.id)
+        .slice(0, 80),
+      snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  // --- Settings & Self-Evaluation ---
+  if (method === 'GET' && pathname === '/api/settings/kestrel') {
+    return jsonResponse({
+      preferences: getOfflinePreferences(store, authUser.id),
+      languages: SUPPORTED_LANGUAGES,
+      database: {
+        engine: 'Local Offline Workspace Store',
+        migrationVersion: 2,
+        tables: {
+          conversations: store.conversations.length,
+          memory_notes: store.memoryNotes.length,
+          categorized_memories: store.categorizedMemories.length,
+          agent_instances: store.agentInstances.length,
+          orchestrator_tasks: store.orchestratorTasks.length,
+          sql_projects: store.sqlProjects.length,
+        },
+      },
+      evaluation: computeOfflineEvaluationSummary(store),
+      proposals: store.improvementProposals,
+      subscription: getOfflineSubscription(store, authUser.id),
+      plans: KESTREL_SUBSCRIPTION_PLANS,
+      ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
+    });
+  }
+
+  if (method === 'PUT' && pathname === '/api/settings/kestrel') {
+    const current = getOfflinePreferences(store, authUser.id);
+    const updated: UserKestrelPreferences = {
+      ...current,
+      ...(typeof body.preferredLanguage === 'string'
+        ? { preferredLanguage: body.preferredLanguage as LanguageCode }
+        : {}),
+      ...(typeof body.autoDetectLanguage === 'boolean'
+        ? { autoDetectLanguage: body.autoDetectLanguage }
+        : {}),
+      ...(typeof body.voiceInputEnabled === 'boolean'
+        ? { voiceInputEnabled: body.voiceInputEnabled }
+        : {}),
+      ...(typeof body.voiceOutputEnabled === 'boolean'
+        ? { voiceOutputEnabled: body.voiceOutputEnabled }
+        : {}),
+      ...(typeof body.preferredModelProvider === 'string'
+        ? { preferredModelProvider: body.preferredModelProvider }
+        : {}),
+      ...(typeof body.preferredModelId === 'string'
+        ? { preferredModelId: body.preferredModelId }
+        : {}),
+      ...(typeof body.requireApprovalForSensitiveTools === 'boolean'
+        ? { requireApprovalForSensitiveTools: body.requireApprovalForSensitiveTools }
+        : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    store.preferences[authUser.id] = updated;
+    saveStore(store);
+    return jsonResponse({
+      preferences: updated,
+      snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/evaluations/feedback') {
+    const helpful = Boolean(body.helpful);
+    store.evaluationRuns.unshift({
+      id: shortId('eval'),
+      ownerId: authUser.id,
+      requestSummary:
+        typeof body.requestSummary === 'string'
+          ? body.requestSummary
+          : 'Workspace interaction',
+      agentId: 'kestrel-native',
+      success: helpful,
+      failureCategory: helpful ? undefined : 'user_reported_gap',
+      userFeedback: helpful ? 'helpful' : 'unhelpful',
+      feedbackNote: typeof body.note === 'string' ? body.note : undefined,
+      createdAt: new Date().toISOString(),
+    });
+    saveStore(store);
+    return jsonResponse({
+      evaluation: computeOfflineEvaluationSummary(store),
+      proposals: store.improvementProposals,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/evaluations/run') {
+    const summary = computeOfflineEvaluationSummary(store);
+    if (store.improvementProposals.length === 0) {
+      store.improvementProposals.unshift({
+        id: shortId('prop'),
+        category: 'knowledge_coverage',
+        recommendation:
+          'Expand verified facts or categorized project notes for offline Hindi & engineering terminology lookups.',
+        status: 'pending_review',
+        createdAt: new Date().toISOString(),
+      });
+      saveStore(store);
+    }
+    return jsonResponse({
+      evaluation: summary,
+      proposals: store.improvementProposals,
+    });
+  }
+
+  const proposalMatch = pathname.match(/^\/api\/evaluations\/proposals\/([^/]+)$/);
+  if (method === 'POST' && proposalMatch) {
+    const id = decodeURIComponent(proposalMatch[1]);
+    const decision = body.decision;
+    if (decision !== 'accepted' && decision !== 'dismissed') {
+      return jsonResponse({ error: 'Decision must be accepted or dismissed.' }, 400);
+    }
+    const item = store.improvementProposals.find((p) => p.id === id);
+    if (!item) {
+      return jsonResponse({ error: 'Proposal not found.' }, 404);
+    }
+    item.status = decision;
+    item.reviewedAt = new Date().toISOString();
+    saveStore(store);
+    return jsonResponse({ proposals: store.improvementProposals });
   }
 
   return jsonResponse(

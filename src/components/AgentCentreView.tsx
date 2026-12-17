@@ -336,15 +336,90 @@ export function AgentCentreView({ authFetch }: AgentCentreViewProps) {
                 className="w-full rounded-xl border border-zinc-200 bg-zinc-50 py-2 pr-3 pl-9 text-xs text-zinc-900 focus:border-teal-700 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
               />
             </div>
-            <div>
+            <div className="flex gap-2">
               <input
                 type="text"
                 value={summonPrompt}
                 onChange={(e) => setSummonPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && summonPrompt.trim()) {
+                    e.preventDefault();
+                    void (async () => {
+                      setSummoningId('__auto__');
+                      setError(null);
+                      setStatusMessage(null);
+                      try {
+                        const res = await authFetch('/api/agents/summon', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            agentIds: [],
+                            taskDescription: summonPrompt.trim(),
+                          }),
+                        });
+                        const data = await safeParseJsonResponse<{
+                          instances?: AgentInstance[];
+                          error?: string;
+                        }>(res, 'Summon failed.');
+                        if (!res.ok) throw new Error(data.error || 'Summon failed.');
+                        if (data.instances) setInstances(data.instances);
+                        setStatusMessage(
+                          `Summoned matching specialists for: "${summonPrompt.trim()}"`,
+                        );
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : 'Failed to summon specialists.',
+                        );
+                      } finally {
+                        setSummoningId(null);
+                      }
+                    })();
+                  }
+                }}
                 aria-label="Direct summon instruction"
-                placeholder="Optional instruction before clicking Summon (e.g. Check SQL indexes)..."
-                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-teal-700 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                placeholder="Instruction to summon matching specialists (e.g. Audit SQL indexes)..."
+                className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-teal-700 focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
               />
+              <button
+                type="button"
+                disabled={summoningId === '__auto__' || !summonPrompt.trim()}
+                onClick={() => {
+                  void (async () => {
+                    setSummoningId('__auto__');
+                    setError(null);
+                    setStatusMessage(null);
+                    try {
+                      const res = await authFetch('/api/agents/summon', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          agentIds: [],
+                          taskDescription: summonPrompt.trim(),
+                        }),
+                      });
+                      const data = await safeParseJsonResponse<{
+                        instances?: AgentInstance[];
+                        error?: string;
+                      }>(res, 'Summon failed.');
+                      if (!res.ok) throw new Error(data.error || 'Summon failed.');
+                      if (data.instances) setInstances(data.instances);
+                      setStatusMessage(
+                        `Summoned matching specialists for: "${summonPrompt.trim()}"`,
+                      );
+                    } catch (err) {
+                      setError(
+                        err instanceof Error ? err.message : 'Failed to summon specialists.',
+                      );
+                    } finally {
+                      setSummoningId(null);
+                    }
+                  })();
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Play className="h-3 w-3" />
+                <span>{summoningId === '__auto__' ? 'Running...' : 'Summon Match'}</span>
+              </button>
             </div>
           </div>
 

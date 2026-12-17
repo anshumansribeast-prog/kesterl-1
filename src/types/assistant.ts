@@ -50,7 +50,7 @@ export interface UserSubscription {
   priceMonthlyUsd: number;
   status: 'active' | 'cancelled';
   maxConcurrentAgents: number;
-  startedAt: string;
+  startedAt?: string;
   updatedAt: string;
 }
 
@@ -59,8 +59,8 @@ export interface SubscriptionLedgerEntry {
   userId: string;
   planId: SubscriptionTierId;
   priceMonthlyUsd: number;
-  action: 'activate' | 'upgrade' | 'downgrade';
-  note: string;
+  action: 'activate' | 'activated' | 'upgrade' | 'upgraded' | 'downgrade' | 'downgraded';
+  note?: string;
   createdAt: string;
 }
 
@@ -198,6 +198,9 @@ export interface UserKestrelPreferences {
 }
 
 export type ModelTaskType =
+  | 'chat'
+  | 'reasoning'
+  | 'website'
   | 'simple_chat'
   | 'coding'
   | 'architecture'
@@ -249,7 +252,7 @@ export interface ToolExecutionLog {
   toolId: string;
   permissionLevel: ToolPermissionLevel;
   actionSummary: string;
-  status: 'executed' | 'blocked_permission' | 'awaiting_approval' | 'failed';
+  status: 'executed' | 'blocked_permission' | 'awaiting_approval' | 'failed' | 'denied_by_user';
   durationMs: number;
   createdAt: string;
 }
@@ -269,6 +272,7 @@ export interface ApprovalRequest {
   reviewedBy?: string;
   createdAt: string;
   resolvedAt?: string;
+  decidedAt?: string;
 }
 
 export type MemoryCategory = 'identity' | 'preference' | 'project' | 'goal' | 'note';
@@ -318,6 +322,8 @@ export interface KnowledgeGraphEdge {
   source: string;
   target: string;
   relation: string;
+  weight?: number;
+  createdAt?: string;
 }
 
 export interface KnowledgeGraphData {
@@ -333,15 +339,19 @@ export interface EvaluationMetricSummary {
   positiveFeedbackCount: number;
   negativeFeedbackCount: number;
   failureCategories: { category: string; count: number }[];
+  avgLatencyMs?: number;
+  commonFailures?: unknown;
+  pendingProposalsCount?: number;
 }
 
 export interface ImprovementProposal {
   id: string;
   category: string;
-  failurePattern: string;
+  failurePattern?: string;
   recommendation: string;
   status: 'pending_review' | 'accepted' | 'dismissed';
   createdAt: string;
+  reviewedAt?: string;
 }
 
 export interface MultimodalAttachment {
@@ -617,6 +627,7 @@ export interface ProjectRecord {
   description: string;
   techSpecs: string;
   architectureDecisions: string;
+  status?: string;
   createdAt: string;
   updatedAt: string;
 }

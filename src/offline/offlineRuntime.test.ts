@@ -192,3 +192,148 @@ test('syncSnapshotToOfflineCache allows seamless continuation when switching fro
   assert.equal(state.conversations[0].id, 'conv-synced');
   assert.equal(state.memoryNotes.length, 1);
 });
+
+test('offline workspace centres, explicit-only summoning, and Hindi bilingual chat work end-to-end', async () => {
+  configureOfflineStorageForTests(createMemoryStorage());
+
+  const guestRes = await handleOfflineApiRequest('/api/auth/guest', {
+    method: 'POST',
+  });
+  assert.equal(guestRes.status, 201);
+  const guest = await guestRes.json();
+  const authHeader = { Authorization: `Bearer ${guest.token}` };
+  const convId = guest.snapshot.conversations[0].id;
+
+  // 1. All workspace centre GET endpoints must return 200 (never 404/501)
+  for (const endpoint of [
+    '/api/plans',
+    '/api/subscription',
+    '/api/agents',
+    '/api/tasks',
+    '/api/knowledge/graph',
+    '/api/models/router',
+    '/api/projects/overview',
+    '/api/activity',
+    '/api/settings/kestrel',
+  ]) {
+    const res = await handleOfflineApiRequest(endpoint, { headers: authHeader });
+    assert.equal(res.status, 200, `Expected 200 from offline ${endpoint}`);
+  }
+
+  // 2. Normal Hindi chat does NOT summon specialist agents and answers in Hindi Devanagari
+  const hiGreet = await handleOfflineApiRequest('/api/chat', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      conversationId: convId,
+      message: 'नमस्ते, आप कैसे हैं?',
+    }),
+  });
+  const hiGreetJson = await hiGreet.json();
+  assert.equal(hiGreetJson.assistantMessage.summonedAgents?.length ?? 0, 0);
+  assert.match(hiGreetJson.assistantMessage.content, /[\u0900-\u097F]/);
+
+  // 3. Hindi name memory capture & recall
+  const hiName = await handleOfflineApiRequest('/api/chat', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      conversationId: convId,
+      message: 'मेरा नाम राहुल है',
+    }),
+  });
+  assert.equal(hiName.status, 200);
+
+  const hiRecall = await handleOfflineApiRequest('/api/chat', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      conversationId: convId,
+      message: 'मेरा नाम क्या है?',
+    }),
+  });
+  const hiRecallJson = await hiRecall.json();
+  assert.match(hiRecallJson.assistantMessage.content, /राहुल|Rahul/);
+
+  // 4. Explicit summon triggers matching agent and updates Task Centre + Knowledge Graph
+  const summonChat = await handleOfflineApiRequest('/api/chat', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      conversationId: convId,
+      message: 'Kestrel, summon the database engineer',
+    }),
+  });
+  const summonChatJson = await summonChat.json();
+  assert.equal(summonChatJson.assistantMessage.summonedAgents.length, 1);
+  assert.equal(
+    summonChatJson.assistantMessage.summonedAgents[0].definitionId,
+    'database-engineer',
+  );
+
+  // 5. Agent Centre summon + register + categorized memory + settings + subscription checkout
+  const registerAgent = await handleOfflineApiRequest('/api/agents/register', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      name: 'Hindi Tutor Agent',
+      role: 'Bilingual Tutor',
+      category: 'Creative & Communication',
+      specialisation: 'Conversational Hindi coaching',
+    }),
+  });
+  assert.equal(registerAgent.status, 201);
+
+  const directSummon = await handleOfflineApiRequest('/api/agents/summon', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({ agentIds: [], taskDescription: 'Audit SQL schema' }),
+  });
+  assert.equal(directSummon.ok, true);
+  const directJson = await directSummon.json();
+  assert.ok(directJson.instances.length >= 2);
+
+  const memPost = await handleOfflineApiRequest('/api/memories/categorized', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({
+      content: 'Use PostgreSQL with read replicas',
+      memoryType: 'project',
+    }),
+  });
+  assert.equal(memPost.ok, true);
+
+  const sqlPost = await handleOfflineApiRequest('/api/projects/sql', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({ name: 'Atlas DB', techSpecs: 'PostgreSQL 16' }),
+  });
+  assert.equal(sqlPost.ok, true);
+
+  const graphAfter = await (
+    await handleOfflineApiRequest('/api/knowledge/graph', { headers: authHeader })
+  ).json();
+  assert.ok(graphAfter.graph.nodes.length >= 4);
+  assert.ok(graphAfter.categorizedMemories.length >= 1);
+
+  const subRes = await handleOfflineApiRequest('/api/subscription/checkout', {
+    method: 'POST',
+    headers: authHeader,
+    body: JSON.stringify({ planId: 'pro', confirmed: true }),
+  });
+  assert.equal(subRes.status, 200);
+  const subJson = await subRes.json();
+  assert.equal(subJson.subscription.planId, 'pro');
+  assert.equal(subJson.subscription.priceMonthlyUsd, 1);
+
+  const settingsPut = await handleOfflineApiRequest('/api/settings/kestrel', {
+    method: 'PUT',
+    headers: authHeader,
+    body: JSON.stringify({ preferredLanguage: 'hi', voiceOutputEnabled: true }),
+  });
+  assert.equal(settingsPut.status, 200);
+  const settingsJson = await settingsPut.json();
+  assert.equal(settingsJson.preferences.preferredLanguage, 'hi');
+  assert.equal(settingsJson.preferences.voiceOutputEnabled, true);
+});
+

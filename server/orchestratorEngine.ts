@@ -269,34 +269,10 @@ export function buildOrchestrationPlan(input: {
       targetAgentIds = ['coordinator-agent'];
     }
     mode = 'direct_summon';
-  } else if (sensitiveAction) {
-    targetAgentIds = ['security-auditor', 'database-engineer'];
-    mode = 'autonomous_multi_agent';
   } else {
-    const autoIds = selectAutonomousAgentIds(
-      input.userText,
-      Math.max(2, Math.min(subscription.maxConcurrentAgents, 8)),
-    );
-    // Attach debugging/language specialists automatically when needed
-    if (
-      input.attachments?.some((a) => a.kind === 'image' || a.kind === 'code') &&
-      !autoIds.includes('debugging-agent')
-    ) {
-      autoIds.unshift('debugging-agent');
-    }
-    if (
-      (detectedLanguage.code === 'hi' || detectedLanguage.code === 'hi-Latn') &&
-      autoIds.length > 0 &&
-      !autoIds.includes('language-specialist')
-    ) {
-      autoIds.push('language-specialist');
-    }
-    targetAgentIds = autoIds.slice(0, subscription.maxConcurrentAgents);
-    if (targetAgentIds.length >= 2) {
-      mode = 'autonomous_multi_agent';
-    } else if (targetAgentIds.length === 1) {
-      mode = 'autonomous_multi_agent';
-    }
+    // Only summon specialist agents when explicitly commanded by the user.
+    targetAgentIds = [];
+    mode = 'single_pass';
   }
 
   // Enforce plan concurrency ceiling safely

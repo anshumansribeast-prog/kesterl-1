@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -19,6 +19,7 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  PhoneCall,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -27,15 +28,19 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AgentInstance,
   ChatMessage,
   LanguageCode,
   MultimodalAttachment,
+  OrchestratorTask,
   PipelineTrace,
   TrainingLoopState,
+  VerifiedFact,
   WebsiteArtifact,
 } from '../types/assistant';
 import { getLanguageDefinition } from '../utils/multilingualEngine';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
+import { LiveVoiceCallPane } from './LiveVoiceCallPane';
 
 export type ForceRouteMode = 'auto' | 'website_builder';
 
@@ -74,6 +79,10 @@ interface ChatViewProps {
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
   ) => Promise<void>;
+  agentInstances?: AgentInstance[];
+  orchestratorTasks?: OrchestratorTask[];
+  verifiedFacts?: VerifiedFact[];
+  authFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
 const REGULAR_STARTER_PROMPTS: {
@@ -291,6 +300,10 @@ export function ChatView({
   onStopTraining,
   onDecideApproval,
   onSendMessage,
+  agentInstances = [],
+  orchestratorTasks = [],
+  verifiedFacts = [],
+  authFetch,
 }: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [forceRoute, setForceRoute] = useState<ForceRouteMode>('auto');
@@ -301,6 +314,7 @@ export function ChatView({
   const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(
     null,
   );
+  const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -664,46 +678,6 @@ export function ChatView({
                         </div>
                       )}
 
-                      {(() => {
-                        const messageSources =
-                          msg.sources && msg.sources.length > 0
-                            ? msg.sources
-                            : isAdmin && msg.trace?.sources
-                              ? msg.trace.sources
-                              : [];
-                        if (messageSources.length === 0) return null;
-
-                        return (
-                          <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-                            <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                              <Globe className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-                              <span>Verified Sources</span>
-                            </div>
-                            <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs">
-                              {messageSources.map((src, sIdx) => {
-                                const validHref = safeExternalUrl(src.uri);
-                                if (!validHref) return null;
-                                return (
-                                  <li key={`${src.uri}-${sIdx}`}>
-                                    <a
-                                      href={validHref}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-teal-700 underline-offset-2 hover:underline dark:text-teal-400"
-                                    >
-                                      <span className="max-w-[240px] truncate">
-                                        {src.title}
-                                      </span>
-                                      <ExternalLink className="h-3 w-3 shrink-0" />
-                                    </a>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        );
-                      })()}
-
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
                         <div className="flex flex-wrap items-center gap-2">
                           {msg.artifact && (
@@ -941,6 +915,20 @@ export function ChatView({
 
               <button
                 type="button"
+                onClick={() => setShowAgentInspector((prev) => !prev)}
+                aria-label="Toggle Agent Workspace & Files"
+                title="Inspect summoned agents, tasks, and generated data files"
+                className={`rounded-xl p-2 transition-colors ${
+                  showAgentInspector
+                    ? 'bg-teal-700 text-white'
+                    : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
+                }`}
+              >
+                <Bot className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="Attach files or screenshots"
                 title="Attach images, logs, docs, or source files"
@@ -1005,6 +993,22 @@ export function ChatView({
         <WebsitePreviewPane
           artifact={activeArtifact}
           onClose={() => setActiveArtifact(null)}
+        />
+      )}
+
+      {showAgentInspector && (
+        <AgentInspectorPane
+          authFetch={authFetch}
+          recentSummonedAgents={latestSummonedAgents}
+          artifacts={conversationArtifacts}
+          verifiedFacts={verifiedFacts}
+          onClose={() => setShowAgentInspector(false)}
+          onSendMessageToChat={(prompt) => {
+            void handleSubmit(prompt);
+          }}
+          onPreviewArtifact={(art) => {
+            setActiveArtifact(art);
+          }}
         />
       )}
     </div>

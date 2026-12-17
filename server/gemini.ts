@@ -265,7 +265,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
     ],
     config: {
       systemInstruction:
-        'You are a senior frontend designer and engineer. Return JSON with fields: title (short site title), replyText (brief helpful 1-2 sentence explanation), and html (complete standalone <!DOCTYPE html> document with embedded <style> and optional vanilla <script>, responsive layout, high contrast typography, and zero external CDN links). Write html as clean, human-readable multi-line code with 2-space indentation, each CSS property and JS statement on its own line—never minified or collapsed onto one line.',
+        'You are a senior frontend designer and engineer. Return JSON with fields: title (short site title), replyText (brief helpful 1-2 sentence explanation), and html (complete standalone <!DOCTYPE html> document with embedded <style> and vanilla <script>, responsive layout, high contrast typography, and zero external CDN links). If the user asks for a game, educational app, math learning tool (e.g. Class 7 algebra), quiz, or interactive project, build a complete, working, interactive playable experience with real gameplay logic, questions, score counters, and step-by-step hints—NEVER generate a generic marketing SaaS landing page with corporate headings. Tailor every heading, paragraph, and interactive control directly to the requested topic. Write html as clean, human-readable multi-line code with 2-space indentation, each CSS property and JS statement on its own line—never minified or collapsed onto one line.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,

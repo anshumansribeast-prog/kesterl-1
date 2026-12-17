@@ -1374,6 +1374,8 @@ export default function App() {
       onStopTraining={isAdmin ? handleStopTraining : undefined}
       onDecideApproval={handleDecideApproval}
       onSendMessage={handleSendMessage}
+      verifiedFacts={snapshot.verifiedFacts ?? []}
+      authFetch={authFetch}
     />
   );
 

@@ -114,39 +114,6 @@ export function Sidebar({
       meta: activeAgentsCount > 0 ? String(activeAgentsCount) : '28+',
     },
     { id: 'tasks', label: 'Task Centre', icon: ListTodo },
-    { id: 'knowledge', label: 'Knowledge Graph', icon: Network },
-    { id: 'models', label: 'Model Centre', icon: Cpu },
-    { id: 'projects', label: 'Projects', icon: FolderGit2 },
-    {
-      id: 'activity',
-      label: 'Activity',
-      icon: ShieldAlert,
-      meta:
-        pendingApprovalsCount > 0 ? String(pendingApprovalsCount) : undefined,
-    },
-    {
-      id: 'memory',
-      label: 'Memory Notes',
-      icon: Brain,
-      meta: String(memoryNoteCount),
-    },
-    ...(isAdmin
-      ? [
-          {
-            id: 'audits' as const,
-            label: 'Website Audits',
-            icon: Globe,
-            meta: String(projectCount),
-          },
-          {
-            id: 'greetings' as const,
-            label: 'Training & Facts',
-            icon: Sparkles,
-            meta: String(factCount > 0 ? factCount : greetingCount),
-            runningDot: isTrainingRunning,
-          },
-        ]
-      : []),
     { id: 'settings', label: 'Settings & Plans', icon: Settings },
   ];
 

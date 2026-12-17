@@ -19,19 +19,31 @@ export function ActivityCentreView({
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [toolLogs, setToolLogs] = useState<ToolExecutionLog[]>([]);
   const [tools, setTools] = useState<ToolDefinition[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
 
   const loadActivity = useCallback(async () => {
-    const res = await authFetch('/api/activity');
-    if (res.ok) {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await authFetch('/api/activity');
       const data = await safeParseJsonResponse<{
-        approvals: ApprovalRequest[];
-        toolLogs: ToolExecutionLog[];
-        registeredTools: ToolDefinition[];
-      }>(res);
+        approvals?: ApprovalRequest[];
+        toolLogs?: ToolExecutionLog[];
+        registeredTools?: ToolDefinition[];
+        error?: string;
+      }>(res, 'Failed to load Activity Centre.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load Activity Centre.');
+      }
       setApprovals(data.approvals || []);
       setToolLogs(data.toolLogs || []);
       setTools(data.registeredTools || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Activity Centre.');
+    } finally {
+      setLoading(false);
     }
   }, [authFetch]);
 
@@ -41,18 +53,26 @@ export function ActivityCentreView({
 
   const handleDecision = async (id: string, decision: 'approved' | 'denied') => {
     setDecidingId(id);
+    setError(null);
     try {
       const res = await authFetch(`/api/approvals/${encodeURIComponent(id)}/decision`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ decision }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setApprovals(data.approvals || []);
-        setToolLogs(data.toolLogs || []);
-        onApprovalChanged?.();
+      const data = await safeParseJsonResponse<{
+        approvals?: ApprovalRequest[];
+        toolLogs?: ToolExecutionLog[];
+        error?: string;
+      }>(res, 'Failed to record approval decision.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to record approval decision.');
       }
+      setApprovals(data.approvals || []);
+      setToolLogs(data.toolLogs || []);
+      onApprovalChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process approval decision.');
     } finally {
       setDecidingId(null);
     }
@@ -72,13 +92,23 @@ export function ActivityCentreView({
           </div>
           <button
             type="button"
+            disabled={loading}
             onClick={() => void loadActivity()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+          >
+            {error}
+          </div>
+        )}
 
         {/* Approval Requests */}
         <section className="space-y-3">

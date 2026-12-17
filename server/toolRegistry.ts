@@ -10,6 +10,13 @@ import {
   saveToolAuditLog,
 } from './sqliteDb.ts';
 
+import {
+  BUILT_IN_TOOLS as REGISTERED_TOOLS,
+  detectSensitiveActionRequest,
+} from '../src/utils/agentsCatalog.ts';
+
+export { REGISTERED_TOOLS, detectSensitiveActionRequest };
+
 const PERMISSION_RANK: Record<ToolPermissionLevel, number> = {
   READ: 1,
   WRITE: 2,
@@ -17,143 +24,8 @@ const PERMISSION_RANK: Record<ToolPermissionLevel, number> = {
   ADMIN: 4,
 };
 
-export const REGISTERED_TOOLS: ToolDefinition[] = [
-  {
-    id: 'memory_retrieve',
-    name: 'Categorized Memory Retriever',
-    description: 'Queries persistent SQLite & personal memory records.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 3000,
-    allowedCategories: [
-      'Leadership & Management',
-      'Software Development',
-      'Research & Intelligence',
-      'Creative & Communication',
-      'Intelligence & Learning',
-    ],
-  },
-  {
-    id: 'dataset_lookup',
-    name: 'Verified Knowledge Dataset Lookup',
-    description: 'Searches Kestrel trained verified facts and context chunks.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 3000,
-    allowedCategories: [
-      'Leadership & Management',
-      'Software Development',
-      'Research & Intelligence',
-      'Creative & Communication',
-      'Intelligence & Learning',
-    ],
-  },
-  {
-    id: 'web_search',
-    name: 'Live Web & Wikipedia Evidence Tool',
-    description: 'Fetches authoritative live references with verified URLs.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 8000,
-    allowedCategories: [
-      'Research & Intelligence',
-      'Intelligence & Learning',
-      'Creative & Communication',
-    ],
-  },
-  {
-    id: 'db_inspect',
-    name: 'SQLite Database Schema & Query Inspector',
-    description: 'Inspects SQL tables, migrations, indexes, and project state.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 4000,
-    allowedCategories: [
-      'Leadership & Management',
-      'Software Development',
-      'Research & Intelligence',
-      'Intelligence & Learning',
-    ],
-  },
-  {
-    id: 'code_analyzer',
-    name: 'Multi-Language Code Analyzer & Formatter',
-    description: 'Formats multi-line code and inspects syntax/architecture.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 4000,
-    allowedCategories: ['Leadership & Management', 'Software Development'],
-  },
-  {
-    id: 'website_generator',
-    name: 'HTML5 Studio Builder',
-    description: 'Generates multi-line standalone responsive websites with preview.',
-    permissionLevel: 'WRITE',
-    requiresApproval: false,
-    timeoutMs: 12000,
-    allowedCategories: ['Software Development', 'Creative & Communication'],
-  },
-  {
-    id: 'project_auditor',
-    name: 'Project & Website Auditor',
-    description: 'Audits live project domains, SEO, accessibility, and headers.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 10000,
-    allowedCategories: [
-      'Leadership & Management',
-      'Software Development',
-      'Creative & Communication',
-    ],
-  },
-  {
-    id: 'file_doc_extractor',
-    name: 'Multimodal File & Document Extractor',
-    description: 'Parses uploaded documents, logs, code snippets, and images.',
-    permissionLevel: 'READ',
-    requiresApproval: false,
-    timeoutMs: 5000,
-    allowedCategories: [
-      'Software Development',
-      'Research & Intelligence',
-      'Creative & Communication',
-    ],
-  },
-  {
-    id: 'prod_deploy_modify',
-    name: 'Production Database / Deployment Mutator',
-    description:
-      'Executes sensitive production database deletion, schema drop, or live server modification.',
-    permissionLevel: 'ADMIN',
-    requiresApproval: true,
-    timeoutMs: 8000,
-    allowedCategories: ['Leadership & Management', 'Software Development'],
-  },
-];
-
 export function getToolDefinition(toolId: string): ToolDefinition | undefined {
   return REGISTERED_TOOLS.find((t) => t.id === toolId);
-}
-
-export function detectSensitiveActionRequest(text: string): {
-  isSensitive: boolean;
-  toolId: string;
-  title: string;
-  targetResource: string;
-} | null {
-  if (
-    /\b(delete all|drop table|truncate|wipe database|modify production|deploy to production|live database|erase all records|production server|force push|delete schema|schema delete|delete database|drop database|production deploy|deploy karne)\b/i.test(
-      text,
-    )
-  ) {
-    return {
-      isSensitive: true,
-      toolId: 'prod_deploy_modify',
-      title: 'Sensitive Production / Database Mutation',
-      targetResource: 'Production Environment & Database',
-    };
-  }
-  return null;
 }
 
 export function checkAndExecuteTool(input: {

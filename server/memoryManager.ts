@@ -8,7 +8,7 @@ export interface ExtractedFactCandidate {
 
 function cleanValue(raw: string): string {
   return raw
-    .replace(/[.!?]+$/, '')
+    .replace(/[।.!?]+$/, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 180);
@@ -18,7 +18,7 @@ function tokenize(text: string): Set<string> {
   return new Set(
     text
       .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
       .split(/\s+/)
       .filter((t) => t.length >= 2),
   );
@@ -30,8 +30,12 @@ export function extractLastingFactsFromMessage(
   const text = userText.trim();
   if (!text || text.length < 4) return [];
 
-  // Skip questions ("what is my name?", "do you remember my project?")
-  if (/^(what|who|where|when|why|how|do you|can you tell me)\b/i.test(text) && text.includes('?')) {
+  // Skip English & Hindi questions ("what is my name?", "मेरा नाम क्या है?")
+  if (
+    (/^(what|who|where|when|why|how|do you|can you tell me)\b/i.test(text) &&
+      text.includes('?')) ||
+    /(?:क्या\s+है|कौन\s+है|कहाँ|कब|क्यों|कैसे\s+है|बताओ|याद\s+है\s+क्या)/.test(text)
+  ) {
     return [];
   }
 
@@ -46,11 +50,14 @@ export function extractLastingFactsFromMessage(
     }
   };
 
-  // 1. User's name
+  // 1. User's name (English, Hinglish, Hindi Devanagari)
   const namePatterns = [
     /\bmy name is\s+([A-Za-z][A-Za-z' -]{1,40}?)(?:\s*(?:,|\.|\band\b|\bi\b|$))/i,
     /\bcall me\s+([A-Za-z][A-Za-z' -]{1,40}?)(?:\s*(?:,|\.|\band\b|\bi\b|$))/i,
     /\bi(?:'m| am)\s+([A-Z][a-zA-Z'-]{1,24})(?:\s*(?:,|\.|\band\b|$))/,
+    /\bmera naam\s+([A-Za-z][A-Za-z' -]{1,36}?)(?:\s+(?:hai|h)\b|\s*(?:,|\.|aur|$))/i,
+    /मेरा नाम\s+([^\s,।.!?]{2,32}?)\s+है/,
+    /मुझे\s+([^\s,।.!?]{2,32}?)\s+(?:कहकर\s+)?बुला(?:ओ|इए)/,
   ];
   for (const re of namePatterns) {
     const match = text.match(re);
@@ -80,6 +87,8 @@ export function extractLastingFactsFromMessage(
         'asking',
         'not',
         'sure',
+        'kya',
+        'क्या',
       ]);
       if (candidateName && !nonNames.has(lower)) {
         pushCandidate({
@@ -120,16 +129,32 @@ export function extractLastingFactsFromMessage(
     }
   }
 
+  const hiLocMatch = text.match(
+    /मैं\s+([^\s,।.!?]{2,40}?)\s+(?:में रहता हूँ|में रहती हूँ|से हूँ)/,
+  );
+  if (hiLocMatch && hiLocMatch[1]) {
+    const loc = cleanValue(hiLocMatch[1]);
+    if (loc) {
+      pushCandidate({
+        content: `User is based in ${loc}`,
+        category: 'identity',
+        replacesPrefix: 'user is based in ',
+      });
+    }
+  }
+
   // 3. Projects
   const projectPatterns = [
     /\bi(?:'m| am) (?:working on|building|developing|creating|making)\s+(?:a |an |the )?([^.!?\n]{3,90})/i,
     /\bmy project is\s+(?:called |named )?([^.!?\n]{2,90})/i,
+    /मैं\s+([^,।.!?\n]{2,75}?)\s+(?:पर काम कर रहा हूँ|पर काम कर रही हूँ|बना रहा हूँ|बना रही हूँ)/,
+    /मेरा प्रोजेक्ट\s+([^,।.!?\n]{2,75}?)\s+है/,
   ];
   for (const re of projectPatterns) {
     const m = text.match(re);
     if (m && m[1]) {
       const proj = cleanValue(m[1]);
-      if (proj && !/^(it|that|this)$/i.test(proj)) {
+      if (proj && !/^(it|that|this|यह|इस)$/i.test(proj)) {
         pushCandidate({
           content: `User is working on ${proj}`,
           category: 'project',
@@ -153,6 +178,17 @@ export function extractLastingFactsFromMessage(
       });
     }
   }
+  const hiPrefMatch = text.match(/मुझे\s+([^,।.!?\n]{2,70}?)\s+पसंद है/);
+  if (hiPrefMatch && hiPrefMatch[1]) {
+    const pref = cleanValue(hiPrefMatch[1]);
+    if (pref) {
+      pushCandidate({
+        content: `User prefers ${pref}`,
+        category: 'preference',
+      });
+    }
+  }
+
   const favMatch = text.match(prefPatterns[1]);
   if (favMatch && favMatch[1] && favMatch[2]) {
     const label = cleanValue(favMatch[1]);
@@ -185,12 +221,13 @@ export function extractLastingFactsFromMessage(
     }
   }
 
-  // 6. Explicit "remember that ..."
+  // 6. Explicit "remember that ..." / "याद रखो ..."
   const explicitMatch = text.match(
-    /\b(?:please )?remember(?: that)?\s+([^.!?\n]{3,140})/i,
+    /(?:\b(?:please )?remember(?: that)?\s+([^.!?\n]{3,140})|(?:कृपया\s+)?याद रख(?:ना|ो)\s+(?:कि\s+)?([^।.!?\n]{3,140}))/i,
   );
-  if (explicitMatch && explicitMatch[1]) {
-    const note = cleanValue(explicitMatch[1]);
+  const rawExplicit = explicitMatch?.[1] || explicitMatch?.[2];
+  if (rawExplicit) {
+    const note = cleanValue(rawExplicit);
     if (note && !/^my name is/i.test(note)) {
       pushCandidate({
         content: note.charAt(0).toUpperCase() + note.slice(1),

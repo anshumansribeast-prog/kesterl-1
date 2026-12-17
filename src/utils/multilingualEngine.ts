@@ -240,6 +240,23 @@ export function detectLanguageFromText(
     };
   }
 
+  // 0. Explicit request to speak or converse in Hindi
+  if (
+    /\b(talk|speak|reply|chat|converse|switch)\s*(?:to\s*me\s*)?(?:in\s*)?hindi\b/i.test(clean) ||
+    /\b(hindi\s*(?:mein|me)\s*(?:baat|bolo|boliye|likho|jawab))\b/i.test(clean) ||
+    /\b(hindi\s*please)\b/i.test(clean) ||
+    /\b(talk\s*hindi)\b/i.test(clean) ||
+    /\b(can\s*you\s*talk\s*in\s*hindi)\b/i.test(clean)
+  ) {
+    return {
+      code: 'hi',
+      name: 'Hindi',
+      isCodeSwitched: false,
+      confidence: 1,
+      bcp47: 'hi-IN',
+    };
+  }
+
   // 1. Unicode script detection (high certainty)
   if (/[\u0900-\u097F]/.test(clean)) {
     // Devanagari: distinguish Marathi unique characters (ळ) vs Hindi

@@ -37,26 +37,34 @@ export function SettingsView({
   const [proposals, setProposals] = useState<ImprovementProposal[]>([]);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
-    const res = await authFetch('/api/settings/kestrel');
-    if (res.ok) {
+    setError(null);
+    try {
+      const res = await authFetch('/api/settings/kestrel');
       const data = await safeParseJsonResponse<{
-        preferences: UserKestrelPreferences;
-        languages: LanguageDefinition[];
-        subscription: UserSubscription;
-        ledger: SubscriptionLedgerEntry[];
-        database: { engine: string; migrationVersion: number; tables: Record<string, number> };
-        evaluation: EvaluationMetricSummary;
-        proposals: ImprovementProposal[];
-      }>(res);
-      setPrefs(data.preferences);
+        preferences?: UserKestrelPreferences;
+        languages?: LanguageDefinition[];
+        subscription?: UserSubscription;
+        ledger?: SubscriptionLedgerEntry[];
+        database?: { engine: string; migrationVersion: number; tables: Record<string, number> };
+        evaluation?: EvaluationMetricSummary;
+        proposals?: ImprovementProposal[];
+        error?: string;
+      }>(res, 'Failed to load settings.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load settings.');
+      }
+      if (data.preferences) setPrefs(data.preferences);
       setLanguages(data.languages || []);
-      setSubscription(data.subscription);
+      if (data.subscription) setSubscription(data.subscription);
       setLedger(data.ledger || []);
-      setDbInfo(data.database);
-      setEvaluation(data.evaluation);
+      if (data.database) setDbInfo(data.database);
+      if (data.evaluation) setEvaluation(data.evaluation);
       setProposals(data.proposals || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load settings.');
     }
   }, [authFetch]);
 
@@ -69,36 +77,56 @@ export function SettingsView({
   ) => {
     setSaving(true);
     setNotice(null);
+    setError(null);
     try {
       const res = await authFetch('/api/settings/kestrel', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
       });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await safeParseJsonResponse<{
+        preferences?: UserKestrelPreferences;
+        error?: string;
+      }>(res, 'Failed to save preferences.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to save preferences.');
+      }
+      if (data.preferences) {
         setPrefs(data.preferences);
         onPreferencesUpdated?.(data.preferences);
-        setNotice('Saved Kestrel preferences to SQLite database.');
       }
+      setNotice('Saved Kestrel preferences to SQLite database.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update preferences.');
     } finally {
       setSaving(false);
     }
   };
 
   const handlePlanChange = async (planId: SubscriptionTierId) => {
+    setError(null);
     await onSelectPlan(planId);
     await loadSettings();
-    setNotice(`Subscription plan updated cleanly.`);
+    setNotice('Subscription plan updated cleanly.');
   };
 
   const handleRunEval = async () => {
-    const res = await authFetch('/api/evaluations/run', { method: 'POST' });
-    if (res.ok) {
-      const data = await res.json();
-      setEvaluation(data.evaluation);
+    setError(null);
+    try {
+      const res = await authFetch('/api/evaluations/run', { method: 'POST' });
+      const data = await safeParseJsonResponse<{
+        evaluation?: EvaluationMetricSummary;
+        proposals?: ImprovementProposal[];
+        error?: string;
+      }>(res, 'Failed to run benchmark audit.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to run benchmark audit.');
+      }
+      if (data.evaluation) setEvaluation(data.evaluation);
       setProposals(data.proposals || []);
       setNotice('Completed controlled self-evaluation audit.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Evaluation run failed.');
     }
   };
 
@@ -106,14 +134,23 @@ export function SettingsView({
     id: string,
     decision: 'accepted' | 'dismissed',
   ) => {
-    const res = await authFetch(`/api/evaluations/proposals/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision }),
-    });
-    if (res.ok) {
-      const data = await res.json();
+    setError(null);
+    try {
+      const res = await authFetch(`/api/evaluations/proposals/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision }),
+      });
+      const data = await safeParseJsonResponse<{
+        proposals?: ImprovementProposal[];
+        error?: string;
+      }>(res, 'Failed to update proposal decision.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update proposal decision.');
+      }
       setProposals(data.proposals || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update proposal.');
     }
   };
 
@@ -133,6 +170,15 @@ export function SettingsView({
           <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
             <Check className="h-4 w-4 shrink-0" />
             <span>{notice}</span>
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+          >
+            {error}
           </div>
         )}
 

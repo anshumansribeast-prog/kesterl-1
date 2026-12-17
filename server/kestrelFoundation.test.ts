@@ -72,10 +72,21 @@ test('Scenario 1 & Subscription: Autonomous multi-agent selection builds modern 
   assert.equal(upgraded.subscription.priceMonthlyUsd, 4);
   assert.equal(upgraded.subscription.maxConcurrentAgents, 16);
 
+  // Normal message without "summon" stays single_pass with 0 specialists summoned
+  const normalSinglePass = await runAutonomousOrchestration({
+    authUser: testUser,
+    conversationId: 'conv-s1-normal',
+    userText: 'Create a modern website with login and a database',
+  });
+  assert.equal(normalSinglePass.plan.mode, 'single_pass');
+  assert.equal(normalSinglePass.agentSummaries.length, 0);
+
+  // Explicit summon engages architecture, frontend, backend, DB, security, and testing agents
   const result = await runAutonomousOrchestration({
     authUser: testUser,
     conversationId: 'conv-s1',
-    userText: 'Create a modern website with login and a database',
+    userText:
+      'Summon the architecture, frontend, backend, database, security, and testing agents to create a modern website with login and a database',
   });
 
   const ids = result.agentSummaries.map((a) => a.definitionId);
@@ -86,12 +97,13 @@ test('Scenario 1 & Subscription: Autonomous multi-agent selection builds modern 
   assert.ok(ids.includes('security-auditor'), 'Should involve Security Auditor');
   assert.ok(ids.includes('testing-agent'), 'Should involve Testing/QA Engineer');
 
-  // Verify Free tier caps concurrency cleanly to 2 agents even for large tasks
+  // Verify Free tier caps concurrency cleanly to 2 agents even when 6 specialists are requested
   setUserSubscriptionPlan(testUser.id, 'free');
   const freeResult = await runAutonomousOrchestration({
     authUser: testUser,
     conversationId: 'conv-s1-free',
-    userText: 'Create a modern website with login and a database',
+    userText:
+      'Summon 6 agents to create a modern website with login and a database',
   });
   assert.ok(freeResult.agentSummaries.length <= 2, 'Free plan enforces max 2 concurrent agents');
 
@@ -148,18 +160,27 @@ test('Scenario 3: Multiple agent summoning handles explicit multi-agent list and
   assert.ok(customAgent.id.length > 3);
 });
 
-test('Scenario 4: Hindi Devanagari input detection and specialist execution', async () => {
+test('Scenario 4: Hindi Devanagari input detection and explicit specialist summoning', async () => {
   assert.ok(SUPPORTED_LANGUAGES.length >= 20, 'At least 20 supported languages');
-  const hindiText =
-    'केस्टरल, मेरे प्रोजेक्ट के डेटाबेस की जांच करो और बताओ कौन सी टेबल या इंडेक्स जोड़नी चाहिए।';
-  const detected = detectLanguageFromText(hindiText);
+  const normalHindi = 'नमस्ते, आप कैसे हैं? मुझे पायथन के बारे में बताइए।';
+  const normalRes = await runAutonomousOrchestration({
+    authUser: testUser,
+    conversationId: 'conv-s4-normal',
+    userText: normalHindi,
+  });
+  assert.equal(normalRes.plan.mode, 'single_pass');
+  assert.equal(normalRes.agentSummaries.length, 0);
+
+  const hindiSummon =
+    'केस्टरल, डेटाबेस इंजीनियर एजेंट को बुलाओ और मेरे प्रोजेक्ट के डेटाबेस की जांच करो।';
+  const detected = detectLanguageFromText(hindiSummon);
   assert.equal(detected.code, 'hi');
   assert.equal(detected.bcp47, 'hi-IN');
 
   const result = await runAutonomousOrchestration({
     authUser: testUser,
     conversationId: 'conv-s4',
-    userText: hindiText,
+    userText: hindiSummon,
   });
   assert.equal(result.plan.detectedLanguage.code, 'hi');
   assert.ok(result.agentSummaries.length >= 1);
@@ -169,9 +190,9 @@ test('Scenario 4: Hindi Devanagari input detection and specialist execution', as
   );
 });
 
-test('Scenario 5: Hinglish code-switching detection and specialist delegation', async () => {
+test('Scenario 5: Hinglish code-switching detection and explicit agent bulao delegation', async () => {
   const hinglish =
-    'Kestrel, mere project ka database check karo aur batao koi error hai kya';
+    'Kestrel, database engineer agent bulao aur mere project ka database check karo';
   const detected = detectLanguageFromText(hinglish);
   assert.equal(detected.code, 'hi-Latn');
   assert.equal(detected.isCodeSwitched, true);
@@ -185,7 +206,7 @@ test('Scenario 5: Hinglish code-switching detection and specialist delegation', 
   assert.equal(result.plan.detectedLanguage.code, 'hi-Latn');
   assert.ok(
     result.agentSummaries.some((a) => a.definitionId === 'database-engineer'),
-    'Should route Hinglish database check to Database Engineer',
+    'Should route Hinglish agent bulao check to Database Engineer',
   );
 });
 
@@ -226,11 +247,12 @@ test('Scenario 6: Persistent SQLite memory & projects survive close and restart 
 
 test('Scenario 7: Multi-agent research, verification & documentation pipeline uses Wave 1 -> Wave 2 dependencies', async () => {
   setUserSubscriptionPlan(testUser.id, 'max');
+  const summonText =
+    'Summon deep research, fact verification, and documentation agents to research RAG best practices, verify sources carefully, and write a documentation guide';
   const plan = buildOrchestrationPlan({
     authUser: testUser,
     conversationId: 'conv-s7',
-    userText:
-      'Research RAG best practices, verify sources carefully, and write documentation guide',
+    userText: summonText,
   });
 
   const ids = plan.summonedAgents.map((a) => a.id);
@@ -252,8 +274,7 @@ test('Scenario 7: Multi-agent research, verification & documentation pipeline us
   const execResult = await runAutonomousOrchestration({
     authUser: testUser,
     conversationId: 'conv-s7',
-    userText:
-      'Research RAG best practices, verify sources carefully, and write documentation guide',
+    userText: summonText,
   });
   const graph = buildKnowledgeGraphForUser({
     user: testUser,

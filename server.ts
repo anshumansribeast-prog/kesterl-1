@@ -65,6 +65,7 @@ import { extractReadableError } from './src/utils/modelRouter.ts';
 import {
   listRegisteredAgents,
   registerCustomAgentDefinition,
+  selectAutonomousAgentIds,
 } from './server/agentRegistry.ts';
 import {
   reviewImprovementProposal,
@@ -1433,6 +1434,14 @@ async function createApp() {
           ? taskDescription.trim()
           : `Execute direct specialist assignment (${cleanIds.join(', ') || 'auto'})`;
 
+      const explicitIds =
+        cleanIds.length > 0
+          ? cleanIds
+          : (() => {
+              const chosen = selectAutonomousAgentIds(prompt, 4);
+              return chosen.length > 0 ? chosen : ['coordinator-agent'];
+            })();
+
       const outcome = await runAutonomousOrchestration({
         authUser: req.authUser!,
         conversationId:
@@ -1440,7 +1449,7 @@ async function createApp() {
             ? conversationId.trim()
             : `conv-summon-${Date.now().toString(36)}`,
         userText: prompt,
-        forceAgents: cleanIds.length > 0 ? cleanIds : undefined,
+        forceAgents: explicitIds,
       });
 
       res.status(201).json({

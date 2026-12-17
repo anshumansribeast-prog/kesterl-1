@@ -54,6 +54,9 @@ import {
   runAutonomousOrchestration,
 } from './orchestratorEngine.ts';
 import {
+  getUserPreferences,
+} from './sqliteDb.ts';
+import {
   getSnapshotForUser,
   getStore,
   getTrainingState,
@@ -101,7 +104,11 @@ export interface ChatOrchestratorDeps {
   fetchEvidence?: typeof fetchWikipediaAndGoogleEvidence;
 }
 
-function formatLiveEvidenceAnswer(topic: string, contextText: string): string {
+function formatLiveEvidenceAnswer(
+  topic: string,
+  contextText: string,
+  langCode?: DetectedLanguageResult['code'],
+): string {
   const blocks = contextText
     .split(/\n{2,}/)
     .map((b) => b.trim())
@@ -110,6 +117,9 @@ function formatLiveEvidenceAnswer(topic: string, contextText: string): string {
   if (blocks.length === 0) return '';
 
   const bullets = blocks.map((block) => `- ${block.slice(0, 520)}`).join('\n');
+  if (langCode === 'hi') {
+    return `**${topic}** के बारे में सत्यापित संदर्भ जानकारी यहाँ है:\n\n${bullets}\n\nअगर आपको इसका आसान हिंदी सारांश, कोड या वेबसाइट चाहिए तो बताइए।`;
+  }
   return `Here is verified information gathered for **${topic}** from Kestrel's autonomous reference pipeline:\n\n${bullets}\n\nLet me know if you want deeper technical detail, code examples, or a webpage built around this.`;
 }
 
@@ -170,6 +180,7 @@ export async function executeKestrelChatTurn(input: {
   const combinedGreetings = Array.from(mergedGreetingsMap.values());
 
   const ownerMemories = listMemoryNotesForOwner(input.authUser.id);
+  const userPrefs = getUserPreferences(input.authUser.id);
   const currentProjects = isAdmin ? listProjectProfiles() : [];
 
   const updatedProjectsMap = new Map<string, ProjectWebsiteProfile>();
@@ -415,6 +426,7 @@ export async function executeKestrelChatTurn(input: {
       projectProfiles: activeProjects,
       preFetchedAudits,
       fedProjectConfirmations,
+      preferredLanguage: userPrefs.preferredLanguage,
     });
 
     if (result.extractedMemories.length > 0) {
@@ -474,7 +486,7 @@ export async function executeKestrelChatTurn(input: {
     const replyWithOrchestration =
       isSpecialLocalHandled || !orchestration || orchestration.agentSummaries.length === 0
         ? result.replyText
-        : /not sure about that specific topic yet/i.test(result.replyText)
+        : result.usedFallback || /not sure about that specific topic yet/i.test(result.replyText)
           ? formatAgentTeamSummary(orchestration)
           : `${result.replyText}${agentSummaryBlock}`;
 
@@ -507,7 +519,7 @@ export async function executeKestrelChatTurn(input: {
         result.memoryNotesUsed.length + (orchestration?.recalledMemories.length ?? 0),
       contextChunksUsed: result.contextChunksUsed,
       extractedMemories: result.extractedMemories.map((m) => m.content),
-      detectedLanguage: orchestration?.plan.detectedLanguage,
+      detectedLanguage: orchestration?.plan.detectedLanguage || result.detectedLanguage,
       summonedAgents: orchestration?.agentSummaries,
       executionMode: orchestration?.plan.executionMode,
       attachments: input.attachments,
@@ -799,13 +811,14 @@ export async function executeKestrelChatTurn(input: {
       greetingQuotes: combinedGreetings,
       memoryNotes: updatedOwnerMemories,
       projectProfiles: activeProjects,
+      preferredLanguage: userPrefs.preferredLanguage,
     });
 
-    const isGenericNotSure = /not sure about that specific topic yet/i.test(
-      nativeResult.replyText,
-    );
+    const isGenericFallback =
+      Boolean(nativeResult.usedFallback) ||
+      /not sure about that specific topic yet/i.test(nativeResult.replyText);
 
-    if (!isGenericNotSure || nativeResult.artifact || nativeResult.contextChunksUsed.length > 0) {
+    if (!isGenericFallback || nativeResult.artifact || nativeResult.contextChunksUsed.length > 0) {
       const effectiveChunks =
         nativeResult.contextChunksUsed.length > 0
           ? nativeResult.contextChunksUsed
@@ -836,7 +849,7 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
         contextChunksUsed: effectiveChunks,
         extractedMemories: extractedMemories.map((m) => m.content),
-        detectedLanguage: orchestration?.plan.detectedLanguage,
+        detectedLanguage: orchestration?.plan.detectedLanguage || nativeResult.detectedLanguage,
         summonedAgents: orchestration?.agentSummaries,
         executionMode: orchestration?.plan.executionMode,
         attachments: input.attachments,
@@ -859,7 +872,11 @@ export async function executeKestrelChatTurn(input: {
       contextText: '',
       sources: [] as GroundingSource[],
     }));
-    const synthesized = formatLiveEvidenceAnswer(trimmed, evidence.contextText);
+    const synthesized = formatLiveEvidenceAnswer(
+      trimmed,
+      evidence.contextText,
+      (orchestration?.plan.detectedLanguage || nativeResult.detectedLanguage)?.code,
+    );
 
     const teamAddendum =
       orchestration && orchestration.agentSummaries.length > 0

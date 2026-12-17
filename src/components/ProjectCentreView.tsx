@@ -19,19 +19,31 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
   const [description, setDescription] = useState('');
   const [techSpecs, setTechSpecs] = useState('');
   const [decisions, setDecisions] = useState('');
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
-    const res = await authFetch('/api/projects/overview');
-    if (res.ok) {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await authFetch('/api/projects/overview');
       const data = await safeParseJsonResponse<{
-        sqlProjects: ProjectRecord[];
-        tasks: OrchestratorTask[];
-        projectMemories: CategorizedMemoryRecord[];
-      }>(res);
+        sqlProjects?: ProjectRecord[];
+        tasks?: OrchestratorTask[];
+        projectMemories?: CategorizedMemoryRecord[];
+        error?: string;
+      }>(res, 'Failed to load projects.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load projects.');
+      }
       setProjects(data.sqlProjects || []);
       setTasks(data.tasks || []);
       setMemories(data.projectMemories || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Project Centre.');
+    } finally {
+      setLoading(false);
     }
   }, [authFetch]);
 
@@ -43,6 +55,7 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
     e.preventDefault();
     if (!name.trim() || saving) return;
     setSaving(true);
+    setError(null);
     try {
       const res = await authFetch('/api/projects/sql', {
         method: 'POST',
@@ -54,13 +67,20 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
           architectureDecisions: decisions.trim(),
         }),
       });
-      if (res.ok) {
-        setName('');
-        setDescription('');
-        setTechSpecs('');
-        setDecisions('');
-        await loadOverview();
+      const data = await safeParseJsonResponse<{ error?: string }>(
+        res,
+        'Failed to save project spec.',
+      );
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to save project spec.');
       }
+      setName('');
+      setDescription('');
+      setTechSpecs('');
+      setDecisions('');
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save project spec.');
     } finally {
       setSaving(false);
     }
@@ -77,6 +97,19 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
             Active software &amp; database projects, technical specifications, and architectural decisions persisted in SQLite.
           </p>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+          >
+            {error}
+          </div>
+        )}
+
+        {loading && projects.length === 0 && (
+          <div className="py-4 text-xs text-zinc-500">Loading project specifications...</div>
+        )}
 
         <form
           onSubmit={handleSaveProject}

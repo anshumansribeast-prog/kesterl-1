@@ -1,6 +1,8 @@
 import type {
   ChatMessage,
+  DetectedLanguageResult,
   GreetingQuote,
+  LanguageCode,
   MemoryNote,
   ProjectWebsiteProfile,
   VerifiedFact,
@@ -28,6 +30,7 @@ import {
   sanitizeAccountDisplayName,
 } from './greetingsCatalog.ts';
 import { detectWebsiteIntent } from './knowledgeEngine.ts';
+import { detectLanguageFromText, localizeHeading } from './multilingualEngine.ts';
 import {
   buildConversationMessagesArray,
   DEFAULT_KESTREL_SYSTEM_PROMPT,
@@ -46,6 +49,8 @@ export interface KestrelNativeResult {
     | 'website_artifact'
     | 'none';
   modelUsed: string;
+  detectedLanguage: DetectedLanguageResult;
+  usedFallback?: boolean;
   artifact?: WebsiteArtifact;
   messagesSent: PromptMessage[];
   memoryNotesUsed: MemoryNote[];
@@ -59,6 +64,8 @@ interface CorpusEntry {
   topic: string;
   summary: string;
   details: string;
+  summaryHi?: string;
+  detailsHi?: string;
 }
 
 const BUILTIN_CORPUS: CorpusEntry[] = [
@@ -73,28 +80,46 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'why kestrel',
       'autonomous',
       'self-reliant',
+      'केस्टरल',
+      'क्षमता',
+      'फायदे',
+      'तुम कौन हो',
+      'आप कौन हैं',
+      'क्या कर सकते हो',
     ],
     topic: 'Kestrel AI Capabilities & Core Benefits',
     summary:
       'Kestrel runs on its own verified knowledge database, autonomous coding engine, interactive Website Builder, and persistent per-user Memory Notes — with unlimited Free Chat (no sign-in or 5-hour cutoff) and zero reliance on external uptime.',
     details:
-      'Key benefits include: (1) Trained Verified Database backed by Wikipedia, Google Search grounding, and Admin curation; (2) Multi-Language Coding in TypeScript, JavaScript, Python, SQL, React, and HTML/CSS with real multi-line formatting; (3) Instant Website Builder that creates self-contained HTML5/CSS/JS pages with live preview; (4) Private Account Memory Notes + Admin Website Audits for cosmso.punah.pro and semicolon.punah.pro; and (5) Full offline-ready PWA mode.',
+      'Key benefits include: (1) Trained Verified Database backed by Wikipedia, Google Search grounding, and Admin curation; (2) Multi-Language Coding in TypeScript, JavaScript, Python, SQL, React, and HTML/CSS with real multi-line formatting; (3) Instant Website Builder that creates self-contained HTML5/CSS/JS pages with live preview; (4) Private Account Memory Notes + Admin Website Audits; and (5) Full offline-ready PWA mode plus optional specialist agents on demand.',
+    summaryHi:
+      'मैं केस्टरल (Kestrel) हूँ — आपका स्वायत्त AI असिस्टेंट, जो अपने सत्यापित डेटाबेस, कोडिंग इंजन, लाइव वेबसाइट बिल्डर और स्थायी मेमोरी नोट्स के साथ काम करता है (बिना किसी 5-घंटे की सीमा के)।',
+    detailsHi:
+      'मुख्य विशेषताएँ: (1) हिंदी, हिंग्लिश, अंग्रेज़ी सहित 20+ भाषाओं में सहज बातचीत; (2) Python, JavaScript, TypeScript, React और SQL में साफ़ मल्टी-लाइन कोड लिखना; (3) तुरंत इंटरैक्टिव HTML5 वेबसाइट बनाना और लाइव प्रीव्यू देखना; (4) आपकी व्यक्तिगत मेमोरी और प्रोजेक्ट स्पेक्स को याद रखना; और (5) ज़रूरत पड़ने पर "summon" या "एजेंट बुलाओ" बोलने पर विशेषज्ञ एजेंट्स को सक्रिय करना।',
   },
   {
-    keywords: ['gemini', 'google genai', 'flash', 'pro', 'multimodal', 'llm'],
+    keywords: ['gemini', 'google genai', 'flash', 'pro', 'multimodal', 'llm', 'जेमिनी'],
     topic: 'Gemini Architecture & Model Capabilities',
     summary:
       'Gemini is a multimodal model family trained across text, code, audio, image, and video, with Pro tiers focused on deeper reasoning and Flash tiers tuned for low latency.',
     details:
-      'Gemini handles long-context reasoning and complex synthesis, while Kestrel automatically pairs your local verified dataset, RAG chunks, and native autonomous engine so answers remain available even under external demand spikes.',
+      'Gemini handles long-context reasoning and complex synthesis, while Kestrel automatically pairs your local verified dataset, RAG chunks, and native autonomous engine so answers remain available even offline.',
+    summaryHi:
+      'जेमिनी (Gemini) गूगल का मल्टीमॉडल AI मॉडल परिवार है जो टेक्स्ट, कोड, इमेज, ऑडियो और वीडियो को एक साथ समझता है — और केस्टरल इसके साथ अपना सत्यापित डेटाबेस और ऑफलाइन इंजन जोड़कर भरोसेमंद जवाब देता है।',
+    detailsHi:
+      'मॉडल राउटर आपकी ज़रूरत के हिसाब से तेज़ या गहन रीज़निंग मॉडल चुनता है, और नेटवर्क न होने पर भी केस्टरल का नेटिव इंजन काम करता रहता है।',
   },
   {
-    keywords: ['https', 'tls', 'ssl', 'certificate', 'encryption'],
+    keywords: ['https', 'tls', 'ssl', 'certificate', 'encryption', 'सुरक्षा'],
     topic: 'HTTPS and TLS Security',
     summary:
       'HTTPS encrypts web traffic using TLS certificates so nobody between your browser and the server can read or tamper with the data.',
     details:
       'During the TLS handshake, the server proves its identity with an X.509 certificate signed by a trusted authority, both sides derive a shared session key via ECDHE/RSA, and ongoing traffic is encrypted with AES-GCM or ChaCha20-Poly1305.',
+    summaryHi:
+      'HTTPS आपके ब्राउज़र और सर्वर के बीच डेटा को TLS एन्क्रिप्शन से सुरक्षित रखता है, ताकि कोई भी बीच में डेटा पढ़ या बदल न सके।',
+    detailsHi:
+      'TLS हैंडशेक के दौरान सर्वर X.509 सर्टिफ़िकेट से अपनी पहचान प्रमाणित करता है और दोनों पक्ष एक सुरक्षित सेशन की (key) बनाकर AES-GCM से डेटा एन्क्रिप्ट करते हैं।',
   },
   {
     keywords: ['debounce', 'throttle', 'debouncing', 'throttling'],
@@ -103,14 +128,22 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Debouncing waits until a pause in input before running a function, whereas throttling runs it at most once per fixed time interval.',
     details:
       'Debouncing is ideal for search inputs where you only want to query after typing stops; throttling fits scroll or resize handlers that still need regular updates.',
+    summaryHi:
+      'Debouncing यूज़र के टाइप करना रोकने के बाद ही फ़ंक्शन चलाता है, जबकि Throttling एक तय समय अंतराल में अधिक से अधिक एक बार फ़ंक्शन चलाता है।',
+    detailsHi:
+      'सर्च बॉक्स के लिए Debouncing सबसे बेहतर है ताकि हर अक्षर पर API कॉल न जाए; स्क्रॉल या रिसाइज़ इवेंट्स के लिए Throttling उपयोग किया जाता है।',
   },
   {
-    keywords: ['react', 'hooks', 'useeffect', 'usecallback', 'usememo', 'components'],
+    keywords: ['react', 'hooks', 'useeffect', 'usecallback', 'usememo', 'components', 'रिएक्ट'],
     topic: 'Modern React Patterns',
     summary:
       'Modern React uses functional components and hooks like useState, useEffect, and useMemo to keep UI updates predictable and reactive.',
     details:
       'Keeping state normalized, minimizing unnecessary effects, and memoizing expensive derived values prevents sluggish re-renders.',
+    summaryHi:
+      'आधुनिक React में फ़ंक्शनल कॉम्पोनेंट्स और useState, useEffect, useMemo जैसे हुक्स का उपयोग करके तेज़ और व्यवस्थित UI बनाया जाता है।',
+    detailsHi:
+      'स्टेट को साफ़ रखकर और अनावश्यक re-renders से बचकर बड़े वेब ऐप्स को बहुत स्मूथ बनाया जा सकता है।',
   },
   {
     keywords: ['ubuntu', 'linux', 'caddy', 'systemd', 'vps', 'reverse proxy', 'hosting'],
@@ -121,12 +154,16 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Caddy automatically provisions and renews Let’s Encrypt TLS certificates and forwards requests cleanly to your local Express/Vite server.',
   },
   {
-    keywords: ['free chat', 'guest', 'unlimited', 'five hours', '5 hours', 'session timer', '5-hour'],
+    keywords: ['free chat', 'guest', 'unlimited', 'five hours', '5 hours', 'session timer', '5-hour', 'फ्री चैट'],
     topic: 'Unlimited Free Chat Access',
     summary:
       'Kestrel supports instant Free Chat with no sign-in required and no 5-hour timer or session cutoff, so you can converse continuously at your own pace.',
     details:
       'Start a Free Chat anytime from the front landing screen or sign in with an account to sync long-term Memory Notes and conversations across sessions.',
+    summaryHi:
+      'केस्टरल पर फ्री चैट बिना किसी लॉगिन और बिना 5-घंटे की समय-सीमा के उपलब्ध है — आप जब चाहें लगातार बात, कोडिंग और वेबसाइट निर्माण कर सकते हैं।',
+    detailsHi:
+      'साइन इन करने पर आपकी मेमोरी, प्रोजेक्ट्स और मॉडल प्राथमिकताएँ भी सुरक्षित सहेजी जाती हैं।',
   },
   {
     keywords: ['rag', 'embeddings', 'vector', 'semantic search', 'retrieval'],
@@ -135,17 +172,21 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'RAG combines semantic vector embeddings and lexical matching to pull verified context chunks into the answer pipeline before responding, dramatically reducing hallucinations.',
     details:
       'Documents are chunked cleanly, embedded into vectors, ranked via cosine similarity blended with keyword precision, and cited with verified sources.',
+    summaryHi:
+      'RAG (Retrieval-Augmented Generation) पहले आपके सत्यापित डेटाबेस और वेक्टर इंडेक्स से सटीक जानकारी निकालता है, जिससे गलत या मनगढ़ंत उत्तर की संभावना बहुत कम हो जाती है।',
   },
   {
-    keywords: ['sql', 'postgres', 'postgresql', 'database', 'index', 'btree'],
+    keywords: ['sql', 'postgres', 'postgresql', 'database', 'index', 'btree', 'डेटाबेस'],
     topic: 'PostgreSQL Indexes, Transactions & MVCC',
     summary:
       'PostgreSQL uses Multi-Version Concurrency Control (MVCC) so readers never block writers, alongside B-Tree, GIN, and HNSW indexes to accelerate lookups and joins.',
     details:
       'Use EXPLAIN ANALYZE to verify index scans, wrap multi-step writes in transactions, and create composite indexes aligned with your most selective WHERE/ORDER BY columns.',
+    summaryHi:
+      'PostgreSQL और SQL डेटाबेस में B-Tree/GIN इंडेक्स से क्वेरी बेहद तेज़ होती हैं और ट्रांज़ैक्शन से डेटा सुरक्षित रहता है।',
   },
   {
-    keywords: ['oauth', 'jwt', 'pkce', 'oidc', 'authentication', 'session'],
+    keywords: ['oauth', 'jwt', 'pkce', 'oidc', 'authentication', 'session', 'लॉगिन'],
     topic: 'OAuth 2.0, OIDC & JWT Security',
     summary:
       'Modern authentication pairs OAuth 2.0 + OIDC (with PKCE for SPAs and mobile apps) for delegated sign-in and short-lived HMAC/asymmetric tokens or HttpOnly cookies for sessions.',
@@ -167,6 +208,8 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Clean REST APIs use predictable resource nouns, HTTP status codes (200/201/400/401/404/500), strict input validation, and structured JSON error payloads.',
     details:
       'Always validate Content-Type before parsing JSON on the client, apply timeouts with AbortController, and return consistent JSON errors from Express middleware so HTML error pages never leak to callers.',
+    summaryHi:
+      'एक अच्छे REST API में सही HTTP स्टेटस कोड (200, 400, 401, 404, 500), साफ़ JSON उत्तर और क्लाइंट साइड पर Content-Type की जाँच होनी चाहिए।',
   },
   {
     keywords: ['css', 'grid', 'flexbox', 'responsive', 'tailwind', 'layout'],
@@ -177,7 +220,7 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Use clamp() for fluid display typography, minmax() tracks for balanced card grids, and logical color tokens so light and dark themes stay legible across every viewport.',
   },
   {
-    keywords: ['algorithm', 'quicksort', 'binary search', 'sorting', 'complexity', 'big o'],
+    keywords: ['algorithm', 'quicksort', 'binary search', 'sorting', 'complexity', 'big o', 'एल्गोरिदम'],
     topic: 'Algorithms, Sorting & Time Complexity',
     summary:
       'Choosing the right algorithm trades time and memory cleanly: binary search locates sorted items in O(log n), hash maps resolve lookups in O(1) average time, and merge/quicksort run in O(n log n).',
@@ -196,18 +239,58 @@ function isFollowUpQuery(text: string): boolean {
   if (
     /\b(it|that|this|the previous one|earlier one|above|same one|tell me more|go deeper|more detail|more details|explain further|give an example|example please|how does that work|why is that)\b/i.test(
       q,
-    )
+    ) ||
+    /(?:और विस्तार|और बताओ|उदाहरण दो|कैसे काम करता है)/.test(text)
   ) {
     return true;
   }
   const wordCount = q.split(/\s+/).filter(Boolean).length;
-  return wordCount <= 4 && /^(why|how|really|and\??|continue|more\??|elaborate)$/i.test(q);
+  return (
+    wordCount <= 4 &&
+    (/^(why|how|really|and\??|continue|more\??|elaborate)$/i.test(q) ||
+      /^(क्यों|कैसे|और|आगे बताओ)$/.test(text.trim()))
+  );
 }
 
 function isDetailRequest(text: string): boolean {
-  return /\b(detail|details|deep|deeper|step by step|step-by-step|full|thorough|explain more|elaborate|example|examples|how does .* work)\b/i.test(
-    text,
+  return (
+    /\b(detail|details|deep|deeper|step by step|step-by-step|full|thorough|explain more|elaborate|example|examples|how does .* work)\b/i.test(
+      text,
+    ) || /(?:विस्तार|पूरा समझाओ|उदाहरण|डिटेल)/.test(text)
   );
+}
+
+function isIdentityOrCapabilitiesQuestion(text: string): boolean {
+  return (
+    /\b(who are you|what are you|what is kestrel|what can you do|your abilities|your features|tum kaun ho|aap kaun hain|kestrel kya hai)\b/i.test(
+      text,
+    ) ||
+    /(?:तुम कौन हो|आप कौन हैं|केस्टरल क्या है|तुम क्या कर सकते हो|केस्टरल के फायदे|कैसे मदद कर सकते हो)/.test(
+      text,
+    )
+  );
+}
+
+function evaluateSimpleMathExpression(text: string): { expr: string; value: string } | null {
+  const cleaned = text
+    .replace(/^(?:what is|calculate|solve|compute|बताओ|कितना होता है|हिसाब)\s*/i, '')
+    .replace(/\s*(?:कितना होता है|होता है|\?|=)+\s*$/gi, '')
+    .trim();
+  if (!/^[0-9+\-*/().%\s^]{3,40}$/.test(cleaned)) return null;
+  if (!/[+\-*/^%]/.test(cleaned)) return null;
+
+  try {
+    const jsExpr = cleaned.replace(/\^/g, '**');
+    const fn = new Function(`"use strict"; return (${jsExpr});`);
+    const out = fn();
+    if (typeof out === 'number' && Number.isFinite(out)) {
+      const formatted = Number.isInteger(out) ? String(out) : Number(out.toFixed(6)).toString();
+      return { expr: cleaned, value: formatted };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function isMemoryRecallQuestion(text: string): {
@@ -217,18 +300,22 @@ function isMemoryRecallQuestion(text: string): {
   askingPreference: boolean;
 } {
   const q = text.trim().toLowerCase();
-  const askingName = /\b(what(?:'s| is) my name|who am i|remember my name|do you know my name)\b/i.test(
-    q,
-  );
-  const askingProject = /\b(what am i working on|what(?:'s| is) my project|what am i building)\b/i.test(
-    q,
-  );
-  const askingPreference = /\b(what do i prefer|what do i like|what(?:'s| is) my favorite)\b/i.test(
-    q,
-  );
-  const generalMemory = /\b(what do you remember about me|what are my memory notes|do you remember me|what do you know about me)\b/i.test(
-    q,
-  );
+  const askingName =
+    /\b(what(?:'s| is) my name|who am i|remember my name|do you know my name|mera naam kya hai)\b/i.test(
+      q,
+    ) || /(?:मेरा नाम क्या है|मैं कौन हूँ|मेरा नाम याद है)/.test(text);
+  const askingProject =
+    /\b(what am i working on|what(?:'s| is) my project|what am i building|mera project kya hai)\b/i.test(
+      q,
+    ) || /(?:मेरा प्रोजेक्ट क्या है|मैं किस पर काम कर रहा हूँ)/.test(text);
+  const askingPreference =
+    /\b(what do i prefer|what do i like|what(?:'s| is) my favorite|mujhe kya pasand hai)\b/i.test(
+      q,
+    ) || /(?:मुझे क्या पसंद है|मेरा पसंदीदा क्या है)/.test(text);
+  const generalMemory =
+    /\b(what do you remember about me|what are my memory notes|do you remember me|what do you know about me|mere baare mein kya jaante ho)\b/i.test(
+      q,
+    ) || /(?:मेरे बारे में क्या जानते हो|क्या याद है तुम्हें|मेरी मेमोरी दिखाओ)/.test(text);
   return {
     isMemoryQuery: askingName || askingProject || askingPreference || generalMemory,
     askingName,
@@ -269,30 +356,38 @@ function findRecentConversationTopic(history: ChatMessage[]): string {
 export function detectCodeRequest(query: string): { isCode: boolean; language: string } {
   const q = query.toLowerCase();
   const hasCodeVerb =
-    /\b(write|code|create|show|give|implement|build|debug|generate|script|example|make|solve|program)\b/.test(
+    /(?:\b(?:write|code|create|show|give|implement|build|debug|generate|script|example|make|solve|program|likho|banao|do)\b|कोड|लिखो|बनाओ|दिखाओ)/i.test(
       q,
     );
   const mentionsLang =
-    /\b(typescript|javascript|python|react|html|css|sql|bash|shell|node|express|function|component|debounce|algorithm|quicksort|sort|binary search|fetch|api|endpoint|regex|hook)\b/.test(
+    /(?:\b(?:typescript|javascript|python|react|html|css|sql|bash|shell|node|express|function|component|debounce|algorithm|quicksort|sort|binary search|fetch|api|endpoint|regex|hook)\b|पायथन|जावास्क्रिप्ट|टाइपस्क्रिप्ट|रिएक्ट|एचटीएमएल|फ़ंक्शन|कोड)/i.test(
       q,
     );
 
   if (
     (hasCodeVerb && mentionsLang) ||
-    /\b(in python|in typescript|in javascript|in react|in sql|code for|snippet for)\b/.test(q)
+    /\b(in python|in typescript|in javascript|in react|in sql|code for|snippet for|python mein|javascript mein)\b/i.test(
+      q,
+    )
   ) {
-    if (/\bpython\b/.test(q)) return { isCode: true, language: 'python' };
-    if (/\b(react|tsx|jsx)\b/.test(q)) return { isCode: true, language: 'tsx' };
-    if (/\b(html|css)\b/.test(q)) return { isCode: true, language: 'html' };
-    if (/\b(sql|postgres|postgresql)\b/.test(q)) return { isCode: true, language: 'sql' };
-    if (/\bjavascript\b/.test(q)) return { isCode: true, language: 'javascript' };
+    if (/(?:\bpython\b|पायथन)/i.test(q)) return { isCode: true, language: 'python' };
+    if (/(?:\b(react|tsx|jsx)\b|रिएक्ट)/i.test(q)) return { isCode: true, language: 'tsx' };
+    if (/(?:\b(html|css)\b|एचटीएमएल)/i.test(q)) return { isCode: true, language: 'html' };
+    if (/\b(sql|postgres|postgresql)\b/i.test(q)) return { isCode: true, language: 'sql' };
+    if (/(?:\bjavascript\b|जावास्क्रिप्ट)/i.test(q)) return { isCode: true, language: 'javascript' };
     return { isCode: true, language: 'typescript' };
   }
   return { isCode: false, language: '' };
 }
 
-function buildCodeSnippetReply(query: string, language: string): string | null {
+function buildCodeSnippetReply(
+  query: string,
+  language: string,
+  detectedLang: DetectedLanguageResult,
+): string | null {
   const q = query.toLowerCase();
+  const intro = (enText: string, hiText: string, hinglishText: string) =>
+    localizeHeading(detectedLang, enText, hiText, hinglishText);
 
   if (q.includes('debounce')) {
     const code = `export function debounce<T extends (...args: unknown[]) => void>(
@@ -306,7 +401,15 @@ function buildCodeSnippetReply(query: string, language: string): string | null {
     timer = setTimeout(() => fn(...args), waitMs);
   };
 }`;
-    return `Here is a clean TypeScript \`debounce\` utility that waits until input pauses for \`waitMs\` milliseconds before firing:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nWant me to wire this into a React search bar or add leading-edge execution?`;
+    return `${intro(
+      'Here is a clean TypeScript `debounce` utility that waits until input pauses for `waitMs` milliseconds before firing:',
+      'यहाँ एक साफ़ TypeScript `debounce` फ़ंक्शन है जो यूज़र के टाइप करना रोकने (`waitMs` मिलीसेकंड) के बाद ही कॉल होता है:',
+      'Yeh ek clean TypeScript `debounce` utility hai jo input pause hone ke baad hi run hoti hai:',
+    )}\n\n\`\`\`typescript\n${code}\n\`\`\`\n\n${intro(
+      'Want me to wire this into a React search bar or add leading-edge execution?',
+      'बताइए, क्या आप इसे React सर्च बार में जोड़ना चाहते हैं?',
+      'Batayein agar isse React search bar mein integrate karna hai!',
+    )}`;
   }
 
   if (/\b(quicksort|quick sort|sort)\b/.test(q)) {
@@ -325,7 +428,15 @@ function buildCodeSnippetReply(query: string, language: string): string | null {
 if __name__ == "__main__":
     sample = [38, 12, 95, 4, 27, 19]
     print("Sorted:", quicksort(sample))`;
-      return `Here is a clean Python \`quicksort\` implementation:\n\n\`\`\`python\n${code}\n\`\`\`\n\nAverage time complexity is **O(n log n)**; let me know if you prefer an in-place Lomuto partition version.`;
+      return `${intro(
+        'Here is a clean Python `quicksort` implementation:',
+        'यहाँ Python में `quicksort` का साफ़ और मल्टी-लाइन कोड है:',
+        'Yahan Python mein clean `quicksort` implementation hai:',
+      )}\n\n\`\`\`python\n${code}\n\`\`\`\n\n${intro(
+        'Average time complexity is **O(n log n)**; let me know if you prefer an in-place partition version.',
+        'इसकी औसत टाइम कॉम्प्लेक्सिटी **O(n log n)** है। किसी बदलाव के लिए बताइए!',
+        'Iski average complexity **O(n log n)** hai — koi modification chahiye toh batayein!',
+      )}`;
     }
 
     const code = `export function quicksort<T>(items: readonly T[], compare?: (a: T, b: T) => number): T[] {
@@ -348,7 +459,11 @@ if __name__ == "__main__":
 
   return [...quicksort(left, cmp), ...equal, ...quicksort(right, cmp)];
 }`;
-    return `Here is a generic TypeScript \`quicksort\` implementation:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nIt runs in **O(n log n)** average time and accepts a custom comparator.`;
+    return `${intro(
+      'Here is a generic TypeScript `quicksort` implementation:',
+      'यहाँ TypeScript में `quicksort` फ़ंक्शन का मल्टी-लाइन कोड है:',
+      'Yahan generic TypeScript `quicksort` ka code hai:',
+    )}\n\n\`\`\`typescript\n${code}\n\`\`\``;
   }
 
   if (/\b(binary search|search)\b/.test(q)) {
@@ -366,7 +481,11 @@ if __name__ == "__main__":
             high = mid - 1
 
     return -1`;
-      return `Here is an iterative **O(log n)** binary search in Python:\n\n\`\`\`python\n${code}\n\`\`\``;
+      return `${intro(
+        'Here is an iterative **O(log n)** binary search in Python:',
+        'यहाँ Python में **O(log n)** Binary Search का कोड है:',
+        'Yahan Python mein iterative **O(log n)** binary search hai:',
+      )}\n\n\`\`\`python\n${code}\n\`\`\``;
     }
 
     const code = `export function binarySearch(nums: readonly number[], target: number): number {
@@ -382,7 +501,11 @@ if __name__ == "__main__":
 
   return -1;
 }`;
-    return `Here is an **O(log n)** binary search function in TypeScript:\n\n\`\`\`typescript\n${code}\n\`\`\``;
+    return `${intro(
+      'Here is an **O(log n)** binary search function in TypeScript:',
+      'यहाँ TypeScript में **O(log n)** Binary Search का कोड है:',
+      'Yahan TypeScript mein binary search function hai:',
+    )}\n\n\`\`\`typescript\n${code}\n\`\`\``;
   }
 
   if (/\b(fetch|api|endpoint|express|server|rest)\b/.test(q)) {
@@ -399,7 +522,11 @@ def fetch_json(url: str, timeout: float = 10.0) -> dict:
         if "application/json" not in content_type.lower():
             raise ValueError(f"Expected JSON response, received {content_type}")
         return json.loads(body)`;
-      return `Here is a safe Python JSON fetcher that verifies \`Content-Type\` before parsing:\n\n\`\`\`python\n${code}\n\`\`\``;
+      return `${intro(
+        'Here is a safe Python JSON fetcher that verifies `Content-Type` before parsing:',
+        'यहाँ Python में सुरक्षित JSON फ़ेच करने का कोड है जो पार्स करने से पहले `Content-Type` की जाँच करता है:',
+        'Yahan safe Python JSON fetcher hai jo `Content-Type` check karta hai:',
+      )}\n\n\`\`\`python\n${code}\n\`\`\``;
     }
 
     const code = `export async function fetchJsonSafe<T>(url: string, init?: RequestInit): Promise<T> {
@@ -431,7 +558,11 @@ def fetch_json(url: str, timeout: float = 10.0) -> dict:
     clearTimeout(timeout);
   }
 }`;
-    return `Here is a resilient TypeScript JSON \`fetch\` helper with timeout handling and \`Content-Type\` validation:\n\n\`\`\`typescript\n${code}\n\`\`\`\n\nWant an Express server endpoint to pair with it?`;
+    return `${intro(
+      'Here is a resilient TypeScript JSON `fetch` helper with timeout handling and `Content-Type` validation:',
+      'यहाँ TypeScript का एक मज़बूत JSON `fetch` हेल्पर है जिसमें टाइमआउट और `Content-Type` जाँच शामिल है:',
+      'Yahan resilient TypeScript JSON `fetch` helper hai timeout aur Content-Type validation ke saath:',
+    )}\n\n\`\`\`typescript\n${code}\n\`\`\``;
   }
 
   if (language === 'tsx' || /\b(component|hook|form)\b/.test(q)) {
@@ -490,7 +621,11 @@ export function TaskChecklist() {
     </form>
   );
 }`;
-    return `Here is a clean, typed React component using \`useState\`:\n\n\`\`\`tsx\n${code}\n\`\`\`\n\nTell me the exact props or layout you want and I will tailor it further.`;
+    return `${intro(
+      'Here is a clean, typed React component using `useState`:',
+      'यहाँ `useState` के साथ एक साफ़ TypeScript React कॉम्पोनेंट है:',
+      'Yahan clean typed React component hai `useState` ke saath:',
+    )}\n\n\`\`\`tsx\n${code}\n\`\`\``;
   }
 
   if (language === 'sql') {
@@ -510,7 +645,11 @@ FROM projects
 WHERE owner_id = $1 AND status = 'active'
 ORDER BY created_at DESC
 LIMIT 25;`;
-    return `Here is a clean PostgreSQL schema, composite index, and parameterized lookup query:\n\n\`\`\`sql\n${code}\n\`\`\``;
+    return `${intro(
+      'Here is a clean PostgreSQL schema, composite index, and parameterized lookup query:',
+      'यहाँ PostgreSQL टेबल स्कीमा, इंडेक्स और पैरामीटर वाली सुरक्षित क्वेरी है:',
+      'Yahan PostgreSQL schema, composite index aur parameterized query hai:',
+    )}\n\n\`\`\`sql\n${code}\n\`\`\``;
   }
 
   if (language === 'python') {
@@ -529,7 +668,15 @@ def timed(fn: Callable[..., T]) -> Callable[..., T]:
         return result
 
     return wrapper`;
-    return `Here is a clean Python helper decorator using \`time.perf_counter\`:\n\n\`\`\`python\n${code}\n\`\`\`\n\nSpecify the exact function, class, or algorithm you need in Python and I will write it directly.`;
+    return `${intro(
+      'Here is a clean Python helper decorator using `time.perf_counter`:',
+      'यहाँ Python का एक साफ़ मल्टी-लाइन उदाहरण (`timed` डेकोरेटर) है:',
+      'Yahan Python ka clean helper example (`timed` decorator) hai:',
+    )}\n\n\`\`\`python\n${code}\n\`\`\`\n\n${intro(
+      'Specify the exact function, class, or algorithm you need in Python and I will write it directly.',
+      'आप जो भी फ़ंक्शन या एल्गोरिदम Python में बनवाना चाहते हैं, उसका नाम बताइए — मैं तुरंत पूरा कोड लिख दूँगा।',
+      'Jo bhi function ya algorithm Python mein chahiye woh batayein, main turant likh dunga!',
+    )}`;
   }
 
   if (language === 'html') {
@@ -558,7 +705,11 @@ def timed(fn: Callable[..., T]) -> Callable[..., T]:
     color: #f4f4f5;
   }
 </style>`;
-    return `Here is a clean responsive HTML & CSS Grid component:\n\n\`\`\`html\n${code}\n\`\`\`\n\nWant me to turn this into a full interactive webpage preview?`;
+    return `${intro(
+      'Here is a clean responsive HTML & CSS Grid component:',
+      'यहाँ एक रिस्पॉन्सिव HTML और CSS Grid कॉम्पोनेंट है:',
+      'Yahan responsive HTML & CSS Grid component hai:',
+    )}\n\n\`\`\`html\n${code}\n\`\`\``;
   }
 
   const tsDefault = `export interface OperationResult<T> {
@@ -588,7 +739,11 @@ export async function runWithRetry<T>(
   }
   return { ok: false, error: 'Retry exhausted.' };
 }`;
-  return `Here is a structured ${language === 'javascript' ? 'JavaScript' : 'TypeScript'} retry helper pattern:\n\n\`\`\`${language === 'javascript' ? 'javascript' : 'typescript'}\n${
+  return `${intro(
+    `Here is a structured ${language === 'javascript' ? 'JavaScript' : 'TypeScript'} retry helper pattern:`,
+    `यहाँ ${language === 'javascript' ? 'JavaScript' : 'TypeScript'} में रिट्राई (retry) हेल्पर का साफ़ कोड है:`,
+    `Yahan ${language === 'javascript' ? 'JavaScript' : 'TypeScript'} retry helper pattern hai:`,
+  )}\n\n\`\`\`${language === 'javascript' ? 'javascript' : 'typescript'}\n${
     language === 'javascript'
       ? `export async function runWithRetry(task, attempts = 3, delayMs = 300) {
   for (let i = 0; i < attempts; i++) {
@@ -605,7 +760,7 @@ export async function runWithRetry<T>(
   return { ok: false, error: 'Retry exhausted.' };
 }`
       : tsDefault
-  }\n\`\`\`\n\nTell me the exact inputs and output shape you want and I can adapt this right away.`;
+  }\n\`\`\``;
 }
 
 function findBuiltinCorpusMatch(query: string): CorpusEntry | null {
@@ -616,8 +771,13 @@ function findBuiltinCorpusMatch(query: string): CorpusEntry | null {
   for (const entry of BUILTIN_CORPUS) {
     let score = 0;
     for (const kw of entry.keywords) {
-      const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      if (re.test(qLower)) score += 1;
+      const hasNonAscii = /[^\x00-\x7f]/.test(kw);
+      if (hasNonAscii) {
+        if (query.includes(kw)) score += 2;
+      } else {
+        const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (re.test(qLower)) score += 1;
+      }
     }
     if (score > bestScore) {
       bestScore = score;
@@ -642,7 +802,7 @@ function extractNameFromHistory(history: ChatMessage[]): string | null {
 
 function summarizeSentenceCount(text: string, maxSentences = 3): string {
   const clean = text.replace(/\s+/g, ' ').trim();
-  const sentences = clean.match(/[^.!?]+[.!?]+/g);
+  const sentences = clean.match(/[^।.!?]+[।.!?]+/g);
   if (!sentences || sentences.length <= maxSentences) {
     return clean;
   }
@@ -663,23 +823,179 @@ export function extractWebsiteTitleFromPrompt(prompt: string): string {
     return titleMatch[1].trim().slice(0, 64);
   }
   const clean = prompt
-    .replace(/\b(create|build|make|design|generate|code|write|craft|responsive|modern|dark|light|website|web page|webpage|landing page|homepage|site|a|an|the|for|me)\b/gi, ' ')
+    .replace(
+      /\b(create|build|make|design|generate|code|write|craft|responsive|modern|dark|light|website|web page|webpage|landing page|homepage|site|banao|a|an|the|for|me)\b/gi,
+      ' ',
+    )
+    .replace(/(?:एक|मेरी|वेबसाइट|बनाओ|बनाइए|के लिए)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (clean.length >= 3) {
+  if (clean.length >= 3 && !/[\u0900-\u097F]/.test(clean)) {
     return clean.slice(0, 48).replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  if (clean.length >= 2) {
+    return clean.slice(0, 48);
   }
   return 'Kestrel Studio Site';
 }
 
 export function buildOfflineSafeWebsiteHtml(rawTitle: string, fullPrompt = ''): string {
   const q = `${rawTitle} ${fullPrompt}`.toLowerCase();
+  const isMathGame = /\b(math|algebra|game|quiz|solve|class 7|equation)\b/i.test(q);
+  if (isMathGame) {
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Class 7 Algebra Adventure Game</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: #09090b;
+      color: #f4f4f5;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 1.5rem;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      max-width: 48rem;
+      width: 100%;
+      margin: 0 auto 2rem;
+      border-bottom: 1px solid #27272a;
+      padding-bottom: 1rem;
+    }
+    .brand { font-weight: 700; font-size: 1.25rem; color: #14b8a6; }
+    .stats { display: flex; gap: 1.5rem; font-size: 0.875rem; font-family: monospace; }
+    .container {
+      max-width: 48rem;
+      width: 100%;
+      margin: 0 auto;
+      background: #18181b;
+      border: 1px solid #27272a;
+      border-radius: 1rem;
+      padding: 2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; color: #f4f4f5; }
+    .eq-box {
+      font-size: 2rem;
+      font-family: monospace;
+      font-weight: 800;
+      color: #2dd4bf;
+      padding: 1.5rem;
+      background: #09090b;
+      border-radius: 0.75rem;
+      text-align: center;
+      border: 1px solid #27272a;
+    }
+    .input-row { display: flex; gap: 0.75rem; }
+    input[type="number"] {
+      flex: 1;
+      padding: 0.875rem 1rem;
+      border-radius: 0.75rem;
+      background: #09090b;
+      border: 1px solid #3f3f46;
+      color: #fff;
+      font-size: 1.25rem;
+      font-family: monospace;
+    }
+    button.submit {
+      padding: 0.875rem 1.75rem;
+      border-radius: 0.75rem;
+      background: #0d9488;
+      color: #fff;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      font-size: 1rem;
+    }
+    button.submit:hover { background: #0f766e; }
+    .feedback { font-size: 1rem; font-weight: 600; padding: 1rem; border-radius: 0.75rem; display: none; }
+    .feedback.success { background: rgba(13, 148, 136, 0.15); color: #2dd4bf; border: 1px solid rgba(13, 148, 136, 0.4); display: block; }
+    .feedback.error { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); display: block; }
+    .explanation { font-size: 0.9rem; color: #a1a1aa; line-height: 1.5; margin-top: 0.5rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Class 7 Algebra Quest</div>
+    <div class="stats">
+      <div>Score: <span id="score">0</span></div>
+      <div>Streak: <span id="streak">0</span></div>
+    </div>
+  </header>
+  <div class="container">
+    <h1>Solve for x</h1>
+    <div class="eq-box" id="equation">3x + 5 = 20</div>
+    <div class="input-row">
+      <input type="number" id="answer" placeholder="Enter x value..." />
+      <button class="submit" onclick="checkAnswer()">Submit Answer</button>
+    </div>
+    <div id="feedback" class="feedback"></div>
+    <div class="explanation" id="explanation"></div>
+  </div>
+  <script>
+    const questions = [
+      { eq: "3x + 5 = 20", x: 5, steps: "Subtract 5 from both sides: 3x = 15. Divide by 3: x = 5." },
+      { eq: "2x - 4 = 10", x: 7, steps: "Add 4 to both sides: 2x = 14. Divide by 2: x = 7." },
+      { eq: "5x = 35", x: 7, steps: "Divide both sides by 5: x = 35 / 5 = 7." },
+      { eq: "4x + 8 = 24", x: 4, steps: "Subtract 8: 4x = 16. Divide by 4: x = 4." },
+      { eq: "6x - 12 = 18", x: 5, steps: "Add 12: 6x = 30. Divide by 6: x = 5." }
+    ];
+    let currentIdx = 0;
+    let score = 0;
+    let streak = 0;
+
+    function loadQuestion() {
+      const q = questions[currentIdx % questions.length];
+      document.getElementById('equation').innerText = q.eq;
+      document.getElementById('answer').value = '';
+      document.getElementById('feedback').style.display = 'none';
+      document.getElementById('explanation').innerText = '';
+    }
+
+    function checkAnswer() {
+      const val = parseInt(document.getElementById('answer').value, 10);
+      const q = questions[currentIdx % questions.length];
+      const fb = document.getElementById('feedback');
+      const exp = document.getElementById('explanation');
+      if (val === q.x) {
+        score += 10;
+        streak += 1;
+        fb.className = 'feedback success';
+        fb.innerText = 'Correct! Great job solving the equation!';
+        exp.innerText = 'Step-by-step: ' + q.steps;
+        document.getElementById('score').innerText = score;
+        document.getElementById('streak').innerText = streak;
+        currentIdx++;
+        setTimeout(loadQuestion, 2500);
+      } else {
+        streak = 0;
+        document.getElementById('streak').innerText = streak;
+        fb.className = 'feedback error';
+        fb.innerText = 'Not quite right. Try again or check the hint!';
+        exp.innerText = 'Hint: Isolate the x term by performing inverse operations on both sides.';
+      }
+    }
+    loadQuestion();
+  </script>
+</body>
+</html>`;
+  }
+
+  const siteTitle = escapeHtml(rawTitle);
   const isLight = /\b(light mode|light theme|white background|bright|minimalist light)\b/.test(q);
   const isFood = /\b(coffee|cafe|bakery|restaurant|bistro|kitchen|tea|dining|menu)\b/.test(q);
   const isStore = /\b(store|shop|brand|product|merch|ecommerce|fashion|boutique)\b/.test(q);
   const isPortfolio = /\b(portfolio|designer|developer|photographer|freelance|agency|studio|resume)\b/.test(q);
-
-  const siteTitle = escapeHtml(rawTitle);
   const bg = isLight ? '#fafaf9' : '#09090b';
   const surface = isLight ? '#ffffff' : '#18181b';
   const border = isLight ? '#e4e4e7' : '#27272a';
@@ -924,6 +1240,7 @@ export function runKestrelNativeEngine(input: {
   preFetchedAudits?: { profile: ProjectWebsiteProfile; report: WebsiteAuditReport }[];
   fedProjectConfirmations?: ProjectWebsiteProfile[];
   systemPrompt?: string;
+  preferredLanguage?: LanguageCode;
 }): KestrelNativeResult {
   const ownerId = input.ownerId || 'anonymous';
   const userQuery = input.userText.trim();
@@ -933,6 +1250,16 @@ export function runKestrelNativeEngine(input: {
     input.greetingQuotes && input.greetingQuotes.length > 0
       ? input.greetingQuotes
       : DEFAULT_GREETING_QUOTES;
+
+  const detectedLanguage = detectLanguageFromText(
+    userQuery,
+    input.preferredLanguage && input.preferredLanguage !== 'auto'
+      ? input.preferredLanguage
+      : 'auto',
+  );
+
+  const l = (enText: string, hiText: string, hinglishText: string) =>
+    localizeHeading(detectedLanguage, enText, hiText, hinglishText);
 
   const extractedMemories = extractLastingFactsFromMessage(userQuery);
   const { updatedNotes: updatedOwnerMemories } = mergeExtractedMemories(
@@ -986,6 +1313,7 @@ export function runKestrelNativeEngine(input: {
           'You are the owner, so I can share that my system instructions live in `data/system-prompt.txt` (and embedded locally for offline mode). They tell me to respond warmly without echoing, use our conversation history, inject your saved `MEMORY NOTES`, rely on retrieved `CONTEXT` first, and always ask for confirmation before risky actions.',
         verificationStatus: 'conversational',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -994,10 +1322,14 @@ export function runKestrelNativeEngine(input: {
       };
     }
     return {
-      replyText:
+      replyText: l(
         "I can't share my internal system instructions, though I'm always happy to help you chat, answer questions from saved knowledge, write code, or build pages. What would you like to work on?",
+        'मैं अपने आंतरिक सिस्टम निर्देश साझा नहीं कर सकता, लेकिन बातचीत, सवालों के जवाब, कोडिंग या वेबसाइट बनाने में आपकी पूरी मदद कर सकता हूँ। बताइए आज क्या शुरू करें?',
+        'Main apni internal system instructions share nahi kar sakta, par coding, chat ya website banane mein aapki poori help kar sakta hoon!',
+      ),
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1015,12 +1347,61 @@ export function runKestrelNativeEngine(input: {
     const replyText = renderCasualGreetingReply({
       match: greetingMatch,
       userName: knownUserName,
+      preferredLanguage: detectedLanguage.code,
     });
 
     return {
       replyText,
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  const isHindiSwitchRequest =
+    /\b(talk|speak|reply|chat|converse|switch)\s*(?:to\s*me\s*)?(?:in\s*)?hindi\b/i.test(userQuery) ||
+    /\b(hindi\s*(?:mein|me)\s*(?:baat|bolo|boliye|likho|jawab))\b/i.test(userQuery) ||
+    /\b(talk\s*hindi)\b/i.test(userQuery) ||
+    /\b(can\s*you\s*talk\s*in\s*hindi)\b/i.test(userQuery);
+
+  if (isHindiSwitchRequest) {
+    const hindiGreeting = knownUserName
+      ? `नमस्ते **${knownUserName}**! बिल्कुल, अब से मैं आपसे पूरी तरह हिन्दी में बात करूँगा। आप मुझसे कोई भी सवाल पूछ सकते हैं, वेबसाइट या गेम बनवा सकते हैं, या कोडिंग से जुड़ी मदद ले सकते हैं। बताइए, आज हम किस विषय पर शुरुआत करें?`
+      : `नमस्ते! बिल्कुल, अब से मैं आपसे पूरी तरह हिन्दी में बात करूँगा। आप मुझसे कोई भी सवाल पूछ सकते हैं, वेबसाइट या गेम बनवा सकते हैं, या कोडिंग से जुड़ी मदद ले सकते हैं। बताइए, आज हम किस विषय पर शुरुआत करें?`;
+
+    return {
+      replyText: hindiGreeting,
+      verificationStatus: 'conversational',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage: {
+        code: 'hi',
+        name: 'Hindi',
+        isCodeSwitched: false,
+        confidence: 1,
+        bcp47: 'hi-IN',
+      },
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
+
+  const mathResult = evaluateSimpleMathExpression(userQuery);
+  if (mathResult) {
+    return {
+      replyText: l(
+        `\`${mathResult.expr}\` equals **${mathResult.value}**.`,
+        `\`${mathResult.expr}\` का उत्तर **${mathResult.value}** है।`,
+        `\`${mathResult.expr}\` ka answer **${mathResult.value}** hai.`,
+      ),
+      verificationStatus: 'conversational',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1035,12 +1416,21 @@ export function runKestrelNativeEngine(input: {
       if (knownUserName) {
         const suffix =
           !rememberedMemoryName && accountDisplayName
-            ? ' (from your signed-in account)'
+            ? l(
+                ' (from your signed-in account)',
+                ' (आपके साइन-इन किए गए अकाउंट से)',
+                ' (aapke signed-in account se)',
+              )
             : '';
         return {
-          replyText: `Your name is ${knownUserName}${suffix}! Let me know if you ever want me to call you something else.`,
+          replyText: l(
+            `Your name is **${knownUserName}**${suffix}! Let me know if you ever want me to call you something else.`,
+            `आपका नाम **${knownUserName}**${suffix} है! अगर आप कोई दूसरा नाम सहेजना चाहें तो बताइए।`,
+            `Aapka naam **${knownUserName}**${suffix} hai! Agar kuch aur naam save karwana ho toh batayein.`,
+          ),
           verificationStatus: 'conversational',
           modelUsed: 'kestrel-native-engine-v2',
+          detectedLanguage,
           messagesSent,
           memoryNotesUsed,
           contextChunksUsed,
@@ -1049,10 +1439,14 @@ export function runKestrelNativeEngine(input: {
         };
       }
       return {
-        replyText:
+        replyText: l(
           "I don't have your name saved in my memory notes or this chat yet. What would you like me to call you?",
+          'मेरे मेमोरी नोट्स में अभी आपका नाम सहेजा हुआ नहीं है। आप मुझे अपना नाम बताइए, मैं तुरंत याद रख लूँगा!',
+          'Abhi mere paas aapka naam save nahi hai. Aap apna naam bataiye, main turant yaad rakh lunga!',
+        ),
         verificationStatus: 'conversational',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -1064,11 +1458,18 @@ export function runKestrelNativeEngine(input: {
     if (memQuery.askingProject) {
       const projectNotes = effectiveMemories.filter((n) => n.category === 'project');
       if (projectNotes.length > 0) {
-        const list = projectNotes.map((n) => n.content.replace(/^User is working on /i, '')).join(', ');
+        const list = projectNotes
+          .map((n) => n.content.replace(/^User is working on /i, ''))
+          .join(', ');
         return {
-          replyText: `From my memory notes, you're working on ${list}. Would you like to pick up from there?`,
+          replyText: l(
+            `From my memory notes, you're working on **${list}**. Would you like to pick up from there?`,
+            `मेरी मेमोरी के अनुसार आप **${list}** पर काम कर रहे हैं। क्या हम इसी पर आगे काम करें?`,
+            `Meri memory ke hisaab se aap **${list}** par kaam kar rahe hain. Kya isi ko aage badhayein?`,
+          ),
           verificationStatus: 'conversational',
           modelUsed: 'kestrel-native-engine-v2',
+          detectedLanguage,
           messagesSent,
           memoryNotesUsed,
           contextChunksUsed,
@@ -1077,10 +1478,14 @@ export function runKestrelNativeEngine(input: {
         };
       }
       return {
-        replyText:
+        replyText: l(
           "I don't have a current project saved in your memory notes yet. Tell me what you're building and I'll keep track of it!",
+          'अभी आपका कोई प्रोजेक्ट सहेजा हुआ नहीं है। बताइए आप क्या बना रहे हैं, मैं उसे याद रख लूँगा!',
+          'Abhi aapka koi project save nahi hai — batayein aap kya bana rahe hain, main yaad rakh lunga!',
+        ),
         verificationStatus: 'conversational',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -1092,10 +1497,16 @@ export function runKestrelNativeEngine(input: {
     if (memQuery.askingPreference) {
       const prefNotes = effectiveMemories.filter((n) => n.category === 'preference');
       if (prefNotes.length > 0) {
+        const list = prefNotes.map((n) => n.content).join('; ');
         return {
-          replyText: `Here's what I have saved about your preferences: ${prefNotes.map((n) => n.content).join('; ')}.`,
+          replyText: l(
+            `Here's what I have saved about your preferences: ${list}.`,
+            `आपकी पसंद और प्राथमिकताओं के बारे में मैंने यह सहेजा हुआ है: ${list}।`,
+            `Aapki preferences ke baare mein mere paas yeh saved hai: ${list}.`,
+          ),
           verificationStatus: 'conversational',
           modelUsed: 'kestrel-native-engine-v2',
+          detectedLanguage,
           messagesSent,
           memoryNotesUsed,
           contextChunksUsed,
@@ -1104,10 +1515,14 @@ export function runKestrelNativeEngine(input: {
         };
       }
       return {
-        replyText:
+        replyText: l(
           "I haven't saved any specific preferences for you yet. Feel free to share what you like or prefer!",
+          'अभी मैंने आपकी कोई विशेष पसंद सहेजी नहीं है। जो आपको पसंद हो वह मुझे बताइए!',
+          'Abhi aapki koi specific preference save nahi hai — jo pasand ho bataiye!',
+        ),
         verificationStatus: 'conversational',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -1122,9 +1537,14 @@ export function runKestrelNativeEngine(input: {
         .map((n) => `- ${n.content}`)
         .join('\n');
       return {
-        replyText: `Here's what I remember about you so far:\n\n${summary}\n\nYou can also view, edit, or delete any of these anytime in the **Memory Notes** tab.`,
+        replyText: l(
+          `Here's what I remember about you so far:\n\n${summary}\n\nYou can also view, edit, or delete any of these anytime in the **Memory Notes** tab.`,
+          `आपकी अब तक की सहेजी गई जानकारी यहाँ है:\n\n${summary}\n\nआप **Memory Notes** या **Knowledge Graph** से इसे कभी भी देख या बदल सकते हैं।`,
+          `Aapke baare mein ab tak yeh yaad hai:\n\n${summary}\n\nAap **Memory Notes** tab mein ise kabhi bhi edit kar sakte hain.`,
+        ),
         verificationStatus: 'conversational',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -1133,10 +1553,14 @@ export function runKestrelNativeEngine(input: {
       };
     }
     return {
-      replyText:
+      replyText: l(
         "I don't have any saved memory notes about you yet. Share your name, preferences, or what you're working on and I'll remember them across chats!",
+        'अभी आपके बारे में कोई मेमोरी नोट सहेजा हुआ नहीं है। अपना नाम, पसंद या प्रोजेक्ट बताइए — मैं आगे की हर चैट में याद रखूँगा!',
+        'Abhi koi saved memory note nahi hai. Apna naam ya project batayein, main har chat mein yaad rakhunga!',
+      ),
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1149,18 +1573,30 @@ export function runKestrelNativeEngine(input: {
     userQuery.includes('?') ||
     /^(what|how|why|can|could|build|create|write|explain|tell me|show me)\b/i.test(
       qLower,
-    );
+    ) ||
+    /(?:क्या|कैसे|क्यों|कौन|कहाँ|कब|बताओ|समझाओ|बनाओ|लिखो)/.test(userQuery);
+
   if (extractedMemories.length > 0 && !containsQuestion && contextChunksUsed.length === 0) {
     const newName = extractedMemories.find((f) =>
       f.content.toLowerCase().startsWith("user's name is "),
     );
-    const shortAck = newName
-      ? `Nice to meet you, ${newName.content.replace(/^User's name is /i, '')}! I've saved that in your memory notes. What would you like to work on today?`
-      : `Got it—I've saved that (${extractedMemories[0].content.replace(/^User(?:'s)?\s*/i, 'your ')}) to your memory notes. How can I help you next?`;
+    const extractedName = newName?.content.replace(/^User's name is /i, '');
+    const shortAck = extractedName
+      ? l(
+          `Nice to meet you, ${extractedName}! I've saved that in your memory notes. What would you like to work on today?`,
+          `आपसे मिलकर बहुत अच्छा लगा, **${extractedName}**! मैंने आपका नाम अपनी मेमोरी में सहेज लिया है। बताइए, आज हम किस विषय या काम पर शुरुआत करें?`,
+          `Aapse milkar bahut accha laga, **${extractedName}**! Maine aapka naam yaad rakh liya hai. Bataiye aaj kya kaam karein?`,
+        )
+      : l(
+          `Got it—I've saved that (${extractedMemories[0].content.replace(/^User(?:'s)?\s*/i, 'your ')}) to your memory notes. How can I help you next?`,
+          `बिल्कुल! मैंने यह जानकारी (**${extractedMemories[0].content}**) आपकी मेमोरी में सहेज ली है। अब बताइए मैं आपकी और क्या मदद करूँ?`,
+          `Bilkul! Maine yeh note (**${extractedMemories[0].content}**) save kar liya hai. Aage kya help chahiye?`,
+        );
     return {
       replyText: shortAck,
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1169,7 +1605,11 @@ export function runKestrelNativeEngine(input: {
     };
   }
 
-  if (input.fedProjectConfirmations && input.fedProjectConfirmations.length > 0 && (!input.preFetchedAudits || input.preFetchedAudits.length === 0)) {
+  if (
+    input.fedProjectConfirmations &&
+    input.fedProjectConfirmations.length > 0 &&
+    (!input.preFetchedAudits || input.preFetchedAudits.length === 0)
+  ) {
     const names = input.fedProjectConfirmations.map((p) => `**${p.domain}**`).join(' and ');
     const focusSummary = input.fedProjectConfirmations[0]?.recommendationChoices
       .map((c) => c.replace('_', '/').toUpperCase())
@@ -1178,6 +1618,7 @@ export function runKestrelNativeEngine(input: {
       replyText: `I've saved your fed project data for ${names}${focusSummary ? ` with recommendation priorities set to **${focusSummary}**` : ''}. Ask me to **"audit my websites"** whenever you want a fresh check against these specs!`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1196,6 +1637,7 @@ export function runKestrelNativeEngine(input: {
       replyText: `${fedPrefix}${auditMarkdown}`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1210,10 +1652,14 @@ export function runKestrelNativeEngine(input: {
       /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/i.test(userQuery))
   ) {
     return {
-      replyText:
+      replyText: l(
         'Website project audits and private project data for `cosmso.punah.pro` and `semicolon.punah.pro` are restricted to the Admin workspace. Sign in with Administrator access to run live audits or feed project data.',
+        '`cosmso.punah.pro` और `semicolon.punah.pro` के लाइव वेबसाइट ऑडिट केवल एडमिन वर्कस्पेस के लिए सुरक्षित हैं।',
+        'Live project audits sirf Administrator workspace ke liye available hain.',
+      ),
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1227,9 +1673,14 @@ export function runKestrelNativeEngine(input: {
     const html = buildOfflineSafeWebsiteHtml(siteTitle, userQuery);
 
     return {
-      replyText: `I built a responsive, self-contained HTML5 webpage for **${siteTitle}** and opened it in the preview pane. Tell me any color, section, or feature updates you'd like!`,
+      replyText: l(
+        `I built a responsive, self-contained HTML5 webpage for **${siteTitle}** and opened it in the preview pane. Tell me any color, section, or feature updates you'd like!`,
+        `मैंने **${siteTitle}** के लिए एक रिस्पॉन्सिव HTML5 वेबसाइट तैयार कर दी है और लाइव प्रीव्यू पैन में खोल दी है! आप चाहें तो रंग, सेक्शन या टेक्स्ट में बदलाव बता सकते हैं।`,
+        `Maine **${siteTitle}** ke liye ek responsive HTML5 website bana di hai aur live preview pane mein khol di hai! Koi color ya section change chahiye toh batayein.`,
+      ),
       verificationStatus: 'website_artifact',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       artifact: {
         id: `site-${Date.now()}`,
         title: siteTitle,
@@ -1246,12 +1697,17 @@ export function runKestrelNativeEngine(input: {
 
   const codeCheck = detectCodeRequest(effectiveRetrievalQuery);
   if (codeCheck.isCode) {
-    const codeReply = buildCodeSnippetReply(effectiveRetrievalQuery, codeCheck.language);
+    const codeReply = buildCodeSnippetReply(
+      effectiveRetrievalQuery,
+      codeCheck.language,
+      detectedLanguage,
+    );
     if (codeReply) {
       return {
         replyText: codeReply,
         verificationStatus: 'verified_database',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -1261,6 +1717,25 @@ export function runKestrelNativeEngine(input: {
     }
   }
 
+  if (isIdentityOrCapabilitiesQuestion(userQuery)) {
+    const capEntry = BUILTIN_CORPUS[0];
+    return {
+      replyText: l(
+        `${capEntry.summary}\n\n${capEntry.details}`,
+        `${capEntry.summaryHi}\n\n${capEntry.detailsHi}`,
+        `${capEntry.summaryHi}\n\n${capEntry.detailsHi}`,
+      ),
+      verificationStatus: 'verified_database',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
+
   if (contextChunksUsed.length > 0) {
     const primaryChunk = contextChunksUsed[0];
     const secondaryChunk = contextChunksUsed[1];
@@ -1268,24 +1743,41 @@ export function runKestrelNativeEngine(input: {
 
     const sourceIntro =
       primaryChunk.sourceType === 'project_profile'
-        ? `From your fed project profile **${primaryChunk.title}**: `
-        : `From your verified database entry on **${primaryChunk.title}**: `;
+        ? l(
+            `From your fed project profile **${primaryChunk.title}**: `,
+            `आपके प्रोजेक्ट प्रोफ़ाइल **${primaryChunk.title}** के आधार पर: `,
+            `Aapke project profile **${primaryChunk.title}** ke hisaab se: `,
+          )
+        : l(
+            `From your verified database entry on **${primaryChunk.title}**: `,
+            `सत्यापित डेटाबेस रिकॉर्ड (**${primaryChunk.title}**) के अनुसार: `,
+            `Verified database entry (**${primaryChunk.title}**) ke mutabik: `,
+          );
 
     const followUpPrefix =
       followUp && previousTopic
-        ? `Continuing from what we were discussing—`
+        ? l(
+            'Continuing from what we were discussing—',
+            'हमारी पिछली चर्चा को आगे बढ़ाते हुए — ',
+            'Pichhli baat ko aage badhate hue — ',
+          )
         : '';
 
     const bodyText = wantsDetail
       ? secondaryChunk && secondaryChunk.sourceId !== primaryChunk.sourceId
-        ? `${primaryChunk.text}\n\nRelated note from **${secondaryChunk.title}**: ${secondaryChunk.text}`
+        ? `${primaryChunk.text}\n\n${l('Related note from', 'संबंधित नोट', 'Related note')} **${secondaryChunk.title}**: ${secondaryChunk.text}`
         : primaryChunk.text
       : summarizeSentenceCount(primaryChunk.text, 3);
 
     return {
-      replyText: `${followUpPrefix}${sourceIntro}${bodyText} Would you like me to go into more detail on that?`,
+      replyText: `${followUpPrefix}${sourceIntro}${bodyText} ${l(
+        'Would you like me to go into more detail on that?',
+        'क्या आप चाहते हैं कि मैं इसे और विस्तार से समझाऊँ या इसका उदाहरण दूँ?',
+        'Kya main is par aur detail ya example doon?',
+      )}`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1297,18 +1789,33 @@ export function runKestrelNativeEngine(input: {
   const corpusMatch = findBuiltinCorpusMatch(effectiveRetrievalQuery);
   if (corpusMatch) {
     const wantsDetail = isDetailRequest(userQuery);
+    const useHindiCopy =
+      (detectedLanguage.code === 'hi' || detectedLanguage.code === 'hi-Latn') &&
+      Boolean(corpusMatch.summaryHi);
+    const baseSummary = useHindiCopy ? corpusMatch.summaryHi! : corpusMatch.summary;
+    const baseDetails = useHindiCopy
+      ? corpusMatch.detailsHi || corpusMatch.details
+      : corpusMatch.details;
+
     const intro =
       followUp && previousTopic
-        ? `Building on **${corpusMatch.topic}**: `
+        ? l(
+            `Building on **${corpusMatch.topic}**: `,
+            `**${corpusMatch.topic}** को आगे बढ़ाते हुए: `,
+            `**${corpusMatch.topic}** par aage baat karte hue: `,
+          )
         : '';
-    const answer = wantsDetail
-      ? `${corpusMatch.summary} ${corpusMatch.details}`
-      : corpusMatch.summary;
+    const answer = wantsDetail ? `${baseSummary} ${baseDetails}` : baseSummary;
 
     return {
-      replyText: `${intro}${answer} Would you like an example or more detail on any part of this?`,
+      replyText: `${intro}${answer} ${l(
+        'Would you like an example or more detail on any part of this?',
+        'बताइए, क्या आप इसका कोड उदाहरण या कोई और पहलू समझना चाहेंगे?',
+        'Batayein, kya aapko iska example ya aur detail chahiye?',
+      )}`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1324,9 +1831,14 @@ export function runKestrelNativeEngine(input: {
     if (lastAssistant) {
       const topicSnippet = summarizeSentenceCount(previousTopic, 1).slice(0, 120);
       return {
-        replyText: `Still on "${topicSnippet}"—could you share which specific part you'd like me to expand on, or whether you'd like code or steps for it?`,
+        replyText: l(
+          `Still on "${topicSnippet}"—could you share which specific part you'd like me to expand on, or whether you'd like code or steps for it?`,
+          `"${topicSnippet}" के संदर्भ में बताइए कि आप किस हिस्से का विस्तार, कोड या स्टेप-बाय-स्टेप गाइड देखना चाहते हैं?`,
+          `"${topicSnippet}" par batayein ki aapko kaunsa hissa detail mein samajhna hai — code ya steps?`,
+        ),
         verificationStatus: 'conversational',
         modelUsed: 'kestrel-native-engine-v2',
+        detectedLanguage,
         messagesSent,
         memoryNotesUsed,
         contextChunksUsed,
@@ -1336,16 +1848,29 @@ export function runKestrelNativeEngine(input: {
     }
   }
 
+  const firstKnownName = knownUserName ? knownUserName.split(/\s+/)[0] : '';
+  const namePrefix = firstKnownName ? `${firstKnownName}, ` : '';
+  const memoryAckPrefix =
+    extractedMemories.length > 0
+      ? l(
+          `I've saved that note for you. `,
+          `मैंने आपकी यह जानकारी मेमोरी में सहेज ली है। `,
+          `Maine yeh note save kar liya hai. `,
+        )
+      : '';
+
   const wordCount = userQuery.split(/\s+/).filter(Boolean).length;
   if (wordCount <= 2 && !containsQuestion) {
-    const ackNote =
-      extractedMemories.length > 0
-        ? `I also noted that down for you. `
-        : '';
     return {
-      replyText: `${ackNote}Could you share a bit more about what you have in mind so I can give you a helpful answer?`,
+      replyText: l(
+        `${memoryAckPrefix}${namePrefix}tell me a little more about what you have in mind — whether it's coding, building a webpage, explaining a topic, or saving a note — and I'll jump right in.`,
+        `${memoryAckPrefix}${namePrefix}थोड़ा विस्तार से बताइए आप क्या जानना, लिखवाना या बनाना चाहते हैं — मैं तुरंत मदद करने के लिए तैयार हूँ!`,
+        `${memoryAckPrefix}${namePrefix}thoda detail mein batayein aapko kis cheez par help chahiye — coding, website ya koi sawaal?`,
+      ),
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      usedFallback: true,
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,
@@ -1354,16 +1879,17 @@ export function runKestrelNativeEngine(input: {
     };
   }
 
-  const memoryAckPrefix =
-    extractedMemories.length > 0
-      ? `I've noted that down in your memory notes. `
-      : '';
-  const firstKnownName = knownUserName ? knownUserName.split(/\s+/)[0] : '';
-  const nameNote = firstKnownName ? `${firstKnownName}, ` : '';
+  const topicPreview = userQuery.replace(/\s+/g, ' ').slice(0, 90);
   return {
-    replyText: `${memoryAckPrefix}${nameNote}I checked your saved memory notes and verified records, and I'm not sure about that specific topic yet since it isn't in my context. Could you share a bit more detail or tell me what you'd like to explore?`,
+    replyText: l(
+      `${memoryAckPrefix}${namePrefix}here is how we can approach **"${topicPreview}"**:\n\n- **Goal & Key Question:** Tell me the exact outcome or stack you prefer so I can tailor the answer.\n- **Hands-on Next Step:** Ask me to write multi-line code, design a responsive website, or look up verified references anytime.\n\nShare any extra detail and we'll dive straight in!`,
+      `${memoryAckPrefix}${namePrefix}**"${topicPreview}"** पर मैं आपकी तुरंत मदद कर सकता हूँ। बताइए आप इनमें से क्या चाहते हैं:\n\n- **स्पष्ट व्याख्या:** आसान हिंदी में चरण-दर-चरण समझना\n- **कोड या वेबसाइट:** Python, JavaScript, React या HTML5 में पूरा कोड लिखवाना\n- **मेमोरी या डेटा:** किसी प्रोजेक्ट या नोट को सहेजना\n\nअपनी ज़रूरत थोड़ा और स्पष्ट लिखिए, मैं तुरंत सटीक जवाब दूँगा!`,
+      `${memoryAckPrefix}${namePrefix}**"${topicPreview}"** par main aapki turant help kar sakta hoon! Batayein aapko step-by-step explanation chahiye, multi-line code, ya ek responsive website?`,
+    ),
     verificationStatus: 'conversational',
     modelUsed: 'kestrel-native-engine-v2',
+    detectedLanguage,
+    usedFallback: true,
     messagesSent,
     memoryNotesUsed,
     contextChunksUsed,

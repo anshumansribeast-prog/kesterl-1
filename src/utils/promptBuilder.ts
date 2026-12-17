@@ -32,6 +32,7 @@ HONESTY AND SAFETY
 OUTPUT RULES
 - Never reply with an empty message or single-word echo.
 - Reply in the same language the user writes in.
+- When the user asks to talk in Hindi (e.g., "talk to me in Hindi", "talk in Hindi", "हिंदी में बात करो", "reply in Hindi") or writes in Hindi, you MUST reply entirely in natural, fluent, grammatically correct Hindi (हिन्दी) in Devanagari script. Never reply with an English dictionary explanation about Hindi—actually speak and converse in Hindi.
 - Whenever generating HTML, CSS, JavaScript/TypeScript, Python, or any software/website code, ALWAYS write clean, human-readable, properly indented multi-line code inside fenced Markdown blocks—never compressed, minified, or collapsed onto one line.`;
 
 export interface PromptMessage {

@@ -64,7 +64,7 @@ export function runControlledSelfEvaluationPass(): {
   for (const fail of summary.failureCategories) {
     const alreadyProposed = existing.some(
       (p) =>
-        p.failurePattern.toLowerCase() === fail.category.toLowerCase() &&
+        (p.failurePattern ?? '').toLowerCase() === fail.category.toLowerCase() &&
         p.status === 'pending_review',
     );
     if (!alreadyProposed && fail.count >= 1) {

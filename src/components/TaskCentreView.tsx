@@ -11,15 +11,23 @@ export function TaskCentreView({ authFetch }: TaskCentreViewProps) {
   const [tasks, setTasks] = useState<OrchestratorTask[]>([]);
   const [filter, setFilter] = useState<'all' | 'completed' | 'active' | 'failed'>('all');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await authFetch('/api/tasks');
-      if (res.ok) {
-        const data = await safeParseJsonResponse<{ tasks: OrchestratorTask[] }>(res);
-        setTasks(data.tasks || []);
+      const data = await safeParseJsonResponse<{
+        tasks?: OrchestratorTask[];
+        error?: string;
+      }>(res, 'Failed to load tasks.');
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to load tasks.');
       }
+      setTasks(data.tasks || []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load Task Centre.');
     } finally {
       setLoading(false);
     }
@@ -61,13 +69,23 @@ export function TaskCentreView({ authFetch }: TaskCentreViewProps) {
 
           <button
             type="button"
+            disabled={loading}
             onClick={() => void loadTasks()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+          >
+            {error}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
