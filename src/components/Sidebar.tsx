@@ -107,14 +107,7 @@ export function Sidebar({
     runningDot?: boolean;
   }[] = [
     { id: 'chat', label: 'Assistant Chat', icon: MessageSquare },
-    {
-      id: 'agents',
-      label: 'Agent Centre',
-      icon: Bot,
-      meta: activeAgentsCount > 0 ? String(activeAgentsCount) : '28+',
-    },
-    { id: 'tasks', label: 'Task Centre', icon: ListTodo },
-    { id: 'settings', label: 'Settings & Plans', icon: Settings },
+    { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
   const content = (
@@ -154,27 +147,7 @@ export function Sidebar({
           <span>New Chat</span>
         </button>
 
-        {onOpenPlansModal && (
-          <button
-            type="button"
-            onClick={() => {
-              onOpenPlansModal();
-              onCloseMobile();
-            }}
-            className="flex w-full items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs transition-colors hover:border-teal-600/50 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:hover:border-teal-500/50 dark:hover:bg-zinc-800/70"
-          >
-            <span className="flex items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200">
-              <CreditCard className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
-              <span>{currentPlanName} Plan</span>
-              <span className="font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
-                ${currentPlanPriceUsd}/mo
-              </span>
-            </span>
-            <span className="font-semibold text-teal-700 dark:text-teal-400">
-              {currentPlanId === 'max' ? 'Active' : 'Upgrade'}
-            </span>
-          </button>
-        )}
+
       </div>
 
       <nav
