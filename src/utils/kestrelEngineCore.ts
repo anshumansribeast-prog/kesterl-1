@@ -1361,6 +1361,8 @@ export function runKestrelNativeEngine(input: {
       extractedMemories,
       updatedOwnerMemories,
     };
+  }
+
   const isHindiSwitchRequest =
     /\b(talk|speak|reply|chat|converse|switch)\s*(?:to\s*me\s*)?(?:in\s*)?hindi\b/i.test(userQuery) ||
     /\b(hindi\s*(?:mein|me)\s*(?:baat|bolo|boliye|likho|jawab))\b/i.test(userQuery) ||

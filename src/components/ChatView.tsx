@@ -915,16 +915,16 @@ export function ChatView({
 
               <button
                 type="button"
-                onClick={() => setShowAgentInspector((prev) => !prev)}
-                aria-label="Toggle Agent Workspace & Files"
-                title="Inspect summoned agents, tasks, and generated data files"
+                onClick={() => setVoiceCallOpen((prev) => !prev)}
+                aria-label="Toggle Live Voice Call"
+                title="Start live 2-way voice conversation in Hindi or English"
                 className={`rounded-xl p-2 transition-colors ${
-                  showAgentInspector
+                  voiceCallOpen
                     ? 'bg-teal-700 text-white'
                     : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
                 }`}
               >
-                <Bot className="h-4 w-4" />
+                <PhoneCall className="h-4 w-4" />
               </button>
 
               <button
@@ -996,19 +996,16 @@ export function ChatView({
         />
       )}
 
-      {showAgentInspector && (
-        <AgentInspectorPane
-          authFetch={authFetch}
-          recentSummonedAgents={latestSummonedAgents}
-          artifacts={conversationArtifacts}
-          verifiedFacts={verifiedFacts}
-          onClose={() => setShowAgentInspector(false)}
-          onSendMessageToChat={(prompt) => {
-            void handleSubmit(prompt);
+      {voiceCallOpen && (
+        <LiveVoiceCallPane
+          isOpen={voiceCallOpen}
+          onClose={() => setVoiceCallOpen(false)}
+          onSendMessage={async (text) => {
+            await handleSubmit(text);
           }}
-          onPreviewArtifact={(art) => {
-            setActiveArtifact(art);
-          }}
+          lastAssistantMessage={messages[messages.length - 1]}
+          isSending={isSending}
+          preferredLanguage={preferredLanguage}
         />
       )}
     </div>
