@@ -9,7 +9,11 @@ import type {
   WebsiteArtifact,
   WebsiteAuditReport,
 } from '../types/assistant.ts';
-import { formatHtmlDocument } from './codeFormatter.ts';
+import {
+  analyzeWebsiteIntentAndDomain,
+  extractDynamicSiteTitle,
+  runUniversalWebsitePipeline,
+} from './websiteEngine.ts';
 import {
   formatContextBlock,
   retrieveContextChunks,
@@ -809,422 +813,14 @@ function summarizeSentenceCount(text: string, maxSentences = 3): string {
   return sentences.slice(0, maxSentences).join(' ').trim();
 }
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export function extractWebsiteTitleFromPrompt(prompt: string): string {
-  const titleMatch = prompt.match(/(?:for|about|called|named)\s+["']?([^"'\n.,!?]{2,64})["']?/i);
-  if (titleMatch?.[1]) {
-    return titleMatch[1].trim().slice(0, 64);
-  }
-  const clean = prompt
-    .replace(
-      /\b(create|build|make|design|generate|code|write|craft|responsive|modern|dark|light|website|web page|webpage|landing page|homepage|site|banao|a|an|the|for|me)\b/gi,
-      ' ',
-    )
-    .replace(/(?:एक|मेरी|वेबसाइट|बनाओ|बनाइए|के लिए)/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (clean.length >= 3 && !/[\u0900-\u097F]/.test(clean)) {
-    return clean.slice(0, 48).replace(/\b\w/g, (c) => c.toUpperCase());
-  }
-  if (clean.length >= 2) {
-    return clean.slice(0, 48);
-  }
-  return 'Kestrel Studio Site';
+  const intent = analyzeWebsiteIntentAndDomain(prompt);
+  return extractDynamicSiteTitle(prompt, intent.domainLabel);
 }
 
 export function buildOfflineSafeWebsiteHtml(rawTitle: string, fullPrompt = ''): string {
-  const q = `${rawTitle} ${fullPrompt}`.toLowerCase();
-  const isMathGame = /\b(math|algebra|game|quiz|solve|class 7|equation)\b/i.test(q);
-  if (isMathGame) {
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Class 7 Algebra Adventure Game</title>
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      background: #09090b;
-      color: #f4f4f5;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      padding: 1.5rem;
-    }
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      max-width: 48rem;
-      width: 100%;
-      margin: 0 auto 2rem;
-      border-bottom: 1px solid #27272a;
-      padding-bottom: 1rem;
-    }
-    .brand { font-weight: 700; font-size: 1.25rem; color: #14b8a6; }
-    .stats { display: flex; gap: 1.5rem; font-size: 0.875rem; font-family: monospace; }
-    .container {
-      max-width: 48rem;
-      width: 100%;
-      margin: 0 auto;
-      background: #18181b;
-      border: 1px solid #27272a;
-      border-radius: 1rem;
-      padding: 2rem;
-      display: flex;
-      flex-direction: column;
-      gap: 1.5rem;
-    }
-    h1 { font-size: 1.5rem; font-weight: 700; color: #f4f4f5; }
-    .eq-box {
-      font-size: 2rem;
-      font-family: monospace;
-      font-weight: 800;
-      color: #2dd4bf;
-      padding: 1.5rem;
-      background: #09090b;
-      border-radius: 0.75rem;
-      text-align: center;
-      border: 1px solid #27272a;
-    }
-    .input-row { display: flex; gap: 0.75rem; }
-    input[type="number"] {
-      flex: 1;
-      padding: 0.875rem 1rem;
-      border-radius: 0.75rem;
-      background: #09090b;
-      border: 1px solid #3f3f46;
-      color: #fff;
-      font-size: 1.25rem;
-      font-family: monospace;
-    }
-    button.submit {
-      padding: 0.875rem 1.75rem;
-      border-radius: 0.75rem;
-      background: #0d9488;
-      color: #fff;
-      font-weight: 600;
-      border: none;
-      cursor: pointer;
-      font-size: 1rem;
-    }
-    button.submit:hover { background: #0f766e; }
-    .feedback { font-size: 1rem; font-weight: 600; padding: 1rem; border-radius: 0.75rem; display: none; }
-    .feedback.success { background: rgba(13, 148, 136, 0.15); color: #2dd4bf; border: 1px solid rgba(13, 148, 136, 0.4); display: block; }
-    .feedback.error { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); display: block; }
-    .explanation { font-size: 0.9rem; color: #a1a1aa; line-height: 1.5; margin-top: 0.5rem; }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="brand">Class 7 Algebra Quest</div>
-    <div class="stats">
-      <div>Score: <span id="score">0</span></div>
-      <div>Streak: <span id="streak">0</span></div>
-    </div>
-  </header>
-  <div class="container">
-    <h1>Solve for x</h1>
-    <div class="eq-box" id="equation">3x + 5 = 20</div>
-    <div class="input-row">
-      <input type="number" id="answer" placeholder="Enter x value..." />
-      <button class="submit" onclick="checkAnswer()">Submit Answer</button>
-    </div>
-    <div id="feedback" class="feedback"></div>
-    <div class="explanation" id="explanation"></div>
-  </div>
-  <script>
-    const questions = [
-      { eq: "3x + 5 = 20", x: 5, steps: "Subtract 5 from both sides: 3x = 15. Divide by 3: x = 5." },
-      { eq: "2x - 4 = 10", x: 7, steps: "Add 4 to both sides: 2x = 14. Divide by 2: x = 7." },
-      { eq: "5x = 35", x: 7, steps: "Divide both sides by 5: x = 35 / 5 = 7." },
-      { eq: "4x + 8 = 24", x: 4, steps: "Subtract 8: 4x = 16. Divide by 4: x = 4." },
-      { eq: "6x - 12 = 18", x: 5, steps: "Add 12: 6x = 30. Divide by 6: x = 5." }
-    ];
-    let currentIdx = 0;
-    let score = 0;
-    let streak = 0;
-
-    function loadQuestion() {
-      const q = questions[currentIdx % questions.length];
-      document.getElementById('equation').innerText = q.eq;
-      document.getElementById('answer').value = '';
-      document.getElementById('feedback').style.display = 'none';
-      document.getElementById('explanation').innerText = '';
-    }
-
-    function checkAnswer() {
-      const val = parseInt(document.getElementById('answer').value, 10);
-      const q = questions[currentIdx % questions.length];
-      const fb = document.getElementById('feedback');
-      const exp = document.getElementById('explanation');
-      if (val === q.x) {
-        score += 10;
-        streak += 1;
-        fb.className = 'feedback success';
-        fb.innerText = 'Correct! Great job solving the equation!';
-        exp.innerText = 'Step-by-step: ' + q.steps;
-        document.getElementById('score').innerText = score;
-        document.getElementById('streak').innerText = streak;
-        currentIdx++;
-        setTimeout(loadQuestion, 2500);
-      } else {
-        streak = 0;
-        document.getElementById('streak').innerText = streak;
-        fb.className = 'feedback error';
-        fb.innerText = 'Not quite right. Try again or check the hint!';
-        exp.innerText = 'Hint: Isolate the x term by performing inverse operations on both sides.';
-      }
-    }
-    loadQuestion();
-  </script>
-</body>
-</html>`;
-  }
-
-  const siteTitle = escapeHtml(rawTitle);
-  const isLight = /\b(light mode|light theme|white background|bright|minimalist light)\b/.test(q);
-  const isFood = /\b(coffee|cafe|bakery|restaurant|bistro|kitchen|tea|dining|menu)\b/.test(q);
-  const isStore = /\b(store|shop|brand|product|merch|ecommerce|fashion|boutique)\b/.test(q);
-  const isPortfolio = /\b(portfolio|designer|developer|photographer|freelance|agency|studio|resume)\b/.test(q);
-  const bg = isLight ? '#fafaf9' : '#09090b';
-  const surface = isLight ? '#ffffff' : '#18181b';
-  const border = isLight ? '#e4e4e7' : '#27272a';
-  const textMain = isLight ? '#18181b' : '#f4f4f5';
-  const textMuted = isLight ? '#52525b' : '#a1a1aa';
-  const accent = isFood ? '#d97706' : isPortfolio ? '#0284c7' : '#0d9488';
-  const accentHover = isFood ? '#f59e0b' : isPortfolio ? '#0ea5e9' : '#14b8a6';
-
-  const heroSubtitle = isFood
-    ? 'Crafted flavors, seasonal ingredients, and warm hospitality designed around every table.'
-    : isStore
-      ? 'Thoughtfully built essentials with clean specifications, transparent pricing, and fast delivery.'
-      : isPortfolio
-        ? 'Selected engineering work, design systems, and shipped products built with precision.'
-        : 'Autonomous web architecture, verified knowledge workflows, and responsive interactive experiences.';
-
-  const cards = isFood
-    ? [
-        { title: 'Signature Roast & Menu', desc: 'Small-batch seasonal blends, fresh pastries, and made-to-order plates all day.' },
-        { title: 'Warm Atmosphere', desc: 'Quiet seating, fast Wi-Fi, and sunlit tables built for morning rituals or team catch-ups.' },
-        { title: 'Easy Table Reserve', desc: 'Reserve a spot or schedule pickup directly below with instant confirmation.' },
-      ]
-    : isStore
-      ? [
-          { title: 'Core Collection', desc: 'Durable materials tested for daily carry and backed by straightforward warranty terms.' },
-          { title: 'Clean Sizing & Specs', desc: 'Clear dimensions, weight details, and side-by-side comparisons before checkout.' },
-          { title: 'Direct Support', desc: 'No maze of tickets—reach our product specialists directly from the contact bar.' },
-        ]
-      : isPortfolio
-        ? [
-            { title: 'Systems & Architecture', desc: 'End-to-end TypeScript applications, reliable APIs, and clean state management.' },
-            { title: 'Editorial Interfaces', desc: 'Fast, responsive layouts focused on readable typography and accessible interactions.' },
-            { title: 'Shipped Case Studies', desc: 'Measurable speed, conversion, and reliability improvements documented transparently.' },
-          ]
-        : [
-            { title: 'Autonomous Engine', desc: 'Trained on curated verified records so key workflows remain available anytime.' },
-            { title: 'Interactive Controls', desc: 'Responsive navigation, live filtering, and instant contact confirmation built right in.' },
-            { title: 'Zero External Bloat', desc: 'Self-contained HTML5, CSS Grid, and vanilla JS that loads cleanly offline or online.' },
-          ];
-
-  const navLinks = isFood
-    ? ['Menu', 'Highlights', 'Reserve']
-    : isStore
-      ? ['Collection', 'Quality', 'Contact']
-      : ['Overview', 'Features', 'Connect'];
-
-  const rawHtml = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${siteTitle}</title>
-  <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      background: ${bg};
-      color: ${textMain};
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      -webkit-font-smoothing: antialiased;
-      line-height: 1.6;
-    }
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 10;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 1rem 1.5rem;
-      border-bottom: 1px solid ${border};
-      background: ${surface};
-    }
-    .brand { font-weight: 700; font-size: 1.125rem; color: ${accent}; letter-spacing: -0.02em; }
-    nav { display: flex; gap: 1.5rem; font-size: 0.875rem; }
-    nav a { color: ${textMuted}; text-decoration: none; font-weight: 500; transition: color 150ms ease; }
-    nav a:hover { color: ${textMain}; }
-    main {
-      flex: 1;
-      width: 100%;
-      max-width: 62rem;
-      margin: 0 auto;
-      padding: 3.5rem 1.5rem;
-      display: flex;
-      flex-direction: column;
-      gap: 3.5rem;
-    }
-    .hero { text-align: left; padding: 1.5rem 0; border-bottom: 1px solid ${border}; }
-    .hero h1 { font-size: clamp(2.125rem, 4.5vw, 3.25rem); font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; color: ${textMain}; max-width: 18ch; }
-    .hero p { margin-top: 1rem; max-width: 42rem; font-size: 1.0625rem; color: ${textMuted}; }
-    .actions { margin-top: 1.75rem; display: flex; flex-wrap: wrap; gap: 0.875rem; }
-    .btn-primary {
-      display: inline-block;
-      border-radius: 0.625rem;
-      background: ${accent};
-      padding: 0.75rem 1.35rem;
-      font-size: 0.875rem;
-      font-weight: 600;
-      color: #ffffff;
-      text-decoration: none;
-      border: none;
-      cursor: pointer;
-      transition: background 150ms ease;
-    }
-    .btn-primary:hover { background: ${accentHover}; }
-    .btn-secondary {
-      display: inline-block;
-      border-radius: 0.625rem;
-      border: 1px solid ${border};
-      background: ${surface};
-      padding: 0.75rem 1.35rem;
-      font-size: 0.875rem;
-      font-weight: 600;
-      color: ${textMain};
-      text-decoration: none;
-      transition: border-color 150ms ease;
-    }
-    .btn-secondary:hover { border-color: ${accent}; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 1.25rem;
-    }
-    .card {
-      border-radius: 0.875rem;
-      border: 1px solid ${border};
-      background: ${surface};
-      padding: 1.5rem;
-    }
-    .card-num { font-size: 0.75rem; font-weight: 700; color: ${accent}; margin-bottom: 0.5rem; font-family: monospace; }
-    .card h2 { color: ${textMain}; font-size: 1.0625rem; font-weight: 700; margin-bottom: 0.5rem; }
-    .card p { color: ${textMuted}; font-size: 0.9rem; }
-    .cta-box {
-      border-radius: 0.875rem;
-      border: 1px solid ${border};
-      background: ${surface};
-      padding: 2rem;
-      display: grid;
-      gap: 1.25rem;
-    }
-    .cta-box h2 { font-size: 1.375rem; font-weight: 700; color: ${textMain}; }
-    .cta-box p { font-size: 0.9375rem; color: ${textMuted}; }
-    .form-row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
-    .form-row input {
-      flex: 1;
-      min-width: 210px;
-      border-radius: 0.625rem;
-      border: 1px solid ${border};
-      background: ${bg};
-      color: ${textMain};
-      padding: 0.75rem 1rem;
-      font-size: 0.875rem;
-    }
-    .status-note { font-size: 0.875rem; color: ${accent}; font-weight: 500; min-height: 1.25rem; }
-    footer {
-      border-top: 1px solid ${border};
-      padding: 1.25rem 1.5rem;
-      text-align: center;
-      font-size: 0.8125rem;
-      color: ${textMuted};
-    }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="brand">${siteTitle}</div>
-    <nav>
-      <a href="#about">${navLinks[0]}</a>
-      <a href="#features">${navLinks[1]}</a>
-      <a href="#contact">${navLinks[2]}</a>
-    </nav>
-  </header>
-  <main>
-    <section id="about" class="hero">
-      <h1>${siteTitle}</h1>
-      <p>${heroSubtitle}</p>
-      <div class="actions">
-        <a href="#contact" class="btn-primary">Get Started</a>
-        <a href="#features" class="btn-secondary">Explore Details</a>
-      </div>
-    </section>
-    <section id="features" class="grid">
-      <div class="card">
-        <div class="card-num">01.</div>
-        <h2>${cards[0].title}</h2>
-        <p>${cards[0].desc}</p>
-      </div>
-      <div class="card">
-        <div class="card-num">02.</div>
-        <h2>${cards[1].title}</h2>
-        <p>${cards[1].desc}</p>
-      </div>
-      <div class="card">
-        <div class="card-num">03.</div>
-        <h2>${cards[2].title}</h2>
-        <p>${cards[2].desc}</p>
-      </div>
-    </section>
-    <section id="contact" class="cta-box">
-      <div>
-        <h2>${isFood ? 'Reserve or Send a Note' : 'Start a Conversation'}</h2>
-        <p>Leave your email below for updates, inquiries, or scheduling.</p>
-      </div>
-      <form id="contact-form" class="form-row">
-        <input id="contact-email" type="email" required placeholder="you@example.com" />
-        <button type="submit" class="btn-primary">Send Request</button>
-      </form>
-      <div id="form-status" class="status-note"></div>
-    </section>
-  </main>
-  <footer>Built cleanly by Kestrel — self-contained HTML5 &amp; CSS Grid.</footer>
-  <script>
-    const form = document.getElementById('contact-form');
-    const status = document.getElementById('form-status');
-    const emailInput = document.getElementById('contact-email');
-    if (form && status && emailInput) {
-      form.addEventListener('submit', function (event) {
-        event.preventDefault();
-        status.textContent = 'Confirmed for ' + emailInput.value.trim() + '. Thank you for reaching out!';
-        emailInput.value = '';
-      });
-    }
-  </script>
-</body>
-</html>`;
-
-  return formatHtmlDocument(rawHtml) || rawHtml;
+  const effectivePrompt = (fullPrompt || rawTitle || '').trim();
+  return runUniversalWebsitePipeline({ prompt: effectivePrompt }).html;
 }
 
 export function runKestrelNativeEngine(input: {
@@ -1671,22 +1267,38 @@ export function runKestrelNativeEngine(input: {
   }
 
   if (detectWebsiteIntent(userQuery) || (followUp && detectWebsiteIntent(previousTopic))) {
-    const siteTitle = extractWebsiteTitleFromPrompt(userQuery);
-    const html = buildOfflineSafeWebsiteHtml(siteTitle, userQuery);
+    const effectivePrompt = followUp && detectWebsiteIntent(previousTopic) ? `${previousTopic} — ${userQuery}` : userQuery;
+    const intentPreview = analyzeWebsiteIntentAndDomain(effectivePrompt);
+
+    if (intentPreview.isClarificationNeeded && intentPreview.clarificationQuestion) {
+      return {
+        replyText: intentPreview.clarificationQuestion,
+        verificationStatus: 'conversational',
+        modelUsed: 'kestrel-universal-website-engine-v1',
+        detectedLanguage,
+        messagesSent,
+        memoryNotesUsed,
+        contextChunksUsed,
+        extractedMemories,
+        updatedOwnerMemories,
+      };
+    }
+
+    const pipeline = runUniversalWebsitePipeline({ prompt: effectivePrompt });
 
     return {
       replyText: l(
-        `I built a responsive, self-contained HTML5 webpage for **${siteTitle}** and opened it in the preview pane. Tell me any color, section, or feature updates you'd like!`,
-        `मैंने **${siteTitle}** के लिए एक रिस्पॉन्सिव HTML5 वेबसाइट तैयार कर दी है और लाइव प्रीव्यू पैन में खोल दी है! आप चाहें तो रंग, सेक्शन या टेक्स्ट में बदलाव बता सकते हैं।`,
-        `Maine **${siteTitle}** ke liye ek responsive HTML5 website bana di hai aur live preview pane mein khol di hai! Koi color ya section change chahiye toh batayein.`,
+        pipeline.replyText,
+        `मैंने **${pipeline.title}** (${pipeline.intent.domainLabel}) के लिए एक डोमेन-सटीक HTML5 वेबसाइट तैयार कर दी है और लाइव प्रीव्यू पैन में खोल दी है! आप किसी भी सेक्शन या रंग में बदलाव बता सकते हैं।`,
+        `Maine **${pipeline.title}** (${pipeline.intent.domainLabel}) ke liye domain-accurate interactive HTML5 website bana di hai aur live preview pane mein khol di hai!`,
       ),
       verificationStatus: 'website_artifact',
-      modelUsed: 'kestrel-native-engine-v2',
+      modelUsed: 'kestrel-universal-website-engine-v1',
       detectedLanguage,
       artifact: {
         id: `site-${Date.now()}`,
-        title: siteTitle,
-        html,
+        title: pipeline.title,
+        html: pipeline.html,
         createdAt: new Date().toISOString(),
       },
       messagesSent,

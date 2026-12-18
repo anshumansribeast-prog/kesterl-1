@@ -24,9 +24,10 @@ import {
 } from '../src/utils/greetingsCatalog.ts';
 import { detectWebsiteIntent } from '../src/utils/knowledgeEngine.ts';
 import {
-  buildOfflineSafeWebsiteHtml,
-  extractWebsiteTitleFromPrompt,
-} from '../src/utils/kestrelEngineCore.ts';
+  analyzeWebsiteIntentAndDomain,
+  filterDomainIsolatedHistory,
+  runUniversalWebsitePipeline,
+} from '../src/utils/websiteEngine.ts';
 import { buildSystemInstructionWithContext } from '../src/utils/promptBuilder.ts';
 import { logChatTurnToFile } from './chatLogger.ts';
 import {
@@ -634,12 +635,41 @@ export async function executeKestrelChatTurn(input: {
     saveAllMemoryNotesForOwner(input.authUser.id, updatedOwnerMemories);
   }
 
-  // 4. Route Website Builder through live Gemini HTML generator with seamless native fallback
+  // 4. Route Website Builder through Universal Domain-Aware Website Engine + Isolated Context
   const wantsWebsiteBuilder =
     input.forceRoute === 'website_builder' || detectWebsiteIntent(trimmed);
   if (wantsWebsiteBuilder) {
-    const recentSummary = history
-      .slice(-4)
+    const intentPreview = analyzeWebsiteIntentAndDomain(trimmed);
+    if (intentPreview.isClarificationNeeded && intentPreview.clarificationQuestion) {
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: intentPreview.clarificationQuestion,
+        route: 'conversational',
+        verificationStatus: 'conversational',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-universal-website-engine-v1',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: extractedMemories.map((m) => m.content),
+        steps: [
+          {
+            label: 'Intent Analysis',
+            detail: 'Requested clarification before generating domain architecture.',
+            status: 'done',
+          },
+        ],
+      });
+    }
+
+    // Strictly isolate context to same-domain website refinements (prevents cross-project domain leakage)
+    const isolatedHistory = filterDomainIsolatedHistory(trimmed, history);
+    const recentSummary = isolatedHistory
       .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
       .join('\n');
 
@@ -652,39 +682,11 @@ export async function executeKestrelChatTurn(input: {
         recentContext: recentSummary,
       });
 
-      return finalizeTurn({
-        startedAt,
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        history,
-        replyText: site.replyText,
-        route: 'website_builder',
-        verificationStatus: 'website_artifact',
-        providerUsed: 'gemini',
-        modelUsed: site.modelUsed,
-        retrievedFromInternet: false,
-        sources: [],
-        memoryNotesUsedCount: 0,
-        contextChunksUsed: [],
-        extractedMemories: extractedMemories.map((m) => m.content),
-        steps: [
-          {
-            label: 'Website Architect',
-            detail: `Generated bespoke responsive HTML5 page "${site.title}" via ${site.modelUsed}.`,
-            status: 'done',
-          },
-        ],
-        artifact: {
-          id: `site-${Date.now()}`,
-          title: site.title,
-          html: site.html,
-          createdAt: new Date().toISOString(),
-        },
+      const verifiedSite = runUniversalWebsitePipeline({
+        prompt: trimmed,
+        externalCandidateHtml: site.html,
+        externalCandidateTitle: site.title,
       });
-    } catch {
-      const siteTitle = extractWebsiteTitleFromPrompt(trimmed);
-      const html = buildOfflineSafeWebsiteHtml(siteTitle, trimmed);
 
       return finalizeTurn({
         startedAt,
@@ -692,11 +694,17 @@ export async function executeKestrelChatTurn(input: {
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText: `I built a responsive, self-contained HTML5 website for **${siteTitle}** using Kestrel's autonomous studio engine and opened it in the preview pane. Tell me any sections, colors, or copy you want refined!`,
+        replyText:
+          verifiedSite.regenerationCount === 0 && site.replyText
+            ? site.replyText
+            : verifiedSite.replyText,
         route: 'website_builder',
         verificationStatus: 'website_artifact',
-        providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-native-architect-v2',
+        providerUsed: 'gemini',
+        modelUsed:
+          verifiedSite.regenerationCount === 0
+            ? site.modelUsed
+            : `${site.modelUsed} (domain-verified)`,
         retrievedFromInternet: false,
         sources: [],
         memoryNotesUsedCount: 0,
@@ -704,15 +712,60 @@ export async function executeKestrelChatTurn(input: {
         extractedMemories: extractedMemories.map((m) => m.content),
         steps: [
           {
-            label: 'Kestrel Autonomous Website Architect',
-            detail: `Built prompt-tailored HTML5 layout "${siteTitle}" directly from Kestrel's native builder.`,
+            label: 'Intent & Domain Identification',
+            detail: `Classified domain as "${verifiedSite.intent.domainLabel}" (${verifiedSite.intent.visualThemeMode} theme).`,
+            status: 'done',
+          },
+          {
+            label: 'Website Architect & Consistency Check',
+            detail: `Validated "${verifiedSite.title}" (${verifiedSite.consistencyReport.semanticAlignmentScore}% domain alignment, ${verifiedSite.regenerationCount} self-correction(s)).`,
             status: 'done',
           },
         ],
         artifact: {
           id: `site-${Date.now()}`,
-          title: siteTitle,
-          html,
+          title: verifiedSite.title,
+          html: verifiedSite.html,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    } catch {
+      const pipelineResult = runUniversalWebsitePipeline({
+        prompt: trimmed,
+      });
+
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: pipelineResult.replyText,
+        route: 'website_builder',
+        verificationStatus: 'website_artifact',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-universal-website-engine-v1',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: extractedMemories.map((m) => m.content),
+        steps: [
+          {
+            label: 'Domain Understanding & Requirements',
+            detail: `Identified "${pipelineResult.intent.domainLabel}" and traced ${pipelineResult.traceability.length} requirements.`,
+            status: 'done',
+          },
+          {
+            label: 'Domain-Native Build & Self-Correction',
+            detail: `Built "${pipelineResult.title}" (${pipelineResult.consistencyReport.semanticAlignmentScore}% domain alignment, zero template bleed).`,
+            status: 'done',
+          },
+        ],
+        artifact: {
+          id: `site-${Date.now()}`,
+          title: pipelineResult.title,
+          html: pipelineResult.html,
           createdAt: new Date().toISOString(),
         },
       });

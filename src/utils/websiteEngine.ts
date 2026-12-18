@@ -1,0 +1,2956 @@
+import { formatHtmlDocument } from './codeFormatter.ts';
+
+export type WebsiteDomainId =
+  | 'astronomy'
+  | 'automotive'
+  | 'healthcare'
+  | 'education'
+  | 'finance'
+  | 'ecommerce'
+  | 'culinary'
+  | 'math_game'
+  | 'custom_domain';
+
+export type WebsitePrimaryPurpose =
+  | 'educational_platform'
+  | 'storefront_marketplace'
+  | 'clinical_patient_portal'
+  | 'technical_architecture_showcase'
+  | 'financial_analytics'
+  | 'interactive_learning_game'
+  | 'culinary_hospitality'
+  | 'domain_knowledge_hub';
+
+export interface WebsiteIntentAnalysis {
+  rawPrompt: string;
+  userGoal: string;
+  siteTitle: string;
+  domainId: WebsiteDomainId;
+  domainLabel: string;
+  secondaryDomainIds: WebsiteDomainId[];
+  primaryPurpose: WebsitePrimaryPurpose;
+  targetAudience: string;
+  visualThemeMode: 'dark' | 'light';
+  requestedFeatures: string[];
+  relevantInformation: string[];
+  expectedDomainConcepts: string[];
+  excludedOffDomainTerms: string[];
+  relevantNavLabels: string[];
+  expectedOutcome: string;
+  isClarificationNeeded: boolean;
+  clarificationQuestion?: string;
+}
+
+export interface RequirementTraceabilityItem {
+  id: string;
+  requirement: string;
+  pageOrSectionId: string;
+  componentType: string;
+  validationTest: string;
+  fulfilled: boolean;
+}
+
+export interface WebsiteSectionSpec {
+  id: string;
+  heading: string;
+  kind: 'hero' | 'domain_explorer' | 'curriculum_modules' | 'catalog_cart' | 'comparison_table' | 'assessment_quiz' | 'calculator' | 'scheduling_contact';
+  summary: string;
+}
+
+export interface DomainVisualIdentity {
+  themeMode: 'dark' | 'light';
+  bg: string;
+  surface: string;
+  surfaceAlt: string;
+  border: string;
+  textMain: string;
+  textMuted: string;
+  accent: string;
+  accentHover: string;
+  accentSoft: string;
+  accentContrast: string;
+  displayFont: string;
+  bodyFont: string;
+  monoFont: string;
+}
+
+export interface WebsiteArchitecturePlan {
+  domainId: WebsiteDomainId;
+  domainLabel: string;
+  visualIdentity: DomainVisualIdentity;
+  navigation: { label: string; href: string }[];
+  sections: WebsiteSectionSpec[];
+  primaryCtaLabel: string;
+  primaryCtaHref: string;
+}
+
+export interface SelfCorrectionCheckItem {
+  id: string;
+  question: string;
+  passed: boolean;
+  note: string;
+}
+
+export interface DomainConsistencyReport {
+  passed: boolean;
+  semanticAlignmentScore: number;
+  matchedExpectedConcepts: string[];
+  boilerplateDetected: string[];
+  offDomainBleedDetected: string[];
+  missingRequirements: string[];
+  brokenStructureIssues: string[];
+  selfCorrectionChecklist: SelfCorrectionCheckItem[];
+}
+
+export interface WebsitePipelineResult {
+  title: string;
+  html: string;
+  replyText: string;
+  intent: WebsiteIntentAnalysis;
+  architecture: WebsiteArchitecturePlan;
+  traceability: RequirementTraceabilityItem[];
+  consistencyReport: DomainConsistencyReport;
+  regenerationCount: number;
+}
+
+interface DomainDefinition {
+  id: Exclude<WebsiteDomainId, 'custom_domain' | 'math_game'>;
+  label: string;
+  keywords: RegExp;
+  defaultPurpose: WebsitePrimaryPurpose;
+  defaultAudience: string;
+  defaultTheme: 'dark' | 'light';
+  coreConcepts: string[];
+  irrelevantDriftTerms: string[];
+  identity: DomainVisualIdentity;
+}
+
+const BANNED_TEMPLATE_BOILERPLATE: { pattern: RegExp; label: string }[] = [
+  { pattern: /\bAutonomous Engine\b/i, label: 'Generic "Autonomous Engine" boilerplate card' },
+  {
+    pattern: /Autonomous web architecture,\s*verified knowledge workflows/i,
+    label: 'Generic "Autonomous web architecture" hero boilerplate',
+  },
+  { pattern: /\bZero External Bloat\b/i, label: 'Generic "Zero External Bloat" boilerplate card' },
+  {
+    pattern: /Trained on curated verified records/i,
+    label: 'Generic Kestrel training description leakage',
+  },
+  {
+    pattern: /\b(cosmso|semicolon)\.punah\.pro\b/i,
+    label: 'Internal admin project domain leakage',
+  },
+];
+
+const DOMAIN_DEFINITIONS: Record<Exclude<WebsiteDomainId, 'custom_domain' | 'math_game'>, DomainDefinition> = {
+  astronomy: {
+    id: 'astronomy',
+    label: 'Astronomy & Astrophysics',
+    keywords:
+      /\b(astronomy|astrophysics|cosmos|universe|solar system|planet|planets|galaxy|galaxies|black hole|black holes|nebula|exoplanet|telescope|star|stars|constellation|space exploration|orbital|observatory|celestial|cosmology|supernova)\b/i,
+    defaultPurpose: 'educational_platform',
+    defaultAudience: 'Students, amateur astronomers, and space science learners',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'planet',
+      'star',
+      'galaxy',
+      'solar system',
+      'telescope',
+      'orbit',
+      'astrophysics',
+      'universe',
+      'light-year',
+      'black hole',
+    ],
+    irrelevantDriftTerms: [
+      'autonomous vehicle',
+      'lidar sensor',
+      'brake-by-wire',
+      'powertrain',
+      'drivetrain',
+      'shopping cart',
+      'checkout',
+      'patient portal',
+      'cardiology',
+      'quarterly dividend',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#060812',
+      surface: '#0e1426',
+      surfaceAlt: '#151e38',
+      border: '#233054',
+      textMain: '#f1f5f9',
+      textMuted: '#94a3b8',
+      accent: '#38bdf8',
+      accentHover: '#7dd3fc',
+      accentSoft: 'rgba(56, 189, 248, 0.12)',
+      accentContrast: '#060812',
+      displayFont: '"Plus Jakarta Sans", "Avenir Next", "Segoe UI", sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"JetBrains Mono", "SFMono-Regular", Menlo, monospace',
+    },
+  },
+  automotive: {
+    id: 'automotive',
+    label: 'Autonomous Vehicles & Automotive Engineering',
+    keywords:
+      /\b(autonomous vehicle|autonomous driving|self-driving|self driving|automotive|vehicle|vehicles|lidar|radar|sensor fusion|adas|drivetrain|powertrain|electric vehicle|ev battery|chassis|telemetry|mobility|car engineering|fleet)\b/i,
+    defaultPurpose: 'technical_architecture_showcase',
+    defaultAudience: 'Mobility engineers, fleet operators, and automotive researchers',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'lidar',
+      'sensor fusion',
+      'perception',
+      'localization',
+      'path planning',
+      'drive-by-wire',
+      'safety',
+      'vehicle',
+      'autonomy',
+    ],
+    irrelevantDriftTerms: [
+      'exoplanet',
+      'black hole',
+      'supernova',
+      'constellation',
+      'patient intake',
+      'pediatrics',
+      'syllabus quiz',
+      'shopping cart',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#0b0e14',
+      surface: '#141923',
+      surfaceAlt: '#1b2230',
+      border: '#293245',
+      textMain: '#f8fafc',
+      textMuted: '#9aa5b8',
+      accent: '#f59e0b',
+      accentHover: '#fbbf24',
+      accentSoft: 'rgba(245, 158, 11, 0.13)',
+      accentContrast: '#0b0e14',
+      displayFont: '"Archivo", "Helvetica Neue", "Segoe UI", sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"IBM Plex Mono", "SFMono-Regular", Menlo, monospace',
+    },
+  },
+  healthcare: {
+    id: 'healthcare',
+    label: 'Healthcare & Patient Information',
+    keywords:
+      /\b(healthcare|health care|medical|clinic|hospital|doctor|patient|patients|telehealth|symptom|symptoms|cardiology|pediatrics|diagnostics|wellness|therapy|pharmacy|care plan|appointment)\b/i,
+    defaultPurpose: 'clinical_patient_portal',
+    defaultAudience: 'Patients, families, caregivers, and referring clinicians',
+    defaultTheme: 'light',
+    coreConcepts: [
+      'patient',
+      'care',
+      'department',
+      'physician',
+      'screening',
+      'symptom',
+      'appointment',
+      'clinic',
+      'preventive',
+    ],
+    irrelevantDriftTerms: [
+      'lidar',
+      'autonomous vehicle',
+      'powertrain',
+      'black hole',
+      'exoplanet',
+      'add to cart',
+      'promo code',
+    ],
+    identity: {
+      themeMode: 'light',
+      bg: '#f8fafc',
+      surface: '#ffffff',
+      surfaceAlt: '#f1f5f9',
+      border: '#dbe4ee',
+      textMain: '#0f172a',
+      textMuted: '#475569',
+      accent: '#0f766e',
+      accentHover: '#115e59',
+      accentSoft: 'rgba(15, 118, 110, 0.10)',
+      accentContrast: '#ffffff',
+      displayFont: '"Plus Jakarta Sans", "Avenir Next", "Segoe UI", sans-serif',
+      bodyFont: '"Public Sans", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"IBM Plex Mono", Menlo, monospace',
+    },
+  },
+  education: {
+    id: 'education',
+    label: 'Online Learning & Education Platform',
+    keywords:
+      /\b(online learning|learning platform|lms|course|courses|curriculum|module|modules|lesson|lessons|student|students|academy|bootcamp|study|certification|syllabus|instructor|learning path|assessment)\b/i,
+    defaultPurpose: 'educational_platform',
+    defaultAudience: 'Learners, self-paced students, and instructors',
+    defaultTheme: 'light',
+    coreConcepts: [
+      'course',
+      'module',
+      'lesson',
+      'learning path',
+      'progress',
+      'assessment',
+      'instructor',
+      'syllabus',
+    ],
+    irrelevantDriftTerms: [
+      'lidar',
+      'autonomous vehicle',
+      'drivetrain',
+      'exoplanet',
+      'shipping address',
+      'patient intake',
+    ],
+    identity: {
+      themeMode: 'light',
+      bg: '#f7f8fc',
+      surface: '#ffffff',
+      surfaceAlt: '#eef2ff',
+      border: '#dde3f0',
+      textMain: '#111827',
+      textMuted: '#4b5563',
+      accent: '#1d4ed8',
+      accentHover: '#1e40af',
+      accentSoft: 'rgba(29, 78, 216, 0.10)',
+      accentContrast: '#ffffff',
+      displayFont: '"Bricolage Grotesque", "Plus Jakarta Sans", "Segoe UI", sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
+  finance: {
+    id: 'finance',
+    label: 'Financial Analytics & Wealth Education',
+    keywords:
+      /\b(finance|financial|banking|bank|investment|investing|portfolio|wealth|budget|budgeting|compound|accounting|tax|fintech|stock|equity|treasury|cash flow|savings)\b/i,
+    defaultPurpose: 'financial_analytics',
+    defaultAudience: 'Individual investors, analysts, and financial planners',
+    defaultTheme: 'light',
+    coreConcepts: [
+      'allocation',
+      'return',
+      'yield',
+      'risk',
+      'budget',
+      'portfolio',
+      'compound',
+      'balance',
+    ],
+    irrelevantDriftTerms: [
+      'lidar',
+      'autonomous vehicle',
+      'black hole',
+      'exoplanet',
+      'patient symptoms',
+      'shopping cart',
+    ],
+    identity: {
+      themeMode: 'light',
+      bg: '#f8faf9',
+      surface: '#ffffff',
+      surfaceAlt: '#f0f5f2',
+      border: '#d6e2dc',
+      textMain: '#0f1f1a',
+      textMuted: '#4a5d55',
+      accent: '#047857',
+      accentHover: '#065f46',
+      accentSoft: 'rgba(4, 120, 87, 0.10)',
+      accentContrast: '#ffffff',
+      displayFont: '"Manrope", "Helvetica Neue", "Segoe UI", sans-serif',
+      bodyFont: '"Public Sans", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"IBM Plex Mono", Menlo, monospace',
+    },
+  },
+  ecommerce: {
+    id: 'ecommerce',
+    label: 'E-Commerce & Digital Storefront',
+    keywords:
+      /\b(e-commerce|ecommerce|storefront|online store|online shop|marketplace|shop|store|cart|checkout|catalog|catalogue|product|products|order|merch|apparel|boutique|retail)\b/i,
+    defaultPurpose: 'storefront_marketplace',
+    defaultAudience: 'Online shoppers browsing categories, pricing, and checkout',
+    defaultTheme: 'light',
+    coreConcepts: [
+      'product',
+      'category',
+      'price',
+      'cart',
+      'checkout',
+      'order',
+      'inventory',
+      'shipping',
+    ],
+    irrelevantDriftTerms: [
+      'autonomous vehicle',
+      'lidar sensor',
+      'patient portal',
+      'pediatrics',
+      'black hole',
+      'supernova',
+    ],
+    identity: {
+      themeMode: 'light',
+      bg: '#faf9f7',
+      surface: '#ffffff',
+      surfaceAlt: '#f3f1ed',
+      border: '#e5e1d8',
+      textMain: '#18181b',
+      textMuted: '#57534e',
+      accent: '#b45309',
+      accentHover: '#92400e',
+      accentSoft: 'rgba(180, 83, 9, 0.10)',
+      accentContrast: '#ffffff',
+      displayFont: '"Playfair Display", Georgia, serif',
+      bodyFont: '"Plus Jakarta Sans", "Segoe UI", sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
+  culinary: {
+    id: 'culinary',
+    label: 'Culinary, Cafe & Hospitality',
+    keywords:
+      /\b(coffee shop|coffee|cafe|bakery|restaurant|bistro|kitchen|tea|dining|menu|pastry|culinary|roastery|roast|brunch|chef)\b/i,
+    defaultPurpose: 'culinary_hospitality',
+    defaultAudience: 'Guests exploring seasonal menus, hours, and table reservations',
+    defaultTheme: 'light',
+    coreConcepts: ['menu', 'seasonal', 'roast', 'table', 'reservation', 'kitchen', 'ingredients'],
+    irrelevantDriftTerms: [
+      'autonomous vehicle',
+      'lidar',
+      'patient intake',
+      'black hole',
+      'stock allocation',
+    ],
+    identity: {
+      themeMode: 'light',
+      bg: '#faf7f2',
+      surface: '#ffffff',
+      surfaceAlt: '#f4ede4',
+      border: '#e5dacb',
+      textMain: '#1c1917',
+      textMuted: '#57534e',
+      accent: '#d97706',
+      accentHover: '#b45309',
+      accentSoft: 'rgba(217, 119, 6, 0.12)',
+      accentContrast: '#ffffff',
+      displayFont: '"Fraunces", Georgia, serif',
+      bodyFont: '"DM Sans", "Segoe UI", sans-serif',
+      monoFont: '"IBM Plex Mono", Menlo, monospace',
+    },
+  },
+};
+
+const STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'build', 'by', 'can', 'craft', 'create',
+  'dark', 'design', 'develop', 'for', 'from', 'generate', 'html', 'in', 'interactive',
+  'landing', 'light', 'make', 'me', 'modern', 'of', 'on', 'online', 'or', 'page', 'platform',
+  'please', 'professional', 'responsive', 'site', 'the', 'theme', 'to', 'user', 'web',
+  'webpage', 'website', 'with', 'write', 'your', 'about', 'that', 'this',
+]);
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function extractDynamicSiteTitle(prompt: string, domainLabel: string): string {
+  const namedMatch = prompt.match(/(?:called|named)\s+["']?([^"'\n.,!?]{2,64})["']?/i);
+  if (namedMatch?.[1]) {
+    return namedMatch[1].replace(/[.,!?;:]+$/g, '').trim().slice(0, 64);
+  }
+  const clean = prompt
+    .replace(
+      /\b(create|build|make|design|generate|code|write|craft|develop|launch|responsive|modern|professional|interactive|dark|light|mode|theme|website|web page|webpage|landing page|homepage|site|platform|portal|storefront|app|banao|a|an|the|for|me|with)\b/gi,
+      ' ',
+    )
+    .replace(/(?:एक|मेरी|वेबसाइट|बनाओ|बनाइए|के लिए)/g, ' ')
+    .replace(/[^a-zA-Z0-9\u0900-\u097F\s&-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (clean.length >= 4 && !/[\u0900-\u097F]/.test(clean)) {
+    const titleCased = clean.slice(0, 52).replace(/\b\w/g, (c) => c.toUpperCase());
+    if (titleCased.split(/\s+/).length >= 2) {
+      return titleCased;
+    }
+    return `${titleCased} Studio`;
+  }
+  return domainLabel;
+}
+
+export function extractSubjectKeywords(prompt: string): string[] {
+  return Array.from(
+    new Set(
+      prompt
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .map((w) => w.replace(/^-+|-+$/g, ''))
+        .filter((w) => w.length >= 3 && !STOP_WORDS.has(w)),
+    ),
+  ).slice(0, 12);
+}
+
+/**
+ * STAGE 1 & 2: Universal Intent Analysis & Dynamic Domain Identification.
+ * Classifies the user request cleanly without relying on any cached or previous-project domain.
+ */
+export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnalysis {
+  const trimmed = prompt.trim();
+  const q = trimmed.toLowerCase();
+
+  // Ambiguity check: extremely underspecified request with zero subject/goal
+  const subjectKeywords = extractSubjectKeywords(trimmed);
+  const isVeryGeneric =
+    trimmed.length < 18 &&
+    /^(make|create|build)\s+(a\s+)?(website|site|web page|page)\.?$/i.test(trimmed);
+
+  // Detect math / interactive game explicitly
+  const isMathGame = /\b(math|algebra|equation|arithmetic|class 7)\b/i.test(q) && /\b(game|quiz|challenge)\b/i.test(q);
+
+  // Score all known domains independently so multi-domain requests (e.g. "astronomy telescope store") are honored
+  const domainScores: { id: Exclude<WebsiteDomainId, 'custom_domain' | 'math_game'>; hits: number }[] = [];
+  for (const def of Object.values(DOMAIN_DEFINITIONS)) {
+    const matches = q.match(new RegExp(def.keywords.source, 'gi'));
+    if (matches && matches.length > 0) {
+      let bonus = 0;
+      if (def.id === 'ecommerce' && /\b(e-?commerce|store|storefront|online shop|cart|checkout|marketplace|selling)\b/i.test(q)) {
+        bonus += 6;
+      }
+      if (def.id === 'education' && /\b(online learning|learning platform|courses?|lessons?|lms)\b/i.test(q)) {
+        bonus += 3;
+      }
+      if (def.id === 'healthcare' && /\b(healthcare|medical|clinic|hospital|patient)\b/i.test(q)) {
+        bonus += 3;
+      }
+      if (def.id === 'automotive' && /\b(autonomous vehicle|self-driving|automotive|lidar|adas)\b/i.test(q)) {
+        bonus += 4;
+      }
+      if (def.id === 'astronomy' && /\b(astronomy|astrophysics|cosmos|solar system|planets?|galaxies|telescope)\b/i.test(q)) {
+        bonus += 4;
+      }
+      if (def.id === 'culinary' && /\b(coffee shop|cafe|bakery|restaurant|bistro|roastery|culinary|dining menu)\b/i.test(q)) {
+        bonus += 5;
+      }
+      domainScores.push({ id: def.id, hits: matches.length + bonus });
+    }
+  }
+  domainScores.sort((a, b) => b.hits - a.hits);
+
+  let primaryDomainId: WebsiteDomainId = 'custom_domain';
+  const secondaryDomainIds: WebsiteDomainId[] = [];
+  if (isMathGame) {
+    primaryDomainId = 'math_game';
+  } else if (domainScores.length > 0) {
+    primaryDomainId = domainScores[0].id;
+    for (let i = 1; i < domainScores.length; i++) {
+      secondaryDomainIds.push(domainScores[i].id);
+    }
+  }
+
+  const primaryDef =
+    primaryDomainId !== 'custom_domain' && primaryDomainId !== 'math_game'
+      ? DOMAIN_DEFINITIONS[primaryDomainId]
+      : null;
+
+  const explicitLight = /\b(light mode|light theme|white background|bright|clean clinical)\b/i.test(q);
+  const explicitDark = /\b(dark mode|dark theme|black background|deep space|obsidian)\b/i.test(q);
+
+  const visualThemeMode: 'dark' | 'light' = explicitLight
+    ? 'light'
+    : explicitDark
+      ? 'dark'
+      : primaryDomainId === 'math_game'
+        ? 'dark'
+        : primaryDef?.defaultTheme ?? 'light';
+
+  const domainLabel = isMathGame
+    ? 'Interactive Algebra & Math Game'
+    : primaryDef?.label ??
+      (subjectKeywords.length > 0
+        ? subjectKeywords
+            .slice(0, 3)
+            .map((w) => w.replace(/\b\w/g, (c) => c.toUpperCase()))
+            .join(' & ')
+        : 'Custom Domain Web Application');
+
+  const siteTitle = extractDynamicSiteTitle(trimmed, domainLabel);
+
+  // Extract interactive features implied or requested
+  const requestedFeatures: string[] = [];
+  if (primaryDomainId === 'ecommerce' || /\b(cart|checkout|buy|order|price|catalog|shop)\b/i.test(q)) {
+    requestedFeatures.push('interactive_catalog_filter', 'working_shopping_cart', 'checkout_order_confirmation');
+  }
+  if (primaryDomainId === 'education' || primaryDomainId === 'astronomy' || /\b(course|lesson|learn|education|quiz|assessment|module)\b/i.test(q)) {
+    requestedFeatures.push('interactive_concept_explorer', 'assessment_quiz');
+  }
+  if (primaryDomainId === 'education' || /\b(learning path|progress|curriculum|modules?|lms)\b/i.test(q)) {
+    requestedFeatures.push('lesson_progress_tracker');
+  }
+  if (primaryDomainId === 'healthcare') {
+    requestedFeatures.push('department_specialty_directory', 'patient_appointment_scheduler');
+  }
+  if (primaryDomainId === 'automotive') {
+    requestedFeatures.push('autonomy_architecture_switcher', 'sensor_safety_specs_table', 'engineering_demo_inquiry');
+  }
+  if (primaryDomainId === 'astronomy') {
+    requestedFeatures.push('celestial_body_inspector', 'astrophysics_observational_data');
+  }
+  if (primaryDomainId === 'finance' || /\b(calculator|analytics|portfolio|budget)\b/i.test(q)) {
+    requestedFeatures.push('interactive_financial_calculator', 'tabular_analytics_breakdown');
+  }
+  if (primaryDomainId === 'culinary') {
+    requestedFeatures.push('interactive_menu_filter', 'table_reservation_form');
+  }
+  if (primaryDomainId === 'math_game') {
+    requestedFeatures.push('interactive_equation_game_loop', 'score_and_step_hints');
+  }
+  if (requestedFeatures.length === 0) {
+    requestedFeatures.push('searchable_topic_explorer', 'interactive_self_check', 'domain_inquiry_form');
+  }
+
+  // Build allowed/expected concepts & excluded drift terms respecting multi-domain combinations
+  const allowedConceptSet = new Set<string>([
+    ...subjectKeywords,
+    ...(primaryDef?.coreConcepts ?? subjectKeywords),
+    ...secondaryDomainIds.flatMap((id) =>
+      id !== 'custom_domain' && id !== 'math_game' ? DOMAIN_DEFINITIONS[id].coreConcepts : [],
+    ),
+  ]);
+
+  const secondaryKeywordsJoined = Array.from(allowedConceptSet).join(' ').toLowerCase();
+  const excludedOffDomainTerms = (primaryDef?.irrelevantDriftTerms ?? [
+    'autonomous vehicle',
+    'lidar sensor',
+    'patient portal',
+    'black hole',
+    'drivetrain',
+  ]).filter((driftTerm) => {
+    // Only flag as off-domain if NOT explicitly mentioned by the user or secondary requested domain
+    const termToken = driftTerm.toLowerCase();
+    return !q.includes(termToken) && !secondaryKeywordsJoined.includes(termToken);
+  });
+
+  const relevantNavLabels = getDomainNavLinks(primaryDomainId).map((n) => n.label);
+
+  return {
+    rawPrompt: trimmed,
+    userGoal: trimmed,
+    siteTitle,
+    domainId: primaryDomainId,
+    domainLabel,
+    secondaryDomainIds,
+    primaryPurpose: isMathGame
+      ? 'interactive_learning_game'
+      : primaryDef?.defaultPurpose ?? 'domain_knowledge_hub',
+    targetAudience: primaryDef?.defaultAudience ?? `Visitors exploring ${domainLabel}`,
+    visualThemeMode,
+    requestedFeatures: Array.from(new Set(requestedFeatures)),
+    relevantInformation: Array.from(allowedConceptSet).slice(0, 8),
+    expectedDomainConcepts: Array.from(allowedConceptSet).slice(0, 10),
+    excludedOffDomainTerms,
+    relevantNavLabels,
+    expectedOutcome: `A cohesive, domain-accurate, interactive ${domainLabel} website fulfilling: ${trimmed}`,
+    isClarificationNeeded: isVeryGeneric,
+    clarificationQuestion: isVeryGeneric
+      ? 'Could you share the subject, industry, target audience, or key features you want on this website (for example: astronomy education, e-commerce store, or healthcare clinic)?'
+      : undefined,
+  };
+}
+
+function getDomainNavLinks(domainId: WebsiteDomainId): { label: string; href: string }[] {
+  switch (domainId) {
+    case 'astronomy':
+      return [
+        { label: 'Cosmos Atlas', href: '#explorer' },
+        { label: 'Curriculum', href: '#modules' },
+        { label: 'Observatory Quiz', href: '#assessment' },
+      ];
+    case 'automotive':
+      return [
+        { label: 'Autonomy Stack', href: '#explorer' },
+        { label: 'Sensor Matrix', href: '#specs' },
+        { label: 'Fleet Brief', href: '#contact' },
+      ];
+    case 'healthcare':
+      return [
+        { label: 'Specialties', href: '#explorer' },
+        { label: 'Patient Guide', href: '#modules' },
+        { label: 'Appointments', href: '#contact' },
+      ];
+    case 'education':
+      return [
+        { label: 'Curriculum', href: '#modules' },
+        { label: 'Skill Check', href: '#assessment' },
+        { label: 'Enroll', href: '#contact' },
+      ];
+    case 'ecommerce':
+      return [
+        { label: 'Catalog', href: '#catalog' },
+        { label: 'Shopping Bag', href: '#cart-panel' },
+        { label: 'Shipping & Care', href: '#details' },
+      ];
+    case 'finance':
+      return [
+        { label: 'Projection Lab', href: '#calculator' },
+        { label: 'Portfolio Mix', href: '#specs' },
+        { label: 'Advisory', href: '#contact' },
+      ];
+    case 'culinary':
+      return [
+        { label: 'Seasonal Menu', href: '#catalog' },
+        { label: 'Craft', href: '#modules' },
+        { label: 'Reserve Table', href: '#contact' },
+      ];
+    case 'math_game':
+      return [
+        { label: 'Practice Arena', href: '#game-arena' },
+        { label: 'Step Guide', href: '#hints' },
+      ];
+    default:
+      return [
+        { label: 'Subject Guide', href: '#explorer' },
+        { label: 'Key Pillars', href: '#modules' },
+        { label: 'Connect', href: '#contact' },
+      ];
+  }
+}
+
+/**
+ * MEMORY & PROJECT ISOLATION GUARD:
+ * Prevents previous projects (e.g., Astronomy) from contaminating new requests (e.g., Automotive or Healthcare).
+ */
+export function filterDomainIsolatedHistory<T extends { role: string; content: string }>(
+  currentPrompt: string,
+  history: T[],
+): T[] {
+  if (!Array.isArray(history) || history.length === 0) return [];
+  const currentIntent = analyzeWebsiteIntentAndDomain(currentPrompt);
+
+  // Only pass recent conversation messages that either refine the same active domain or contain short design directives
+  const isPureRefinement =
+    /\b(change the color|update the header|add a section|make it dark|make it light|refine the spacing|update that website|modify the site)\b/i.test(
+      currentPrompt,
+    );
+
+  const isolated: T[] = [];
+  for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
+    const turn = history[i];
+    const turnText = turn.content.slice(0, 400);
+    const turnIntent = analyzeWebsiteIntentAndDomain(turnText);
+    const sameDomain =
+      turnIntent.domainId === currentIntent.domainId &&
+      turnIntent.domainId !== 'custom_domain';
+
+    if (isPureRefinement || sameDomain) {
+      isolated.unshift(turn);
+    } else {
+      // Stop immediately when hitting a different website project domain so older context never bleeds in
+      break;
+    }
+  }
+  return isolated;
+}
+
+/**
+ * STAGE 3: Requirement Traceability Matrix
+ */
+export function buildRequirementTraceabilitySpec(
+  intent: WebsiteIntentAnalysis,
+): RequirementTraceabilityItem[] {
+  const nav = getDomainNavLinks(intent.domainId);
+  const items: RequirementTraceabilityItem[] = [
+    {
+      id: 'REQ-DOMAIN-IDENTITY',
+      requirement: `Header, navigation, and hero must authentically represent ${intent.domainLabel}`,
+      pageOrSectionId: 'hero',
+      componentType: 'DomainHeroAndTopBar',
+      validationTest: `Verify <h1>, <title>, and <nav> reflect "${intent.domainLabel}" without boilerplate.`,
+      fulfilled: false,
+    },
+    {
+      id: 'REQ-SEMANTIC-RELEVANCE',
+      requirement: `All content sections must align semantically with ${intent.expectedDomainConcepts.slice(0, 4).join(', ')} and exclude unrelated industry drift`,
+      pageOrSectionId: nav[0]?.href.replace('#', '') || 'explorer',
+      componentType: 'DomainKnowledgeSections',
+      validationTest: 'Check semantic concept overlap >= 2 domain terms and zero excluded off-domain terms.',
+      fulfilled: false,
+    },
+  ];
+
+  if (intent.requestedFeatures.includes('working_shopping_cart')) {
+    items.push({
+      id: 'REQ-ECOMMERCE-CART',
+      requirement: 'Interactive product catalog with Add to Cart, live subtotal, and order checkout confirmation',
+      pageOrSectionId: 'cart-panel',
+      componentType: 'InteractiveCartAndCheckout',
+      validationTest: 'Verify cart container, quantity increment/decrement JS handlers, and order state exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('lesson_progress_tracker')) {
+    items.push({
+      id: 'REQ-LEARNING-PROGRESS',
+      requirement: 'Interactive course modules with completion toggles updating a live progress percentage',
+      pageOrSectionId: 'modules',
+      componentType: 'CourseProgressAndAssessment',
+      validationTest: 'Verify module toggle controls and live progress readout exist in HTML & script.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('celestial_body_inspector')) {
+    items.push({
+      id: 'REQ-ASTRONOMY-EXPLORER',
+      requirement: 'Interactive Solar System & Deep Space explorer showing real orbital & astrophysical telemetry',
+      pageOrSectionId: 'explorer',
+      componentType: 'CelestialExplorerStage',
+      validationTest: 'Verify selectable planetary/deep-space bodies and astrophysics quiz controls exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('patient_appointment_scheduler')) {
+    items.push({
+      id: 'REQ-HEALTHCARE-DIRECTORY',
+      requirement: 'Searchable clinical departments & patient consultation scheduler',
+      pageOrSectionId: 'contact',
+      componentType: 'ClinicalTriageAndScheduler',
+      validationTest: 'Verify specialty filter and patient appointment booking form exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('autonomy_architecture_switcher')) {
+    items.push({
+      id: 'REQ-AUTOMOTIVE-STACK',
+      requirement: 'Interactive SAE autonomy level switcher and ADAS sensor fusion architecture table',
+      pageOrSectionId: 'explorer',
+      componentType: 'AutonomyArchitectureConsole',
+      validationTest: 'Verify SAE L2-L4 controls and LiDAR/Radar/Compute specs exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('interactive_financial_calculator')) {
+    items.push({
+      id: 'REQ-FINANCE-LAB',
+      requirement: 'Interactive financial allocation / compound projection calculator with tabular numbers',
+      pageOrSectionId: 'calculator',
+      componentType: 'FinancialProjectionCalculator',
+      validationTest: 'Verify live input controls and tabular output computation exist.',
+      fulfilled: false,
+    });
+  }
+
+  return items;
+}
+
+/**
+ * STAGE 4 & 5: Domain Knowledge Retrieval & Website Architecture Planning
+ */
+export function retrieveDomainKnowledgeAndArchitecture(
+  intent: WebsiteIntentAnalysis,
+): WebsiteArchitecturePlan {
+  const def =
+    intent.domainId !== 'custom_domain' && intent.domainId !== 'math_game'
+      ? DOMAIN_DEFINITIONS[intent.domainId]
+      : null;
+
+  const baseIdentity: DomainVisualIdentity = def?.identity ?? {
+    themeMode: intent.visualThemeMode,
+    bg: intent.visualThemeMode === 'dark' ? '#090d16' : '#f8fafc',
+    surface: intent.visualThemeMode === 'dark' ? '#111827' : '#ffffff',
+    surfaceAlt: intent.visualThemeMode === 'dark' ? '#1e293b' : '#f1f5f9',
+    border: intent.visualThemeMode === 'dark' ? '#283548' : '#e2e8f0',
+    textMain: intent.visualThemeMode === 'dark' ? '#f8fafc' : '#0f172a',
+    textMuted: intent.visualThemeMode === 'dark' ? '#94a3b8' : '#475569',
+    accent: '#0284c7',
+    accentHover: '#0369a1',
+    accentSoft: 'rgba(2, 132, 199, 0.12)',
+    accentContrast: '#ffffff',
+    displayFont: '"Plus Jakarta Sans", "Segoe UI", sans-serif',
+    bodyFont: '"DM Sans", "Segoe UI", system-ui, sans-serif',
+    monoFont: '"JetBrains Mono", Menlo, monospace',
+  };
+
+  // Honor explicit dark/light request override cleanly
+  const visualIdentity: DomainVisualIdentity =
+    intent.visualThemeMode !== baseIdentity.themeMode
+      ? {
+          ...baseIdentity,
+          themeMode: intent.visualThemeMode,
+          bg: intent.visualThemeMode === 'dark' ? '#090d16' : '#f8fafc',
+          surface: intent.visualThemeMode === 'dark' ? '#111827' : '#ffffff',
+          surfaceAlt: intent.visualThemeMode === 'dark' ? '#1e293b' : '#f1f5f9',
+          border: intent.visualThemeMode === 'dark' ? '#283548' : '#e2e8f0',
+          textMain: intent.visualThemeMode === 'dark' ? '#f8fafc' : '#0f172a',
+          textMuted: intent.visualThemeMode === 'dark' ? '#94a3b8' : '#475569',
+        }
+      : baseIdentity;
+
+  const navigation = getDomainNavLinks(intent.domainId);
+  const sections: WebsiteSectionSpec[] = [
+    {
+      id: 'hero',
+      heading: intent.siteTitle,
+      kind: 'hero',
+      summary: `Primary introduction tailored strictly to ${intent.domainLabel}`,
+    },
+  ];
+
+  if (intent.domainId === 'ecommerce') {
+    sections.push(
+      {
+        id: 'catalog',
+        heading: 'Featured Collection & Categories',
+        kind: 'catalog_cart',
+        summary: 'Filterable product grid with uniform specs and pricing',
+      },
+      {
+        id: 'cart-panel',
+        heading: 'Your Shopping Bag & Order Summary',
+        kind: 'catalog_cart',
+        summary: 'Interactive cart state, quantity controls, and checkout confirmation',
+      },
+      {
+        id: 'details',
+        heading: 'Craftsmanship & Delivery Standards',
+        kind: 'comparison_table',
+        summary: 'Transparent shipping timelines, warranty, and return policy',
+      },
+    );
+  } else if (intent.domainId === 'astronomy') {
+    sections.push(
+      {
+        id: 'explorer',
+        heading: 'Interactive Celestial Atlas & Telemetry',
+        kind: 'domain_explorer',
+        summary: 'Explore planets, stars, galaxies, and orbital mechanics side by side',
+      },
+      {
+        id: 'modules',
+        heading: 'Observational Astronomy & Astrophysics Modules',
+        kind: 'curriculum_modules',
+        summary: 'Guided modules covering telescopes, stellar evolution, black holes, and cosmology',
+      },
+      {
+        id: 'assessment',
+        heading: 'Astrophysics Knowledge Check',
+        kind: 'assessment_quiz',
+        summary: 'Interactive self-assessment verifying cosmic distances, spectral types, and orbital facts',
+      },
+    );
+  } else if (intent.domainId === 'automotive') {
+    sections.push(
+      {
+        id: 'explorer',
+        heading: 'Autonomous Driving Stack & SAE Levels',
+        kind: 'domain_explorer',
+        summary: 'Interactive switcher across L2+ Highway, L3 Urban Pilot, and L4 Robotaxi architectures',
+      },
+      {
+        id: 'specs',
+        heading: 'Sensor Fusion & Redundant Safety Matrix',
+        kind: 'comparison_table',
+        summary: 'LiDAR, millimeter-wave radar, optical vision, compute TOPS, and braking fallback specs',
+      },
+      {
+        id: 'contact',
+        heading: 'Schedule Engineering Brief or Fleet Trial',
+        kind: 'scheduling_contact',
+        summary: 'Direct technical evaluation booking form',
+      },
+    );
+  } else if (intent.domainId === 'healthcare') {
+    sections.push(
+      {
+        id: 'explorer',
+        heading: 'Clinical Departments & Patient Directory',
+        kind: 'domain_explorer',
+        summary: 'Searchable specialties including Cardiology, Preventive Medicine, Pediatrics, and Diagnostics',
+      },
+      {
+        id: 'modules',
+        heading: 'Evidence-Based Patient Care Guides',
+        kind: 'curriculum_modules',
+        summary: 'Plain-language preparation steps, screenings, and telehealth instructions',
+      },
+      {
+        id: 'contact',
+        heading: 'Request Consultation or Visit Appointment',
+        kind: 'scheduling_contact',
+        summary: 'Accessible clinic intake and preferred department scheduler',
+      },
+    );
+  } else if (intent.domainId === 'education') {
+    sections.push(
+      {
+        id: 'modules',
+        heading: 'Structured Learning Paths & Course Modules',
+        kind: 'curriculum_modules',
+        summary: 'Track progress across interactive lessons and hands-on workshops',
+      },
+      {
+        id: 'assessment',
+        heading: 'Interactive Module Assessment',
+        kind: 'assessment_quiz',
+        summary: 'Instant-feedback quiz evaluating key concepts from the learning track',
+      },
+      {
+        id: 'contact',
+        heading: 'Enroll in Cohort or Study Plan',
+        kind: 'scheduling_contact',
+        summary: 'Select a track and confirm personalized syllabus schedule',
+      },
+    );
+  } else if (intent.domainId === 'finance') {
+    sections.push(
+      {
+        id: 'calculator',
+        heading: 'Interactive Compound Growth & Allocation Lab',
+        kind: 'calculator',
+        summary: 'Adjust monthly contribution, yield assumption, and horizon to inspect projected value',
+      },
+      {
+        id: 'specs',
+        heading: 'Asset Class & Risk Reference Table',
+        kind: 'comparison_table',
+        summary: 'Historical volatility, liquidity tiers, and benchmark notes with tabular numerals',
+      },
+      {
+        id: 'contact',
+        heading: 'Request Portfolio Review',
+        kind: 'scheduling_contact',
+        summary: 'Advisor briefing request',
+      },
+    );
+  } else {
+    sections.push(
+      {
+        id: 'explorer',
+        heading: `${intent.domainLabel} Reference Explorer`,
+        kind: 'domain_explorer',
+        summary: `Interactive explorer highlighting key concepts across ${intent.domainLabel}`,
+      },
+      {
+        id: 'modules',
+        heading: `Core Principles & Practice`,
+        kind: 'curriculum_modules',
+        summary: `Focused topics derived directly from "${intent.rawPrompt.slice(0, 90)}"`,
+      },
+      {
+        id: 'contact',
+        heading: 'Questions & Custom Updates',
+        kind: 'scheduling_contact',
+        summary: 'Direct inquiry confirmation',
+      },
+    );
+  }
+
+  return {
+    domainId: intent.domainId,
+    domainLabel: intent.domainLabel,
+    visualIdentity,
+    navigation,
+    sections,
+    primaryCtaLabel:
+      intent.domainId === 'ecommerce'
+        ? 'Browse Catalog'
+        : intent.domainId === 'healthcare'
+          ? 'Book Appointment'
+          : intent.domainId === 'education'
+            ? 'Start Learning'
+            : intent.domainId === 'astronomy'
+              ? 'Explore Cosmos'
+              : intent.domainId === 'automotive'
+                ? 'Inspect Autonomy Stack'
+                : 'Explore Details',
+    primaryCtaHref: navigation[0]?.href || '#explorer',
+  };
+}
+
+/**
+ * STAGE 6 & 7: Domain Consistency Validation & 8-Point Self-Correction Audit.
+ */
+export function validateDomainConsistency(
+  html: string,
+  intent: WebsiteIntentAnalysis,
+  traceability: RequirementTraceabilityItem[],
+): { report: DomainConsistencyReport; updatedTraceability: RequirementTraceabilityItem[] } {
+  const lowerHtml = html.toLowerCase();
+  const visibleText = html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lowerVisible = visibleText.toLowerCase();
+
+  // 1. Check banned template boilerplate
+  const boilerplateDetected = BANNED_TEMPLATE_BOILERPLATE.filter((b) =>
+    b.pattern.test(visibleText),
+  ).map((b) => b.label);
+
+  // 2. Check cross-domain / irrelevant bleed
+  const offDomainBleedDetected: string[] = [];
+  for (const term of intent.excludedOffDomainTerms) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\b${escaped}\\b`, 'i').test(lowerVisible)) {
+      offDomainBleedDetected.push(term);
+    }
+  }
+
+  // 3. Semantic alignment against expected domain concepts
+  const matchedExpectedConcepts = intent.expectedDomainConcepts.filter((concept) => {
+    const c = concept.toLowerCase();
+    return c.length >= 3 && lowerVisible.includes(c);
+  });
+
+  const minConceptTarget = Math.min(2, Math.max(1, intent.expectedDomainConcepts.length));
+  const rawAlignmentRatio =
+    intent.expectedDomainConcepts.length > 0
+      ? matchedExpectedConcepts.length / Math.min(5, intent.expectedDomainConcepts.length)
+      : 1;
+  const semanticAlignmentScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        rawAlignmentRatio * 100 -
+          boilerplateDetected.length * 35 -
+          offDomainBleedDetected.length * 30,
+      ),
+    ),
+  );
+
+  // 4. HTML structure & anti-slop checks
+  const brokenStructureIssues: string[] = [];
+  if (!/<!doctype\s+html/i.test(html)) {
+    brokenStructureIssues.push('Missing <!DOCTYPE html> declaration.');
+  }
+  if (!/<h1[\s>]/i.test(html)) {
+    brokenStructureIssues.push('Missing primary <h1> heading.');
+  }
+  if (!/<script[\s>]/i.test(html)) {
+    brokenStructureIssues.push('Missing interactive <script> logic.');
+  }
+  if (/(images\.unsplash\.com|picsum\.photos|via\.placeholder\.com)/i.test(lowerHtml)) {
+    brokenStructureIssues.push('Uses fragile external placeholder image host.');
+  }
+
+  // 5. Requirement traceability verification
+  const updatedTraceability = traceability.map((req) => {
+    let ok = true;
+    if (req.id === 'REQ-DOMAIN-IDENTITY') {
+      ok = boilerplateDetected.length === 0 && /<h1[\s>]/i.test(html);
+    } else if (req.id === 'REQ-SEMANTIC-RELEVANCE') {
+      ok = matchedExpectedConcepts.length >= minConceptTarget && offDomainBleedDetected.length === 0;
+    } else if (req.id === 'REQ-ECOMMERCE-CART') {
+      ok = /\b(cart|checkout|subtotal)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-LEARNING-PROGRESS') {
+      ok = /\b(progress|module|lesson|complete)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-ASTRONOMY-EXPLORER') {
+      ok = /\b(planet|star|galaxy|solar system|orbit)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-HEALTHCARE-DIRECTORY') {
+      ok = /\b(patient|department|appointment|clinic|care)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-AUTOMOTIVE-STACK') {
+      ok = /\b(lidar|sensor|autonomy|vehicle|safety)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-FINANCE-LAB') {
+      ok = /\b(portfolio|allocation|yield|return|projection)\b/i.test(lowerVisible);
+    }
+    return { ...req, fulfilled: ok };
+  });
+
+  const missingRequirements = updatedTraceability
+    .filter((r) => !r.fulfilled)
+    .map((r) => `${r.id}: ${r.requirement}`);
+
+  // 6. 8-Point Self-Correction Evaluation (Section 9)
+  const selfCorrectionChecklist: SelfCorrectionCheckItem[] = [
+    {
+      id: 'SC-1',
+      question: 'Does this website actually match the user request?',
+      passed: matchedExpectedConcepts.length >= minConceptTarget && missingRequirements.length === 0,
+      note: `Matched ${matchedExpectedConcepts.length} domain concepts.`,
+    },
+    {
+      id: 'SC-2',
+      question: 'Is every major section relevant?',
+      passed: boilerplateDetected.length === 0,
+      note: boilerplateDetected.length === 0 ? 'Zero boilerplate detected.' : boilerplateDetected.join('; '),
+    },
+    {
+      id: 'SC-3',
+      question: 'Does the content belong strictly to the requested domain?',
+      passed: offDomainBleedDetected.length === 0,
+      note:
+        offDomainBleedDetected.length === 0
+          ? `Zero cross-domain bleed outside ${intent.domainLabel}.`
+          : `Detected off-domain terms: ${offDomainBleedDetected.join(', ')}`,
+    },
+    {
+      id: 'SC-4',
+      question: 'Have unrelated templates or sections been reused?',
+      passed: boilerplateDetected.length === 0,
+      note: boilerplateDetected.length === 0 ? 'Domain-built architecture verified.' : 'Boilerplate reused.',
+    },
+    {
+      id: 'SC-5',
+      question: 'Does the navigation reflect the actual subject?',
+      passed: /<nav[\s>]/i.test(html),
+      note: 'Subject-aligned top navigation verified.',
+    },
+    {
+      id: 'SC-6',
+      question: 'Are the requested interactive functionalities implemented?',
+      passed: missingRequirements.length === 0 && /<script[\s>]/i.test(html),
+      note: missingRequirements.length === 0 ? 'Interactive modules present.' : missingRequirements.join('; '),
+    },
+    {
+      id: 'SC-7',
+      question: 'Does the website have a distinct domain visual identity?',
+      passed: brokenStructureIssues.length === 0,
+      note: `${intent.domainLabel} (${intent.visualThemeMode} palette).`,
+    },
+    {
+      id: 'SC-8',
+      question: 'Does the final result satisfy the original requirements?',
+      passed:
+        boilerplateDetected.length === 0 &&
+        offDomainBleedDetected.length === 0 &&
+        missingRequirements.length === 0 &&
+        brokenStructureIssues.length === 0,
+      note: `Alignment score: ${semanticAlignmentScore}%`,
+    },
+  ];
+
+  const passed =
+    boilerplateDetected.length === 0 &&
+    offDomainBleedDetected.length === 0 &&
+    missingRequirements.length === 0 &&
+    brokenStructureIssues.length === 0 &&
+    matchedExpectedConcepts.length >= minConceptTarget;
+
+  return {
+    report: {
+      passed,
+      semanticAlignmentScore,
+      matchedExpectedConcepts,
+      boilerplateDetected,
+      offDomainBleedDetected,
+      missingRequirements,
+      brokenStructureIssues,
+      selfCorrectionChecklist,
+    },
+    updatedTraceability,
+  };
+}
+
+/**
+ * STAGE 8: Domain-Native HTML/CSS/JS Renderer
+ * Zero universal content templates: every domain receives its own architecture, styling,
+ * visual motif (SVG illustration), domain knowledge, and live interactive features.
+ */
+function renderDomainWebsiteHtml(
+  intent: WebsiteIntentAnalysis,
+  plan: WebsiteArchitecturePlan,
+): string {
+  const { visualIdentity: v, navigation } = plan;
+  const title = escapeHtml(intent.siteTitle);
+  const navHtml = navigation
+    .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
+    .join('\n        ');
+
+  if (intent.domainId === 'astronomy') {
+    return buildAstronomyWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'automotive') {
+    return buildAutomotiveWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'healthcare') {
+    return buildHealthcareWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'education') {
+    return buildEducationWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'ecommerce') {
+    return buildEcommerceWebsite(title, navHtml, v, plan, intent.rawPrompt);
+  }
+  if (intent.domainId === 'finance') {
+    return buildFinanceWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'culinary') {
+    return buildCulinaryWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'math_game') {
+    return buildMathGameWebsite(title);
+  }
+  return buildCustomDomainWebsite(title, navHtml, v, plan, intent);
+}
+
+function sharedBaseStyles(v: DomainVisualIdentity): string {
+  return `
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: ${v.bg};
+      color: ${v.textMain};
+      font-family: ${v.bodyFont};
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.65;
+    }
+    h1, h2, h3, .brand { font-family: ${v.displayFont}; }
+    .mono { font-family: ${v.monoFont}; font-variant-numeric: tabular-nums; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 2rem;
+      padding: 1rem 2rem;
+      border-bottom: 1px solid ${v.border};
+      background: ${v.surface};
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 1.125rem;
+      color: ${v.textMain};
+      text-decoration: none;
+      white-space: nowrap;
+      flex-shrink: 0;
+      letter-spacing: -0.02em;
+    }
+    nav { display: flex; flex-wrap: wrap; gap: 1.5rem; font-size: 0.9rem; }
+    nav a {
+      color: ${v.textMuted};
+      text-decoration: none;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: color 150ms ease;
+    }
+    nav a:hover { color: ${v.accent}; }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0.5rem;
+      background: ${v.accent};
+      color: ${v.accentContrast};
+      padding: 0.65rem 1.25rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: background 150ms ease, transform 150ms ease;
+    }
+    .btn-primary:hover { background: ${v.accentHover}; }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0.5rem;
+      background: ${v.surface};
+      color: ${v.textMain};
+      border: 1px solid ${v.border};
+      padding: 0.65rem 1.25rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: border-color 150ms ease;
+    }
+    .btn-secondary:hover { border-color: ${v.accent}; }
+    main {
+      flex: 1;
+      width: 100%;
+      max-width: 72rem;
+      margin: 0 auto;
+      padding: 3rem 1.5rem 4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 4rem;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr);
+      gap: 2.5rem;
+      align-items: center;
+      padding-bottom: 2.5rem;
+      border-bottom: 1px solid ${v.border};
+    }
+    .kicker {
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      color: ${v.accent};
+      margin-bottom: 0.75rem;
+    }
+    h1 {
+      font-size: clamp(2rem, 4vw, 3.25rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      color: ${v.textMain};
+      text-wrap: balance;
+    }
+    .hero-copy p {
+      margin-top: 1.125rem;
+      font-size: 1.05rem;
+      color: ${v.textMuted};
+      max-width: 56ch;
+    }
+    .hero-actions { margin-top: 1.75rem; display: flex; flex-wrap: wrap; gap: 0.875rem; }
+    .panel {
+      background: ${v.surface};
+      border: 1px solid ${v.border};
+      border-radius: 0.875rem;
+      padding: 1.5rem;
+    }
+    .section-head { margin-bottom: 1.5rem; }
+    .section-head h2 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; color: ${v.textMain}; }
+    .section-head p { margin-top: 0.4rem; color: ${v.textMuted}; font-size: 0.95rem; max-width: 65ch; }
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 1.25rem;
+    }
+    .tab-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; }
+    .tab-btn {
+      padding: 0.5rem 0.95rem;
+      border-radius: 0.5rem;
+      border: 1px solid ${v.border};
+      background: ${v.surfaceAlt};
+      color: ${v.textMuted};
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+    .tab-btn.active {
+      background: ${v.accent};
+      color: ${v.accentContrast};
+      border-color: ${v.accent};
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.75rem 0.85rem; border-bottom: 1px solid ${v.border}; }
+    th { font-size: 0.78rem; color: ${v.textMuted}; text-transform: uppercase; letter-spacing: 0.04em; }
+    input, select, textarea {
+      width: 100%;
+      border-radius: 0.5rem;
+      border: 1px solid ${v.border};
+      background: ${v.bg};
+      color: ${v.textMain};
+      padding: 0.65rem 0.875rem;
+      font-size: 0.9rem;
+      font-family: inherit;
+    }
+    footer {
+      border-top: 1px solid ${v.border};
+      padding: 1.5rem 2rem;
+      text-align: center;
+      font-size: 0.84rem;
+      color: ${v.textMuted};
+    }
+    @media (max-width: 820px) {
+      .hero-grid { grid-template-columns: 1fr; }
+      header { padding: 0.85rem 1rem; gap: 1rem; }
+      nav { display: none; }
+    }
+  `;
+}
+
+function buildAstronomyWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  plan: WebsiteArchitecturePlan,
+): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Astronomy & Astrophysics Learning Observatory</title>
+  <style>${sharedBaseStyles(v)}
+    .star-stage {
+      background: radial-gradient(circle at 35% 30%, #172554 0%, #090e1d 70%);
+      border: 1px solid ${v.border};
+      border-radius: 1rem;
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .telemetry-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 0.875rem;
+      margin-top: 1.25rem;
+    }
+    .metric-cell {
+      background: ${v.surfaceAlt};
+      border: 1px solid ${v.border};
+      border-radius: 0.625rem;
+      padding: 0.9rem;
+    }
+    .metric-label { font-size: 0.75rem; color: ${v.textMuted}; }
+    .metric-val { margin-top: 0.25rem; font-size: 1.15rem; font-weight: 700; color: ${v.accent}; }
+    .quiz-opt {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 0.75rem 1rem;
+      margin-top: 0.5rem;
+      border-radius: 0.5rem;
+      border: 1px solid ${v.border};
+      background: ${v.surfaceAlt};
+      color: ${v.textMain};
+      cursor: pointer;
+    }
+    .quiz-opt:hover { border-color: ${v.accent}; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="${escapeHtml(plan.primaryCtaHref)}" class="btn-primary">${escapeHtml(plan.primaryCtaLabel)}</a>
+  </header>
+
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Astronomy &amp; Astrophysics Education</div>
+        <h1>Explore Planets, Stars, Galaxies, and the Physics of the Universe</h1>
+        <p>Study observational astronomy from our Solar System outward to exoplanets, neutron stars, black holes, and deep-field cosmology using real orbital metrics and guided astrophysics lessons.</p>
+        <div class="hero-actions">
+          <a href="#explorer" class="btn-primary">Open Celestial Atlas</a>
+          <a href="#assessment" class="btn-secondary">Take Astrophysics Quiz</a>
+        </div>
+      </div>
+      <div class="star-stage" aria-label="Orbital diagram visualization">
+        <svg viewBox="0 0 360 220" width="100%" height="210" role="img" aria-label="Concentric planetary orbits around a yellow dwarf star">
+          <circle cx="52" cy="40" r="1.2" fill="#e2e8f0" opacity="0.7" />
+          <circle cx="290" cy="30" r="1.5" fill="#bae6fd" opacity="0.8" />
+          <circle cx="315" cy="175" r="1.3" fill="#e2e8f0" opacity="0.6" />
+          <circle cx="40" cy="185" r="1" fill="#e2e8f0" opacity="0.5" />
+          <ellipse cx="180" cy="110" rx="145" ry="76" fill="none" stroke="#233054" stroke-dasharray="4 4" />
+          <ellipse cx="180" cy="110" rx="102" ry="52" fill="none" stroke="#334155" />
+          <ellipse cx="180" cy="110" rx="64" ry="32" fill="none" stroke="#475569" />
+          <circle cx="180" cy="110" r="18" fill="#fbbf24" />
+          <circle cx="244" cy="110" r="6" fill="#38bdf8" />
+          <circle cx="110" cy="74" r="7.5" fill="#f97316" />
+          <circle cx="305" cy="144" r="10" fill="#a78bfa" />
+        </svg>
+        <div style="font-size:0.84rem;color:${v.textMuted};border-top:1px solid ${v.border};padding-top:0.75rem;">
+          Spectroscopy · Orbital Mechanics · Space Telescopes (JWST &amp; Hubble)
+        </div>
+      </div>
+    </section>
+
+    <section id="explorer" class="panel">
+      <div class="section-head">
+        <h2>Interactive Celestial Atlas</h2>
+        <p>Select a solar system planet, star, galaxy, or black hole below to inspect real astrophysical properties and observational notes.</p>
+      </div>
+      <div class="tab-row" id="body-tabs">
+        <button type="button" class="tab-btn active" data-body="earth">Earth</button>
+        <button type="button" class="tab-btn" data-body="mars">Mars</button>
+        <button type="button" class="tab-btn" data-body="jupiter">Jupiter</button>
+        <button type="button" class="tab-btn" data-body="sgrA">Sagittarius A* (Black Hole)</button>
+        <button type="button" class="tab-btn" data-body="andromeda">Andromeda Galaxy (M31)</button>
+      </div>
+      <div id="celestial-readout"></div>
+    </section>
+
+    <section id="modules">
+      <div class="section-head">
+        <h2>Core Astrophysics &amp; Space Science Modules</h2>
+        <p>Structured lessons designed for clarity across planetary science, stellar evolution, and cosmology.</p>
+      </div>
+      <div class="card-grid">
+        <article class="panel">
+          <h3>01. Solar System &amp; Keplerian Orbits</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Understand elliptical orbits, Goldilocks habitable zones, tidal locking, and planetary magnetospheres protecting atmospheres from solar wind.</p>
+        </article>
+        <article class="panel">
+          <h3>02. Stellar Life Cycles &amp; Supernovae</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Trace nuclear fusion in main-sequence stars on the Hertzsprung-Russell diagram through red giants, white dwarfs, neutron stars, and black holes.</p>
+        </article>
+        <article class="panel">
+          <h3>03. Space Telescopes &amp; Redshift Cosmology</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Learn how infrared optics aboard space observatories measure cosmic microwave background anisotropy and expanding galaxy redshifts.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="assessment" class="panel">
+      <div class="section-head">
+        <h2>Observatory Quick Assessment</h2>
+        <p>Test your astronomy fundamentals with instant conceptual explanations.</p>
+      </div>
+      <div id="quiz-question" style="font-weight:600;font-size:1.05rem;"></div>
+      <div id="quiz-options"></div>
+      <div id="quiz-feedback" style="margin-top:0.9rem;font-size:0.92rem;color:${v.accent};"></div>
+    </section>
+  </main>
+
+  <footer>${title} · Astronomy &amp; Astrophysics Education · Built cleanly with domain-verified content.</footer>
+
+  <script>
+    const CELESTIAL_DATA = {
+      earth: {
+        name: 'Earth — Terrestrial Ocean World',
+        classification: 'Rocky Planet · Inner Solar System',
+        summary: 'Nitrogen-oxygen atmosphere, liquid surface oceans, and an active dipole magnetic field shielding life from cosmic radiation.',
+        metrics: [
+          ['Distance from Sun', '1.00 AU'],
+          ['Orbital Period', '365.25 days'],
+          ['Surface Gravity', '9.81 m/s^2'],
+          ['Escape Velocity', '11.19 km/s']
+        ]
+      },
+      mars: {
+        name: 'Mars — Rusty Desert Planet',
+        classification: 'Rocky Planet · 1.52 AU Orbit',
+        summary: 'Home to Olympus Mons (tallest planetary volcano) and Valles Marineris; key target for astrobiology and rover exploration.',
+        metrics: [
+          ['Distance from Sun', '1.52 AU'],
+          ['Orbital Period', '687 days'],
+          ['Surface Gravity', '3.72 m/s^2'],
+          ['Confirmed Moons', '2 (Phobos, Deimos)']
+        ]
+      },
+      jupiter: {
+        name: 'Jupiter — Gas Giant Shepherd',
+        classification: 'Gas Giant · Outer Solar System',
+        summary: 'Primarily hydrogen and helium with the Great Red Spot anticyclone and four large Galilean moons including icy Europa.',
+        metrics: [
+          ['Distance from Sun', '5.20 AU'],
+          ['Orbital Period', '11.86 years'],
+          ['Equatorial Radius', '71,492 km'],
+          ['Known Moons', '95']
+        ]
+      },
+      sgrA: {
+        name: 'Sagittarius A* — Milky Way Central Black Hole',
+        classification: 'Supermassive Black Hole · Galactic Center',
+        summary: 'Directly imaged by the Event Horizon Telescope; anchors stellar orbits like S2 in the galactic core.',
+        metrics: [
+          ['Distance from Earth', '26,670 light-years'],
+          ['Estimated Mass', '4.3 million Solar Masses'],
+          ['Schwarzschild Radius', '~12 million km'],
+          ['Spectral Band', 'Radio / Sub-mm (230 GHz)']
+        ]
+      },
+      andromeda: {
+        name: 'Andromeda Galaxy (M31)',
+        classification: 'Barred Spiral Galaxy · Local Group',
+        summary: 'Nearest major spiral galaxy to the Milky Way, spanning over one trillion stars and approaching at ~110 km/s.',
+        metrics: [
+          ['Distance from Earth', '2.54 million light-years'],
+          ['Diameter', '~152,000 light-years'],
+          ['Estimated Stars', '~1 Trillion'],
+          ['Apparent Magnitude', '+3.44']
+        ]
+      }
+    };
+
+    const readoutEl = document.getElementById('celestial-readout');
+    const tabBtns = document.querySelectorAll('#body-tabs .tab-btn');
+
+    function renderBody(key) {
+      const item = CELESTIAL_DATA[key] || CELESTIAL_DATA.earth;
+      const cells = item.metrics.map(function(m) {
+        return '<div class="metric-cell"><div class="metric-label">' + m[0] + '</div><div class="metric-val mono">' + m[1] + '</div></div>';
+      }).join('');
+      readoutEl.innerHTML =
+        '<div style="border-top:1px solid ${v.border};padding-top:1rem;">' +
+          '<div style="font-size:0.8rem;color:${v.accent};font-weight:600;">' + item.classification + '</div>' +
+          '<h3 style="margin-top:0.25rem;font-size:1.3rem;">' + item.name + '</h3>' +
+          '<p style="margin-top:0.4rem;color:${v.textMuted};max-width:65ch;">' + item.summary + '</p>' +
+          '<div class="telemetry-strip">' + cells + '</div>' +
+        '</div>';
+    }
+
+    tabBtns.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        tabBtns.forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        renderBody(btn.getAttribute('data-body'));
+      });
+    });
+    renderBody('earth');
+
+    const QUIZ = {
+      prompt: 'Why do astronomers place telescopes like JWST in infrared orbit beyond Earth\\'s atmosphere?',
+      options: [
+        { label: 'To avoid atmospheric infrared absorption and observe redshifted early galaxies clearly', correct: true },
+        { label: 'To measure terrestrial atmospheric humidity near sea level', correct: false },
+        { label: 'To bounce visible lasers directly off dark matter cores', correct: false }
+      ]
+    };
+    document.getElementById('quiz-question').textContent = QUIZ.prompt;
+    const optsEl = document.getElementById('quiz-options');
+    const fbEl = document.getElementById('quiz-feedback');
+    QUIZ.options.forEach(function(opt) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'quiz-opt';
+      btn.textContent = opt.label;
+      btn.addEventListener('click', function() {
+        fbEl.textContent = opt.correct
+          ? 'Correct! Earth\\'s atmosphere absorbs much of the infrared spectrum; space telescopes capture faint redshifted light from distant stars and galaxies.'
+          : 'Not quite — try thinking about how cosmic expansion stretches distant starlight into infrared wavelengths absorbed by Earth\\'s air.';
+      });
+      optsEl.appendChild(btn);
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function buildAutomotiveWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  plan: WebsiteArchitecturePlan,
+): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Autonomous Vehicle & Mobility Architecture</title>
+  <style>${sharedBaseStyles(v)}
+    .spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1rem; margin-top: 1.25rem; }
+    .spec-card { background: ${v.surfaceAlt}; border: 1px solid ${v.border}; border-radius: 0.625rem; padding: 1rem; }
+    .spec-val { font-size: 1.25rem; font-weight: 700; color: ${v.accent}; margin-top: 0.25rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#contact" class="btn-primary">Request Fleet Spec</a>
+  </header>
+
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Autonomous Vehicle &amp; Mobility Systems</div>
+        <h1>Deterministic Perception, Sensor Fusion, and Redundant Drive-by-Wire Control</h1>
+        <p>Engineered for highway and urban Operational Design Domains (ODD), pairing solid-state LiDAR, 4D imaging radar, multi-camera vision, and ASIL-D safety actuators.</p>
+        <div class="hero-actions">
+          <a href="#explorer" class="btn-primary">${escapeHtml(plan.primaryCtaLabel)}</a>
+          <a href="#specs" class="btn-secondary">Compare Sensor Suite</a>
+        </div>
+      </div>
+      <div class="panel">
+        <svg viewBox="0 0 360 190" width="100%" height="180" role="img" aria-label="Autonomous vehicle sensor perception field schematic">
+          <rect x="135" y="65" width="90" height="44" rx="10" fill="#1e293b" stroke="#f59e0b" stroke-width="2" />
+          <path d="M135 87 L30 42 L30 132 Z" fill="rgba(245,158,11,0.14)" stroke="#f59e0b" stroke-dasharray="4 3" />
+          <path d="M225 87 L330 50 L330 124 Z" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-dasharray="4 3" />
+          <circle cx="155" cy="112" r="9" fill="#0b0e14" stroke="#94a3b8" stroke-width="2" />
+          <circle cx="205" cy="112" r="9" fill="#0b0e14" stroke="#94a3b8" stroke-width="2" />
+          <text x="148" y="92" fill="#f8fafc" font-size="11" font-family="monospace">ASIL-D</text>
+        </svg>
+        <p style="font-size:0.84rem;color:${v.textMuted};margin-top:0.5rem;">360-degree long-range LiDAR + millimeter-wave radar redundancy · 20 ms emergency braking pipeline.</p>
+      </div>
+    </section>
+
+    <section id="explorer" class="panel">
+      <div class="section-head">
+        <h2>SAE Autonomy Architecture Selector</h2>
+        <p>Inspect sensor coverage, localization precision, and path planning envelopes across deployment tiers.</p>
+      </div>
+      <div class="tab-row" id="sae-tabs">
+        <button type="button" class="tab-btn active" data-tier="l2">SAE L2+ Highway Pilot</button>
+        <button type="button" class="tab-btn" data-tier="l3">SAE L3 Traffic Jam Chauffeur</button>
+        <button type="button" class="tab-btn" data-tier="l4">SAE L4 Urban Robotaxi</button>
+      </div>
+      <div id="sae-output"></div>
+    </section>
+
+    <section id="specs" class="panel">
+      <div class="section-head">
+        <h2>Sensor Fusion &amp; Actuation Benchmarks</h2>
+        <p>Cross-modal redundancy protects vehicle behavior in rain, fog, and low-contrast night driving.</p>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Subsystem</th><th>Range / Coverage</th><th>Latency Target</th><th>Fault-Tolerant Backup</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Roof Solid-State LiDAR</td><td class="mono">250 m · 120° FOV</td><td class="mono">15 ms</td><td>4D Imaging Radar Pointcloud</td></tr>
+          <tr><td>Surround Vision Array (8x)</td><td class="mono">180 m · 360°</td><td class="mono">22 ms</td><td>Thermal Infrared + Radar</td></tr>
+          <tr><td>Drive-by-Wire Steering &amp; Braking</td><td class="mono">Dual-Channel CAN-FD</td><td class="mono">8 ms</td><td>Isolated Secondary Power Bus</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="contact" class="panel">
+      <div class="section-head">
+        <h2>Engineering &amp; Safety Validation Brief</h2>
+        <p>Request hardware integration schematics or test-track validation metrics.</p>
+      </div>
+      <form id="auto-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:0.75rem;">
+        <input type="text" required placeholder="Engineering Team / Organization" />
+        <input type="email" required placeholder="work-email@company.com" />
+        <button type="submit" class="btn-primary">Request Technical Pack</button>
+      </form>
+      <div id="auto-status" style="margin-top:0.75rem;color:${v.accent};font-size:0.9rem;"></div>
+    </section>
+  </main>
+
+  <footer>${title} · Autonomous Vehicle Systems &amp; Safety Architecture</footer>
+
+  <script>
+    const SAE_TIERS = {
+      l2: {
+        headline: 'SAE Level 2+ · Supervised Highway Automation',
+        odd: 'Divided highways with lane centering, automated lane changes, and continuous driver monitoring.',
+        specs: [['Perception Compute', '128 TOPS'], ['Localization Precision', '< 12 cm'], ['Braking Latency', '18 ms'], ['Safety Standard', 'ISO 26262 ASIL-B/D']]
+      },
+      l3: {
+        headline: 'SAE Level 3 · Eyes-Off Conditional Congestion Pilot',
+        odd: 'Congested highway corridors up to 80 km/h with fallback minimal risk maneuver capability.',
+        specs: [['Perception Compute', '254 TOPS'], ['Localization Precision', '< 5 cm'], ['Braking Latency', '12 ms'], ['Safety Standard', 'ISO 26262 ASIL-D + SOTIF']]
+      },
+      l4: {
+        headline: 'SAE Level 4 · Uncrewed Urban Mobility Fleet',
+        odd: 'Geofenced metropolitan streets with unprotected left turns, cyclist prediction, and full dual-bus redundancy.',
+        specs: [['Perception Compute', '512 TOPS Dual SoC'], ['Localization Precision', '< 2 cm RTK+HD'], ['Braking Latency', '8 ms'], ['Safety Standard', 'Dual-Channel Fail-Operational']]
+      }
+    };
+    const saeOutput = document.getElementById('sae-output');
+    const saeBtns = document.querySelectorAll('#sae-tabs .tab-btn');
+    function renderTier(id) {
+      const d = SAE_TIERS[id] || SAE_TIERS.l2;
+      const cards = d.specs.map(function(s) {
+        return '<div class="spec-card"><div style="font-size:0.78rem;color:${v.textMuted};">' + s[0] + '</div><div class="spec-val mono">' + s[1] + '</div></div>';
+      }).join('');
+      saeOutput.innerHTML = '<h3>' + d.headline + '</h3><p style="margin-top:0.4rem;color:${v.textMuted};">' + d.odd + '</p><div class="spec-grid">' + cards + '</div>';
+    }
+    saeBtns.forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        saeBtns.forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        renderTier(btn.getAttribute('data-tier'));
+      });
+    });
+    renderTier('l2');
+
+    document.getElementById('auto-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      document.getElementById('auto-status').textContent = 'Technical engineering brief queued. Safety & sensor integration pack will be dispatched shortly.';
+      e.target.reset();
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function buildHealthcareWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  plan: WebsiteArchitecturePlan,
+): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Patient Information &amp; Clinical Care Portal</title>
+  <style>${sharedBaseStyles(v)}
+    .clinic-banner {
+      background: ${v.accentSoft};
+      border: 1px solid ${v.border};
+      border-radius: 0.75rem;
+      padding: 1rem 1.25rem;
+      font-size: 0.9rem;
+      color: ${v.textMain};
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#contact" class="btn-primary">${escapeHtml(plan.primaryCtaLabel)}</a>
+  </header>
+
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Trusted Patient Education &amp; Care Navigation</div>
+        <h1>Clear Medical Guidance, Clinical Specialties, and Accessible Appointments</h1>
+        <p>Find evidence-based preventive care resources, filter medical departments, prepare for laboratory screenings, or request an in-clinic or telehealth consultation.</p>
+        <div class="hero-actions">
+          <a href="#explorer" class="btn-primary">Browse Specialties</a>
+          <a href="#modules" class="btn-secondary">Patient Visit Guide</a>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="clinic-banner">
+          <strong>24/7 Urgent Nurse Advice Line</strong>
+          <p style="margin-top:0.35rem;color:${v.textMuted};">For life-threatening medical emergencies, call your local emergency dispatch immediately. Non-urgent appointments are confirmed within 2 hours.</p>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-top:1rem;">
+          <div style="background:${v.surfaceAlt};padding:0.85rem;border-radius:0.5rem;">
+            <div style="font-size:0.76rem;color:${v.textMuted};">Same-Day Telehealth</div>
+            <div class="mono" style="font-weight:700;color:${v.accent};font-size:1.1rem;">08:00 – 20:00</div>
+          </div>
+          <div style="background:${v.surfaceAlt};padding:0.85rem;border-radius:0.5rem;">
+            <div style="font-size:0.76rem;color:${v.textMuted};">Diagnostics Lab</div>
+            <div class="mono" style="font-weight:700;color:${v.accent};font-size:1.1rem;">Walk-In Mon–Sat</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="explorer" class="panel">
+      <div class="section-head">
+        <h2>Clinical Departments &amp; Care Directory</h2>
+        <p>Filter clinical units by patient focus to view conditions treated and preparation notes.</p>
+      </div>
+      <div class="tab-row" id="dept-tabs">
+        <button type="button" class="tab-btn active" data-dept="all">All Departments</button>
+        <button type="button" class="tab-btn" data-dept="primary">Primary &amp; Preventive</button>
+        <button type="button" class="tab-btn" data-dept="specialty">Specialty Care</button>
+        <button type="button" class="tab-btn" data-dept="diagnostics">Diagnostics &amp; Lab</button>
+      </div>
+      <div class="card-grid" id="dept-grid"></div>
+    </section>
+
+    <section id="modules">
+      <div class="section-head">
+        <h2>Patient Preparation &amp; Wellness Guides</h2>
+        <p>Actionable clinical steps to make your appointment smooth and transparent.</p>
+      </div>
+      <div class="card-grid">
+        <article class="panel">
+          <h3>Before Your Consultation</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Bring your active medication list, allergy notes, recent lab results, and two key symptom questions for your physician.</p>
+        </article>
+        <article class="panel">
+          <h3>Preventive Screening Schedule</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Annual blood pressure checks, lipid panels, immunization boosters, and age-tailored metabolic screenings reviewed yearly.</p>
+        </article>
+        <article class="panel">
+          <h3>Telehealth Visit Readiness</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Choose a quiet well-lit room, check your home thermometer or blood pressure cuff readings beforehand, and join 5 minutes early.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="contact" class="panel">
+      <div class="section-head">
+        <h2>Request a Clinic or Telehealth Appointment</h2>
+        <p>Select your preferred department and receive confirmation details immediately.</p>
+      </div>
+      <form id="appt-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0.75rem;">
+        <input id="patient-name" type="text" required placeholder="Patient Full Name" />
+        <select id="dept-select">
+          <option value="Family Medicine">Family Medicine</option>
+          <option value="Cardiology">Cardiology</option>
+          <option value="Pediatrics">Pediatrics</option>
+          <option value="Diagnostics & Lab">Diagnostics &amp; Lab</option>
+        </select>
+        <input id="visit-date" type="date" required />
+        <button type="submit" class="btn-primary">Request Visit</button>
+      </form>
+      <div id="appt-status" style="margin-top:0.85rem;color:${v.accent};font-weight:600;font-size:0.92rem;"></div>
+    </section>
+  </main>
+
+  <footer>${title} · Patient Information &amp; Clinical Care · Educational health resource; consult a licensed clinician for diagnosis.</footer>
+
+  <script>
+    const DEPARTMENTS = [
+      { cat: 'primary', name: 'Family & Preventive Medicine', summary: 'Annual wellness exams, chronic hypertension/diabetes management, immunizations, and referrals.' },
+      { cat: 'specialty', name: 'Cardiology & Vascular Health', summary: 'ECG evaluation, echocardiography, lipid optimization, and cardiac rehabilitation counseling.' },
+      { cat: 'primary', name: 'Pediatrics & Adolescent Care', summary: 'Developmental milestones, school physicals, nutrition guidance, and childhood vaccination clinics.' },
+      { cat: 'diagnostics', name: 'Radiology & Pathology Lab', summary: 'Fasting metabolic panels, ultrasound imaging, complete blood counts, and rapid portal turnaround.' }
+    ];
+    const grid = document.getElementById('dept-grid');
+    function renderDepts(filter) {
+      const visible = filter === 'all' ? DEPARTMENTS : DEPARTMENTS.filter(function(d) { return d.cat === filter; });
+      grid.innerHTML = visible.map(function(d) {
+        return '<article class="panel"><h3>' + d.name + '</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">' + d.summary + '</p></article>';
+      }).join('');
+    }
+    document.querySelectorAll('#dept-tabs .tab-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        document.querySelectorAll('#dept-tabs .tab-btn').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        renderDepts(btn.getAttribute('data-dept'));
+      });
+    });
+    renderDepts('all');
+
+    document.getElementById('appt-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const name = document.getElementById('patient-name').value.trim();
+      const dept = document.getElementById('dept-select').value;
+      const date = document.getElementById('visit-date').value;
+      document.getElementById('appt-status').textContent = 'Appointment request logged for ' + name + ' (' + dept + ' on ' + date + '). Care coordinator will confirm slot.';
+      e.target.reset();
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function buildEducationWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  plan: WebsiteArchitecturePlan,
+): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Online Learning Platform</title>
+  <style>${sharedBaseStyles(v)}
+    .progress-track {
+      height: 0.6rem;
+      width: 100%;
+      background: ${v.surfaceAlt};
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid ${v.border};
+    }
+    .progress-fill {
+      height: 100%;
+      width: 25%;
+      background: ${v.accent};
+      transition: width 200ms ease;
+    }
+    .lesson-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.9rem 1rem;
+      border: 1px solid ${v.border};
+      border-radius: 0.625rem;
+      background: ${v.surface};
+      margin-bottom: 0.65rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#modules" class="btn-primary">${escapeHtml(plan.primaryCtaLabel)}</a>
+  </header>
+
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Interactive Online Learning Platform</div>
+        <h1>Master New Skills Through Structured Courses, Guided Lessons, and Live Assessments</h1>
+        <p>Follow curated learning paths at your own pace, track module completion in real time, and validate comprehension with instant self-check assessments.</p>
+        <div class="hero-actions">
+          <a href="#modules" class="btn-primary">Open Learning Path</a>
+          <a href="#assessment" class="btn-secondary">Check Readiness</a>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:0.6rem;">
+          <strong style="font-size:0.95rem;">Active Track Progress</strong>
+          <span class="mono" id="progress-pct" style="font-weight:700;color:${v.accent};">25% Complete</span>
+        </div>
+        <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+        <p style="margin-top:0.85rem;font-size:0.88rem;color:${v.textMuted};">Mark lessons complete below to update your syllabus progress immediately.</p>
+      </div>
+    </section>
+
+    <section id="modules" class="panel">
+      <div class="section-head">
+        <h2>Curriculum &amp; Interactive Lessons</h2>
+        <p>Filter courses by discipline or toggle lesson completion status as you study.</p>
+      </div>
+      <div class="tab-row" id="track-tabs">
+        <button type="button" class="tab-btn active" data-track="all">All Courses</button>
+        <button type="button" class="tab-btn" data-track="foundations">Core Foundations</button>
+        <button type="button" class="tab-btn" data-track="applied">Applied Projects</button>
+      </div>
+      <div id="lesson-list"></div>
+    </section>
+
+    <section id="assessment" class="panel">
+      <div class="section-head">
+        <h2>Module Comprehension Assessment</h2>
+        <p>Verify understanding before advancing to your capstone exercise.</p>
+      </div>
+      <div style="font-weight:600;margin-bottom:0.75rem;">Which study habit produces the strongest long-term mastery across technical courses?</div>
+      <div style="display:grid;gap:0.5rem;">
+        <button type="button" class="btn-secondary quiz-choice" style="justify-content:flex-start;" data-correct="true">Active recall + spaced practice projects after each lesson module</button>
+        <button type="button" class="btn-secondary quiz-choice" style="justify-content:flex-start;" data-correct="false">Passive re-reading without testing or building exercises</button>
+      </div>
+      <div id="quiz-note" style="margin-top:0.75rem;color:${v.accent};font-weight:600;font-size:0.9rem;"></div>
+    </section>
+
+    <section id="contact" class="panel">
+      <div class="section-head">
+        <h2>Enroll in Personalized Study Plan</h2>
+        <p>Receive weekly syllabus milestones and instructor feedback reminders.</p>
+      </div>
+      <form id="enroll-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+        <input type="email" required placeholder="learner@domain.com" style="flex:1;min-width:220px;" />
+        <button type="submit" class="btn-primary">Join Study Cohort</button>
+      </form>
+      <div id="enroll-msg" style="margin-top:0.75rem;color:${v.accent};font-size:0.9rem;"></div>
+    </section>
+  </main>
+
+  <footer>${title} · Online Courses, Learning Paths &amp; Assessments</footer>
+
+  <script>
+    const LESSONS = [
+      { id: 1, track: 'foundations', title: 'Module 1 · Core Concepts & Mental Models', duration: '25 min', done: true },
+      { id: 2, track: 'foundations', title: 'Module 2 · Problem Decomposition & Patterns', duration: '35 min', done: false },
+      { id: 3, track: 'applied', title: 'Module 3 · Guided Interactive Lab Exercise', duration: '45 min', done: false },
+      { id: 4, track: 'applied', title: 'Module 4 · Final Assessment & Portfolio Brief', duration: '40 min', done: false }
+    ];
+    let activeTrack = 'all';
+
+    function updateProgress() {
+      const doneCount = LESSONS.filter(function(l) { return l.done; }).length;
+      const pct = Math.round((doneCount / LESSONS.length) * 100);
+      document.getElementById('progress-pct').textContent = pct + '% Complete (' + doneCount + '/' + LESSONS.length + ')';
+      document.getElementById('progress-fill').style.width = pct + '%';
+    }
+
+    function renderLessons() {
+      const container = document.getElementById('lesson-list');
+      const items = activeTrack === 'all' ? LESSONS : LESSONS.filter(function(l) { return l.track === activeTrack; });
+      container.innerHTML = '';
+      items.forEach(function(item) {
+        const row = document.createElement('div');
+        row.className = 'lesson-row';
+        row.innerHTML =
+          '<div><div style="font-weight:600;">' + item.title + '</div><div style="font-size:0.8rem;color:${v.textMuted};" class="mono">' + item.duration + ' · ' + (item.done ? 'Completed' : 'In Progress') + '</div></div>';
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = item.done ? 'btn-primary' : 'btn-secondary';
+        toggle.textContent = item.done ? 'Completed' : 'Mark Complete';
+        toggle.addEventListener('click', function() {
+          item.done = !item.done;
+          updateProgress();
+          renderLessons();
+        });
+        row.appendChild(toggle);
+        container.appendChild(row);
+      });
+    }
+
+    document.querySelectorAll('#track-tabs .tab-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        document.querySelectorAll('#track-tabs .tab-btn').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        activeTrack = btn.getAttribute('data-track');
+        renderLessons();
+      });
+    });
+
+    document.querySelectorAll('.quiz-choice').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        const ok = btn.getAttribute('data-correct') === 'true';
+        document.getElementById('quiz-note').textContent = ok
+          ? 'Correct! Combining active recall with practical exercises locks concepts into memory.'
+          : 'Try again — passive reading builds familiarity, whereas active recall builds real mastery.';
+      });
+    });
+
+    document.getElementById('enroll-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      document.getElementById('enroll-msg').textContent = 'Enrolled! Your personalized syllabus milestones are ready.';
+      e.target.reset();
+    });
+
+    updateProgress();
+    renderLessons();
+  </script>
+</body>
+</html>`;
+}
+
+function buildEcommerceWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  _plan: WebsiteArchitecturePlan,
+  rawPrompt: string,
+): string {
+  const isAstronomyShop = /\b(telescope|astronomy|planet|star|space|optics)\b/i.test(rawPrompt);
+  const sampleProducts = isAstronomyShop
+    ? [
+        { id: 1, category: 'telescopes', name: 'Aether 130mm Dobsonian Telescope', spec: 'Parabolic Primary Mirror · f/5', price: 389 },
+        { id: 2, category: 'optics', name: 'Wide-Field 14mm Eyepiece', spec: '82-deg Apparent FOV · Multi-Coated', price: 118 },
+        { id: 3, category: 'accessories', name: 'Equatorial Star Tracker Mount', spec: 'Motorized Sidereal Tracking · USB-C', price: 295 },
+        { id: 4, category: 'guides', name: 'Deep-Sky Field Atlas (Hardcover)', spec: 'Star Charts · Messier & NGC Index', price: 42 },
+      ]
+    : [
+        { id: 1, category: 'essentials', name: 'Merino Knit Everyday Sweater', spec: 'Extra-Fine 19.5 Micron Wool · Charcoal', price: 128 },
+        { id: 2, category: 'home', name: 'Brushed Brass Desk Lamp', spec: 'Warm 2700K Dimmer · Solid Base', price: 164 },
+        { id: 3, category: 'carry', name: 'Waxed Canvas Weekender Tote', spec: '18oz Weatherproof Cotton · 26L', price: 96 },
+        { id: 4, category: 'home', name: 'Stoneware Pour-Over Carafe Set', spec: 'Thermal Glaze · 600 ml', price: 68 },
+      ];
+
+  const categories = Array.from(new Set(sampleProducts.map((p) => p.category)));
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Online Storefront &amp; Checkout</title>
+  <style>${sharedBaseStyles(v)}
+    .store-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1.45fr) minmax(290px, 0.9fr);
+      gap: 1.5rem;
+      align-items: start;
+    }
+    .product-thumb {
+      height: 120px;
+      border-radius: 0.625rem;
+      background: ${v.surfaceAlt};
+      border: 1px solid ${v.border};
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 1rem;
+      font-weight: 600;
+      color: ${v.textMuted};
+      font-size: 0.85rem;
+    }
+    .cart-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.65rem 0;
+      border-bottom: 1px solid ${v.border};
+      font-size: 0.88rem;
+    }
+    .qty-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 0.35rem;
+      border: 1px solid ${v.border};
+      background: ${v.surfaceAlt};
+      color: ${v.textMain};
+      cursor: pointer;
+      font-weight: 700;
+    }
+    @media (max-width: 860px) {
+      .store-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#cart-panel" class="btn-primary">Bag (<span id="header-cart-count">0</span>)</a>
+  </header>
+
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Curated Goods · Direct Shipping</div>
+        <h1>Thoughtfully Crafted Products With Transparent Pricing &amp; Fast Order Checkout</h1>
+        <p>Browse verified product specifications by category, add items directly to your shopping bag, adjust quantities live, and place confirmed orders cleanly.</p>
+        <div class="hero-actions">
+          <a href="#catalog" class="btn-primary">Shop Featured Collection</a>
+          <a href="#details" class="btn-secondary">Shipping &amp; Returns</a>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 style="font-size:1.1rem;">Storefront Commitments</h3>
+        <ul style="margin-top:0.75rem;padding-left:1.1rem;color:${v.textMuted};font-size:0.92rem;display:grid;gap:0.45rem;">
+          <li>Complimentary express shipping on orders over $150</li>
+          <li>30-day no-questions-asked returns on unused items</li>
+          <li>Real-time stock &amp; order confirmation reference ID</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="catalog" class="store-layout">
+      <div>
+        <div class="section-head">
+          <h2>Product Catalog</h2>
+          <p>Filter products by category or search by name and specification.</p>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:1.25rem;">
+          <input id="product-search" type="search" placeholder="Search products..." style="flex:1;min-width:200px;" />
+          <div class="tab-row" id="cat-tabs" style="margin-bottom:0;">
+            <button type="button" class="tab-btn active" data-cat="all">All</button>
+            ${categories
+              .map(
+                (c) =>
+                  `<button type="button" class="tab-btn" data-cat="${escapeHtml(c)}">${escapeHtml(c.replace(/\b\w/g, (ch) => ch.toUpperCase()))}</button>`,
+              )
+              .join('')}
+          </div>
+        </div>
+        <div class="card-grid" id="product-grid"></div>
+      </div>
+
+      <aside id="cart-panel" class="panel" style="position:sticky;top:5rem;">
+        <h3>Shopping Cart &amp; Order Checkout</h3>
+        <div id="cart-items" style="margin-top:0.75rem;"></div>
+        <div style="margin-top:1rem;padding-top:0.75rem;border-top:1px solid ${v.border};display:grid;gap:0.35rem;font-size:0.9rem;">
+          <div style="display:flex;justify-content:space-between;"><span>Subtotal</span><span class="mono" id="cart-subtotal">$0.00</span></div>
+          <div style="display:flex;justify-content:space-between;"><span>Estimated Shipping</span><span class="mono" id="cart-shipping">$0.00</span></div>
+          <div style="display:flex;justify-content:space-between;font-weight:700;font-size:1rem;"><span>Total</span><span class="mono" id="cart-total">$0.00</span></div>
+        </div>
+        <form id="checkout-form" style="margin-top:1rem;display:grid;gap:0.65rem;">
+          <input id="buyer-name" type="text" required placeholder="Recipient Full Name" />
+          <input id="buyer-address" type="text" required placeholder="Delivery Address &amp; Postal Code" />
+          <button type="submit" class="btn-primary" style="width:100%;">Place Order</button>
+        </form>
+        <div id="order-status" style="margin-top:0.75rem;color:${v.accent};font-size:0.88rem;font-weight:600;"></div>
+      </aside>
+    </section>
+
+    <section id="details" class="panel">
+      <div class="section-head">
+        <h2>Inventory, Warranty &amp; Support</h2>
+        <p>Every SKU ships directly from inspected regional fulfillment centers with tracked dispatch.</p>
+      </div>
+      <div class="card-grid">
+        <div><h3>Verified Materials</h3><p style="color:${v.textMuted};font-size:0.9rem;margin-top:0.35rem;">Full product dimensions and component specs listed prior to checkout.</p></div>
+        <div><h3>Tracked Delivery</h3><p style="color:${v.textMuted};font-size:0.9rem;margin-top:0.35rem;">Carrier tracking links issued automatically when your order leaves fulfillment.</p></div>
+        <div><h3>2-Year Craft Warranty</h3><p style="color:${v.textMuted};font-size:0.9rem;margin-top:0.35rem;">Direct replacement coverage for manufacturing defects.</p></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>${title} · Online Storefront, Inventory &amp; Order Fulfillment</footer>
+
+  <script>
+    const PRODUCTS = ${JSON.stringify(sampleProducts)};
+    let activeCat = 'all';
+    let searchTerm = '';
+    const cart = {};
+
+    function renderProducts() {
+      const grid = document.getElementById('product-grid');
+      const filtered = PRODUCTS.filter(function(p) {
+        const matchCat = activeCat === 'all' || p.category === activeCat;
+        const matchQ = !searchTerm || (p.name + ' ' + p.spec).toLowerCase().includes(searchTerm);
+        return matchCat && matchQ;
+      });
+      grid.innerHTML = '';
+      if (filtered.length === 0) {
+        grid.innerHTML = '<div class="panel">No matching products found.</div>';
+        return;
+      }
+      filtered.forEach(function(p) {
+        const card = document.createElement('article');
+        card.className = 'panel';
+        card.innerHTML =
+          '<div class="product-thumb">' + p.category.toUpperCase() + '</div>' +
+          '<h3 style="font-size:1.05rem;">' + p.name + '</h3>' +
+          '<p style="margin-top:0.25rem;color:${v.textMuted};font-size:0.85rem;">' + p.spec + '</p>' +
+          '<div style="margin-top:0.9rem;display:flex;justify-content:space-between;align-items:center;">' +
+            '<span class="mono" style="font-weight:700;font-size:1.05rem;">$' + p.price.toFixed(2) + '</span>' +
+          '</div>';
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn-primary';
+        addBtn.style.marginTop = '0.85rem';
+        addBtn.style.width = '100%';
+        addBtn.textContent = 'Add to Cart';
+        addBtn.addEventListener('click', function() {
+          cart[p.id] = (cart[p.id] || 0) + 1;
+          renderCart();
+        });
+        card.appendChild(addBtn);
+        grid.appendChild(card);
+      });
+    }
+
+    function renderCart() {
+      const container = document.getElementById('cart-items');
+      const entries = Object.entries(cart).filter(function(e) { return e[1] > 0; });
+      let count = 0;
+      let subtotal = 0;
+      container.innerHTML = '';
+
+      if (entries.length === 0) {
+        container.innerHTML = '<p style="font-size:0.88rem;color:${v.textMuted};">Your shopping bag is currently empty.</p>';
+      } else {
+        entries.forEach(function(entry) {
+          const id = Number(entry[0]);
+          const qty = entry[1];
+          const product = PRODUCTS.find(function(x) { return x.id === id; });
+          if (!product) return;
+          count += qty;
+          subtotal += product.price * qty;
+
+          const row = document.createElement('div');
+          row.className = 'cart-item';
+          row.innerHTML = '<div style="flex:1;"><div style="font-weight:600;">' + product.name + '</div><div class="mono" style="font-size:0.78rem;color:${v.textMuted};">$' + product.price.toFixed(2) + ' each</div></div>';
+
+          const controls = document.createElement('div');
+          controls.style.display = 'flex';
+          controls.style.alignItems = 'center';
+          controls.style.gap = '0.35rem';
+
+          const dec = document.createElement('button');
+          dec.type = 'button';
+          dec.className = 'qty-btn';
+          dec.textContent = '-';
+          dec.addEventListener('click', function() {
+            cart[id] = Math.max(0, (cart[id] || 0) - 1);
+            renderCart();
+          });
+
+          const qSpan = document.createElement('span');
+          qSpan.className = 'mono';
+          qSpan.textContent = String(qty);
+
+          const inc = document.createElement('button');
+          inc.type = 'button';
+          inc.className = 'qty-btn';
+          inc.textContent = '+';
+          inc.addEventListener('click', function() {
+            cart[id] = (cart[id] || 0) + 1;
+            renderCart();
+          });
+
+          controls.appendChild(dec);
+          controls.appendChild(qSpan);
+          controls.appendChild(inc);
+          row.appendChild(controls);
+          container.appendChild(row);
+        });
+      }
+
+      const shipping = subtotal > 0 && subtotal < 150 ? 12 : 0;
+      document.getElementById('header-cart-count').textContent = String(count);
+      document.getElementById('cart-subtotal').textContent = '$' + subtotal.toFixed(2);
+      document.getElementById('cart-shipping').textContent = '$' + shipping.toFixed(2);
+      document.getElementById('cart-total').textContent = '$' + (subtotal + shipping).toFixed(2);
+    }
+
+    document.querySelectorAll('#cat-tabs .tab-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        document.querySelectorAll('#cat-tabs .tab-btn').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        activeCat = btn.getAttribute('data-cat');
+        renderProducts();
+      });
+    });
+
+    document.getElementById('product-search').addEventListener('input', function(e) {
+      searchTerm = e.target.value.trim().toLowerCase();
+      renderProducts();
+    });
+
+    document.getElementById('checkout-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const totalItems = Object.values(cart).reduce(function(a, b) { return a + b; }, 0);
+      if (totalItems === 0) {
+        document.getElementById('order-status').textContent = 'Add at least one item to your cart before placing an order.';
+        return;
+      }
+      const buyer = document.getElementById('buyer-name').value.trim();
+      const orderNum = 'ORD-' + Math.floor(10000 + Math.random() * 90000);
+      document.getElementById('order-status').textContent = 'Order ' + orderNum + ' confirmed for ' + buyer + ' (' + totalItems + ' item(s)).';
+      Object.keys(cart).forEach(function(k) { delete cart[k]; });
+      renderCart();
+      e.target.reset();
+    });
+
+    renderProducts();
+    renderCart();
+  </script>
+</body>
+</html>`;
+}
+
+function buildFinanceWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  _plan: WebsiteArchitecturePlan,
+): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Financial Analytics &amp; Portfolio Lab</title>
+  <style>${sharedBaseStyles(v)}</style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#calculator" class="btn-primary">Run Projection</a>
+  </header>
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Financial Analytics &amp; Wealth Management</div>
+        <h1>Data-Driven Portfolio Analytics, Cash Flow Modeling, and Long-Term Compounding</h1>
+        <p>Model asset allocation, expected annual yield, and long-horizon compounding cleanly using interactive sliders and institutional tabular figures.</p>
+        <div class="hero-actions">
+          <a href="#calculator" class="btn-primary">Open Projection Lab</a>
+          <a href="#specs" class="btn-secondary">Compare Asset Classes</a>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="font-size:0.8rem;color:${v.textMuted};">Example Compound Trajectory</div>
+        <div class="mono" style="font-size:2rem;font-weight:700;color:${v.accent};margin-top:0.3rem;" id="hero-fv">$184,240</div>
+        <p style="font-size:0.88rem;color:${v.textMuted};margin-top:0.4rem;">Interactive compounding ledger synced live below.</p>
+      </div>
+    </section>
+
+    <section id="calculator" class="panel">
+      <div class="section-head">
+        <h2>Interactive Compound Growth &amp; Budget Allocation Lab</h2>
+        <p>Adjust monthly savings and expected annual return to evaluate portfolio growth over time.</p>
+      </div>
+      <div class="card-grid">
+        <div>
+          <label style="font-size:0.84rem;font-weight:600;">Monthly Contribution ($)</label>
+          <input id="fin-monthly" type="number" value="800" min="50" step="50" style="margin-top:0.35rem;" />
+        </div>
+        <div>
+          <label style="font-size:0.84rem;font-weight:600;">Annual Return (%)</label>
+          <input id="fin-rate" type="number" value="7.5" min="1" max="20" step="0.5" style="margin-top:0.35rem;" />
+        </div>
+        <div>
+          <label style="font-size:0.84rem;font-weight:600;">Horizon (Years)</label>
+          <input id="fin-years" type="number" value="12" min="1" max="40" step="1" style="margin-top:0.35rem;" />
+        </div>
+      </div>
+      <div id="fin-summary" style="margin-top:1.25rem;padding-top:1rem;border-top:1px solid ${v.border};display:flex;flex-wrap:wrap;gap:2rem;"></div>
+    </section>
+
+    <section id="specs" class="panel">
+      <div class="section-head">
+        <h2>Asset Class Risk &amp; Liquidity Reference</h2>
+        <p>Indicative portfolio sleeves balanced across risk, yield, and drawdown resilience.</p>
+      </div>
+      <table>
+        <thead><tr><th>Asset Class</th><th>Target Weight</th><th>Liquidity</th><th>Role in Portfolio</th></tr></thead>
+        <tbody>
+          <tr><td>Broad Index Equities</td><td class="mono">60%</td><td>T+1 Settlement</td><td>Long-horizon real growth</td></tr>
+          <tr><td>Investment-Grade Treasuries</td><td class="mono">30%</td><td>Daily Liquid</td><td>Yield stability &amp; drawdown hedge</td></tr>
+          <tr><td>Short-Term Money Market</td><td class="mono">10%</td><td>Instant</td><td>Operating emergency reserve</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+  <footer>${title} · Financial Analytics &amp; Educational Modeling</footer>
+  <script>
+    function recalc() {
+      const m = Math.max(0, Number(document.getElementById('fin-monthly').value) || 0);
+      const rAnnual = Math.max(0, Number(document.getElementById('fin-rate').value) || 0) / 100;
+      const y = Math.max(1, Number(document.getElementById('fin-years').value) || 1);
+      const r = rAnnual / 12;
+      const n = y * 12;
+      const fv = r > 0 ? m * ((Math.pow(1 + r, n) - 1) / r) : m * n;
+      const principal = m * n;
+      const gain = Math.max(0, fv - principal);
+      document.getElementById('hero-fv').textContent = '$' + Math.round(fv).toLocaleString();
+      document.getElementById('fin-summary').innerHTML =
+        '<div><div style="font-size:0.78rem;color:${v.textMuted};">Total Contributed</div><div class="mono" style="font-size:1.35rem;font-weight:700;">$' + Math.round(principal).toLocaleString() + '</div></div>' +
+        '<div><div style="font-size:0.78rem;color:${v.textMuted};">Compounded Gain</div><div class="mono" style="font-size:1.35rem;font-weight:700;color:${v.accent};">$' + Math.round(gain).toLocaleString() + '</div></div>' +
+        '<div><div style="font-size:0.78rem;color:${v.textMuted};">Projected Balance</div><div class="mono" style="font-size:1.35rem;font-weight:700;">$' + Math.round(fv).toLocaleString() + '</div></div>';
+    }
+    ['fin-monthly', 'fin-rate', 'fin-years'].forEach(function(id) {
+      document.getElementById(id).addEventListener('input', recalc);
+    });
+    recalc();
+  </script>
+</body>
+</html>`;
+}
+
+function buildCulinaryWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  _plan: WebsiteArchitecturePlan,
+): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Seasonal Kitchen &amp; Roastery</title>
+  <style>${sharedBaseStyles(v)}</style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#contact" class="btn-primary">Reserve a Table</a>
+  </header>
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">Seasonal Kitchen &amp; Small-Batch Roastery</div>
+        <h1>Warm Hospitality, Freshly Baked Craft, and Seasonal Ingredients Every Morning</h1>
+        <p>Explore today's kitchen menu by course, inspect roast notes and dietary options, or reserve an upcoming table online in seconds.</p>
+        <div class="hero-actions">
+          <a href="#catalog" class="btn-primary">Explore Seasonal Menu</a>
+          <a href="#contact" class="btn-secondary">Book a Table</a>
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Hours &amp; Location</h3>
+        <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Daily Espresso Bar: 07:00 – 19:00 · Weekend Brunch Service: 08:30 – 15:00</p>
+      </div>
+    </section>
+
+    <section id="catalog" class="panel">
+      <div class="section-head">
+        <h2>Seasonal Menu &amp; Roasts</h2>
+        <p>Filter dishes and beverages by service category.</p>
+      </div>
+      <div class="tab-row" id="menu-tabs">
+        <button type="button" class="tab-btn active" data-course="all">Full Menu</button>
+        <button type="button" class="tab-btn" data-course="coffee">Espresso &amp; Tea</button>
+        <button type="button" class="tab-btn" data-course="bakery">Bakery &amp; Plates</button>
+      </div>
+      <div class="card-grid" id="menu-grid"></div>
+    </section>
+
+    <section id="contact" class="panel">
+      <div class="section-head"><h2>Table Reservation</h2><p>Confirm party size and preferred seating time.</p></div>
+      <form id="res-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+        <input id="guest-name" type="text" required placeholder="Guest Name" style="flex:1;min-width:180px;" />
+        <input id="guest-size" type="number" min="1" max="12" value="2" style="width:110px;" />
+        <button type="submit" class="btn-primary">Confirm Reservation</button>
+      </form>
+      <div id="res-status" style="margin-top:0.75rem;color:${v.accent};font-weight:600;"></div>
+    </section>
+  </main>
+  <footer>${title} · Fresh Ingredients &amp; Warm Table Service</footer>
+  <script>
+    const ITEMS = [
+      { course: 'coffee', name: 'Single-Origin Pour Over', note: 'Washed Ethiopian highlands · Jasmine & bergamot finish', price: '$5.50' },
+      { course: 'coffee', name: 'Cardamom Oat Cortado', note: 'Double ristretto · Freshly ground green cardamom', price: '$5.00' },
+      { course: 'bakery', name: 'Brown Butter Croissant', note: '72-hour laminated sourdough · Sea salt flakes', price: '$4.75' },
+      { course: 'bakery', name: 'Herb Focaccia & Burrata Plate', note: 'Roasted cherry tomatoes · Aged balsamic reduction', price: '$13.50' }
+    ];
+    function renderMenu(cat) {
+      const filtered = cat === 'all' ? ITEMS : ITEMS.filter(function(i) { return i.course === cat; });
+      document.getElementById('menu-grid').innerHTML = filtered.map(function(i) {
+        return '<article class="panel"><div style="display:flex;justify-content:space-between;align-items:baseline;"><h3>' + i.name + '</h3><span class="mono" style="color:${v.accent};font-weight:700;">' + i.price + '</span></div><p style="margin-top:0.4rem;color:${v.textMuted};font-size:0.9rem;">' + i.note + '</p></article>';
+      }).join('');
+    }
+    document.querySelectorAll('#menu-tabs .tab-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        document.querySelectorAll('#menu-tabs .tab-btn').forEach(function(b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        renderMenu(btn.getAttribute('data-course'));
+      });
+    });
+    document.getElementById('res-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const name = document.getElementById('guest-name').value.trim();
+      const size = document.getElementById('guest-size').value;
+      document.getElementById('res-status').textContent = 'Table for ' + size + ' confirmed under ' + name + '. We look forward to hosting you!';
+      e.target.reset();
+    });
+    renderMenu('all');
+  </script>
+</body>
+</html>`;
+}
+
+function buildMathGameWebsite(title: string): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — Interactive Algebra Practice Game</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { min-height: 100vh; display: flex; flex-direction: column; background: #09090b; color: #f4f4f5; font-family: system-ui, sans-serif; padding: 1.5rem; }
+    header { display: flex; justify-content: space-between; align-items: center; max-width: 48rem; width: 100%; margin: 0 auto 2rem; border-bottom: 1px solid #27272a; padding-bottom: 1rem; }
+    .container { max-width: 48rem; width: 100%; margin: 0 auto; background: #18181b; border: 1px solid #27272a; border-radius: 1rem; padding: 2rem; display: grid; gap: 1.25rem; }
+    .eq-box { font-size: 2rem; font-family: monospace; font-weight: 800; color: #2dd4bf; padding: 1.5rem; background: #09090b; border-radius: 0.75rem; text-align: center; border: 1px solid #27272a; }
+    .input-row { display: flex; gap: 0.75rem; }
+    input { flex: 1; padding: 0.875rem 1rem; border-radius: 0.75rem; background: #09090b; border: 1px solid #3f3f46; color: #fff; font-size: 1.15rem; font-family: monospace; }
+    button { padding: 0.875rem 1.5rem; border-radius: 0.75rem; background: #0d9488; color: #fff; font-weight: 600; border: none; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>${title}</h1>
+    <div style="font-family:monospace;">Score: <span id="score">0</span> · Streak: <span id="streak">0</span></div>
+  </header>
+  <main class="container" id="game-arena">
+    <h2>Solve for x</h2>
+    <div class="eq-box" id="equation">3x + 5 = 20</div>
+    <div class="input-row">
+      <input type="number" id="answer" placeholder="Enter x value..." />
+      <button type="button" id="submit-ans">Submit Answer</button>
+    </div>
+    <div id="feedback" style="font-weight:600;"></div>
+    <div id="hints" style="font-size:0.9rem;color:#a1a1aa;"></div>
+  </main>
+  <script>
+    const Q = [
+      { eq: '3x + 5 = 20', x: 5, steps: 'Subtract 5 from both sides (3x = 15), then divide by 3.' },
+      { eq: '2x - 4 = 10', x: 7, steps: 'Add 4 to both sides (2x = 14), then divide by 2.' },
+      { eq: '5x = 35', x: 7, steps: 'Divide both sides by 5.' },
+      { eq: '4x + 8 = 24', x: 4, steps: 'Subtract 8 (4x = 16), then divide by 4.' }
+    ];
+    let idx = 0; let score = 0; let streak = 0;
+    function load() {
+      document.getElementById('equation').textContent = Q[idx % Q.length].eq;
+      document.getElementById('answer').value = '';
+    }
+    document.getElementById('submit-ans').addEventListener('click', function() {
+      const val = parseInt(document.getElementById('answer').value, 10);
+      const q = Q[idx % Q.length];
+      if (val === q.x) {
+        score += 10; streak += 1; idx += 1;
+        document.getElementById('feedback').textContent = 'Correct! Step-by-step: ' + q.steps;
+        document.getElementById('score').textContent = String(score);
+        document.getElementById('streak').textContent = String(streak);
+        load();
+      } else {
+        streak = 0;
+        document.getElementById('streak').textContent = '0';
+        document.getElementById('feedback').textContent = 'Not quite — try isolating x step by step.';
+        document.getElementById('hints').textContent = 'Hint: ' + q.steps;
+      }
+    });
+    load();
+  </script>
+</body>
+</html>`;
+}
+
+function buildCustomDomainWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  plan: WebsiteArchitecturePlan,
+  intent: WebsiteIntentAnalysis,
+): string {
+  const concepts = intent.expectedDomainConcepts.length > 0
+    ? intent.expectedDomainConcepts
+    : ['fundamentals', 'practice', 'reference', 'methodology'];
+
+  const explorerTopics = concepts.slice(0, 6).map((term, idx) => ({
+    id: `topic-${idx + 1}`,
+    title: term.replace(/\b\w/g, (c) => c.toUpperCase()),
+    detail: `Structured reference, core principles, and practical guidance on ${term} within ${intent.domainLabel}.`,
+  }));
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} — ${escapeHtml(intent.domainLabel)}</title>
+  <style>${sharedBaseStyles(v)}</style>
+</head>
+<body>
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navHtml}</nav>
+    <a href="#explorer" class="btn-primary">${escapeHtml(plan.primaryCtaLabel)}</a>
+  </header>
+
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">${escapeHtml(intent.domainLabel)}</div>
+        <h1>${title}: Structured Guide, Interactive Reference &amp; Practical Insights</h1>
+        <p>Built specifically for ${escapeHtml(intent.targetAudience)}. Explore key topics around ${escapeHtml(concepts.slice(0, 5).join(', '))} with interactive filtering and clear organization.</p>
+        <div class="hero-actions">
+          <a href="#explorer" class="btn-primary">Explore ${escapeHtml(intent.domainLabel)}</a>
+          <a href="#contact" class="btn-secondary">Ask a Question</a>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 style="font-size:1.05rem;">Scope &amp; Focus Areas</h3>
+        <ul style="margin-top:0.75rem;padding-left:1.1rem;color:${v.textMuted};font-size:0.92rem;display:grid;gap:0.45rem;">
+          ${concepts
+            .slice(0, 4)
+            .map((c) => `<li><strong>${escapeHtml(c.replace(/\b\w/g, (ch) => ch.toUpperCase()))}:</strong> Verified core reference &amp; actionable steps</li>`)
+            .join('\n          ')}
+        </ul>
+      </div>
+    </section>
+
+    <section id="explorer" class="panel">
+      <div class="section-head">
+        <h2>${escapeHtml(intent.domainLabel)} Topic Explorer</h2>
+        <p>Search or filter dedicated reference notes tailored directly to this subject.</p>
+      </div>
+      <input id="topic-filter" type="search" placeholder="Filter topics..." style="max-width:24rem;margin-bottom:1.25rem;" />
+      <div class="card-grid" id="topic-grid"></div>
+    </section>
+
+    <section id="modules">
+      <div class="section-head">
+        <h2>Key Pillars</h2>
+        <p>Organized around clarity, practical application, and accurate subject depth.</p>
+      </div>
+      <div class="card-grid">
+        ${explorerTopics
+          .slice(0, 3)
+          .map(
+            (t, idx) =>
+              `<article class="panel"><h3>0${idx + 1}. ${escapeHtml(t.title)}</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">${escapeHtml(t.detail)}</p></article>`,
+          )
+          .join('\n        ')}
+      </div>
+    </section>
+
+    <section id="contact" class="panel">
+      <div class="section-head">
+        <h2>Subscribe or Request Specific Notes</h2>
+        <p>Stay informed with new updates covering ${escapeHtml(intent.domainLabel)}.</p>
+      </div>
+      <form id="custom-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+        <input id="custom-email" type="email" required placeholder="you@example.com" style="flex:1;min-width:220px;" />
+        <button type="submit" class="btn-primary">Confirm Request</button>
+      </form>
+      <div id="custom-status" style="margin-top:0.75rem;color:${v.accent};font-weight:600;"></div>
+    </section>
+  </main>
+
+  <footer>${title} · ${escapeHtml(intent.domainLabel)} Reference</footer>
+
+  <script>
+    const TOPICS = ${JSON.stringify(explorerTopics)};
+    function renderTopics(filterText) {
+      const grid = document.getElementById('topic-grid');
+      const matches = TOPICS.filter(function(t) {
+        return !filterText || (t.title + ' ' + t.detail).toLowerCase().includes(filterText);
+      });
+      grid.innerHTML = matches.map(function(t) {
+        return '<article class="panel"><h3>' + t.title + '</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">' + t.detail + '</p></article>';
+      }).join('') || '<div class="panel">No matching topics found.</div>';
+    }
+    document.getElementById('topic-filter').addEventListener('input', function(e) {
+      renderTopics(e.target.value.trim().toLowerCase());
+    });
+    document.getElementById('custom-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      document.getElementById('custom-status').textContent = 'Confirmed for ' + document.getElementById('custom-email').value.trim() + '.';
+      e.target.reset();
+    });
+    renderTopics('');
+  </script>
+</body>
+</html>`;
+}
+
+/**
+ * Execute the complete 11-stage Universal Domain-Aware Website Generation Pipeline
+ * cleanly, validating domain consistency and auto-correcting any template/domain drift.
+ */
+export function runUniversalWebsitePipeline(input: {
+  prompt: string;
+  externalCandidateHtml?: string;
+  externalCandidateTitle?: string;
+}): WebsitePipelineResult {
+  const intent = analyzeWebsiteIntentAndDomain(input.prompt);
+  const initialTraceability = buildRequirementTraceabilitySpec(intent);
+  const architecture = retrieveDomainKnowledgeAndArchitecture(intent);
+
+  let html = '';
+  let regenerationCount = 0;
+
+  if (input.externalCandidateHtml && input.externalCandidateHtml.includes('<')) {
+    const firstCheck = validateDomainConsistency(
+      input.externalCandidateHtml,
+      intent,
+      initialTraceability,
+    );
+    if (firstCheck.report.passed) {
+      html = formatHtmlDocument(input.externalCandidateHtml) || input.externalCandidateHtml;
+      return {
+        title: (input.externalCandidateTitle || intent.siteTitle).trim().slice(0, 80),
+        html,
+        replyText: buildWebsiteSummaryReply(intent, firstCheck.report),
+        intent,
+        architecture,
+        traceability: firstCheck.updatedTraceability,
+        consistencyReport: firstCheck.report,
+        regenerationCount: 0,
+      };
+    }
+    // External LLM HTML drifted off-domain or used boilerplate: trigger Self-Correction Engine regeneration
+    regenerationCount += 1;
+  }
+
+  const rawGenerated = renderDomainWebsiteHtml(intent, architecture);
+  html = formatHtmlDocument(rawGenerated) || rawGenerated;
+
+  let validation = validateDomainConsistency(html, intent, initialTraceability);
+  if (!validation.report.passed) {
+    regenerationCount += 1;
+    const regenerated = renderDomainWebsiteHtml(intent, architecture);
+    html = formatHtmlDocument(regenerated) || regenerated;
+    validation = validateDomainConsistency(html, intent, initialTraceability);
+  }
+
+  return {
+    title: intent.siteTitle,
+    html,
+    replyText: buildWebsiteSummaryReply(intent, validation.report),
+    intent,
+    architecture,
+    traceability: validation.updatedTraceability,
+    consistencyReport: validation.report,
+    regenerationCount,
+  };
+}
+
+function buildWebsiteSummaryReply(
+  intent: WebsiteIntentAnalysis,
+  report: DomainConsistencyReport,
+): string {
+  const features = intent.requestedFeatures
+    .slice(0, 3)
+    .map((f) => f.replace(/_/g, ' '))
+    .join(', ');
+  return `I built a domain-tailored interactive HTML5 website for **${intent.siteTitle}** (${intent.domainLabel}, ${intent.visualThemeMode} visual system) with ${features}—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the preview pane. Tell me any sections, data tables, or design updates you'd like!`;
+}

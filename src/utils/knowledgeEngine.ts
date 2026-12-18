@@ -76,11 +76,11 @@ export function detectWebsiteIntent(query: string): boolean {
     return false;
   }
   const hasBuildVerb =
-    /(?:\b(?:create|build|make|design|generate|code|write|develop|craft|banao|banaye|banakar)\b|बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/i.test(
+    /(?:\b(?:create|build|make|design|generate|code|write|develop|craft|launch|banao|banaye|banakar)\b|बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/i.test(
       q,
     );
   const hasWebTarget =
-    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|html|homepage|site|game|quiz|calculator)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम)/i.test(
+    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|online platform|web platform|marketplace|storefront|online store|online shop|web portal|portal)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम)/i.test(
       q,
     );
   return hasBuildVerb && hasWebTarget;

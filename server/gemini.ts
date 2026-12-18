@@ -21,6 +21,12 @@ import {
   formatHtmlDocument,
   formatMarkdownCodeBlocks,
 } from '../src/utils/codeFormatter.ts';
+import {
+  analyzeWebsiteIntentAndDomain,
+  buildRequirementTraceabilitySpec,
+  retrieveDomainKnowledgeAndArchitecture,
+  runUniversalWebsitePipeline,
+} from '../src/utils/websiteEngine.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 
 const modelCooldowns = new Map<string, number>();
@@ -279,28 +285,58 @@ export async function generateWebsiteHtmlWithGemini(input: {
   prompt: string;
   recentContext?: string;
 }): Promise<{ title: string; html: string; replyText: string; modelUsed: string }> {
-  const { response, modelUsed } = await generateWithModelFallback((model) => ({
-    model,
-    contents: [
-      `Build a complete, polished, self-contained single-file HTML5 website matching this request:\n\n"${input.prompt}"\n${
-        input.recentContext ? `\nRecent conversation context:\n${input.recentContext}` : ''
-      }`,
-    ],
-    config: {
-      systemInstruction:
-        'You are a senior frontend designer and engineer. Return JSON with fields: title (short site title), replyText (brief helpful 1-2 sentence explanation), and html (complete standalone <!DOCTYPE html> document with embedded <style> and vanilla <script>, responsive layout, high contrast typography, and zero external CDN links). If the user asks for a game, educational app, math learning tool (e.g. Class 7 algebra), quiz, or interactive project, build a complete, working, interactive playable experience with real gameplay logic, questions, score counters, and step-by-step hints—NEVER generate a generic marketing SaaS landing page with corporate headings. Tailor every heading, paragraph, and interactive control directly to the requested topic. Write html as clean, human-readable multi-line code with 2-space indentation, each CSS property and JS statement on its own line—never minified or collapsed onto one line.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING },
-          replyText: { type: Type.STRING },
-          html: { type: Type.STRING },
+  const intent = analyzeWebsiteIntentAndDomain(input.prompt);
+  const traceability = buildRequirementTraceabilitySpec(intent);
+  const architecture = retrieveDomainKnowledgeAndArchitecture(intent);
+
+  const structuredPrompt = [
+    `Build a complete, bespoke, domain-authentic single-file HTML5 website matching this user request:`,
+    `USER REQUEST: "${input.prompt}"`,
+    ``,
+    `1. INTENT & DOMAIN SPECIFICATION (STRICTLY ENFORCED):`,
+    `- Primary Domain: ${intent.domainLabel}`,
+    `- Primary Purpose: ${intent.primaryPurpose}`,
+    `- Target Audience: ${intent.targetAudience}`,
+    `- Theme & Visual Palette: ${intent.visualThemeMode} mode (canvas=${architecture.visualIdentity.bg}, surface=${architecture.visualIdentity.surface}, accent=${architecture.visualIdentity.accent})`,
+    `- Core Subject Topics to Cover: ${intent.expectedDomainConcepts.join(', ')}`,
+    `- Requested Interactive Features: ${intent.requestedFeatures.join(', ')}`,
+    `- Off-Domain / Banned Boilerplate to EXCLUDE: ${intent.excludedOffDomainTerms.join(', ')}, "Autonomous Engine", "Zero External Bloat"`,
+    ``,
+    `2. PLANNED NAVIGATION & SECTIONS:`,
+    `- Navigation Links: ${architecture.navigation.map((n) => `${n.label} (${n.href})`).join(' | ')}`,
+    ...architecture.sections.map((s) => `- Section #${s.id} "${s.heading}": ${s.summary}`),
+    ``,
+    `3. TRACEABILITY REQUIREMENTS:`,
+    ...traceability.map((r) => `- [${r.id}] ${r.requirement}`),
+    input.recentContext
+      ? `\n4. ISOLATED SAME-PROJECT REFINEMENT CONTEXT:\n${input.recentContext}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const { response, modelUsed } = await generateWithModelFallback(
+    (model) => ({
+      model,
+      contents: [structuredPrompt],
+      config: {
+        systemInstruction:
+          'You are Kestrel’s Universal Domain-Aware Website Architecture Engine. Never reuse generic SaaS boilerplate, automotive/autonomous vehicle sections, or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user requested domain in INTENT & DOMAIN SPECIFICATION. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> multi-line document with embedded <style>, embedded vanilla <script>, zero external CDN/image URLs). Include working interactive UI matching the requested features (e.g., product catalog + working cart for e-commerce, module progress tracker + quiz for online learning, celestial inspector + quiz for astronomy, specialty directory + appointment form for healthcare, SAE level switcher + specs for automotive, calculator for finance). Ensure responsive CSS: keep the header brand and action/cart buttons on a single line with white-space: nowrap and flex-shrink: 0, and hide secondary nav links below 720px so mobile screens never wrap or crowd.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            replyText: { type: Type.STRING },
+            html: { type: Type.STRING },
+          },
+          required: ['title', 'replyText', 'html'],
         },
-        required: ['title', 'replyText', 'html'],
       },
-    },
-  }));
+    }),
+    PRIMARY_MODEL,
+    18000,
+  );
 
   const raw = (response.text || '').trim();
   const parsed = JSON.parse(raw) as {
@@ -313,15 +349,26 @@ export async function generateWebsiteHtmlWithGemini(input: {
     throw new Error('Website generator returned invalid HTML.');
   }
 
-  const formattedHtml = formatHtmlDocument(parsed.html) || parsed.html;
+  const formattedCandidate = formatHtmlDocument(parsed.html) || parsed.html;
+
+  // Validate Gemini HTML against Domain Consistency Checker & Self-Correction Engine
+  const validated = runUniversalWebsitePipeline({
+    prompt: input.prompt,
+    externalCandidateHtml: formattedCandidate,
+    externalCandidateTitle: parsed.title,
+  });
 
   return {
-    title: (parsed.title || 'Generated Website').trim().slice(0, 80),
+    title: validated.title,
     replyText:
-      (parsed.replyText || '').trim() ||
-      `I built a custom responsive webpage for **${parsed.title || 'your request'}** and opened it in the preview pane.`,
-    html: formattedHtml,
-    modelUsed,
+      validated.regenerationCount === 0 && parsed.replyText?.trim()
+        ? parsed.replyText.trim()
+        : validated.replyText,
+    html: validated.html,
+    modelUsed:
+      validated.regenerationCount === 0
+        ? modelUsed
+        : `${modelUsed} (domain-self-corrected)`,
   };
 }
 

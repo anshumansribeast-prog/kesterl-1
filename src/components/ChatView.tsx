@@ -547,7 +547,11 @@ export function ChatView({
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={`${
+          activeArtifact ? 'hidden lg:flex' : 'flex'
+        } min-w-0 flex-1 flex-col`}
+      >
         <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <div className="mx-auto max-w-3xl">
             {!hasMessages ? (
