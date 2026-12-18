@@ -226,3 +226,82 @@ test('Novel custom domain (Beekeeping) & cross-domain request (Telescope Store) 
   assert.equal(kept.length, 1);
   assert.match(kept[0].content, /astronomy/i);
 });
+
+test('TEST 6: Playable 2D Game request builds HTML5 canvas game with requestAnimationFrame loop, Web Audio synthesizer, and touch/keyboard controls', async () => {
+  const prompt = 'Create a 2D space shooter game called Star Striker';
+  assert.equal(detectWebsiteIntent(prompt), true);
+
+  const turn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-game-6-${Date.now()}`,
+    userText: prompt,
+    deps: {
+      generateWebsiteHtml: async () => {
+        throw new Error('use universal engine');
+      },
+    },
+  });
+
+  assert.equal(turn.assistantMessage.verificationStatus, 'website_artifact');
+  const html = turn.assistantMessage.artifact?.html ?? '';
+  assert.match(html, /<canvas id="game-canvas"/);
+  assert.match(html, /requestAnimationFrame/);
+  assert.match(html, /AudioSys/);
+  assert.match(html, /SpaceGame/);
+  assert.match(html, /btn-sound-toggle|btn-pause-toggle/);
+  assert.match(html, /touch-controls|ctrl-fire/);
+  assert.match(html, /kestrel_hi_/);
+  assert.doesNotMatch(html, /Autonomous Engine|LiDAR|patient intake/i);
+});
+
+test('TEST 7: Snake game prompt builds playable retro snake canvas game', async () => {
+  const prompt = 'Build a retro cyber snake game';
+  assert.equal(detectWebsiteIntent(prompt), true);
+
+  const res = runUniversalWebsitePipeline({ prompt });
+  assert.equal(res.intent.domainId, 'interactive_game');
+  assert.equal(res.consistencyReport.passed, true);
+  assert.match(res.html, /<canvas id="game-canvas"/);
+  assert.match(res.html, /SnakeGame/);
+  assert.match(res.html, /gridSize/);
+  assert.match(res.html, /food/);
+});
+
+test('TEST 8: Full-Stack Engineer portfolio website generates filterable project showcase, skills matrix, and inquiry form', async () => {
+  const prompt = 'Create a portfolio website for a full-stack software engineer';
+  assert.equal(detectWebsiteIntent(prompt), true);
+
+  const turn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-port-8-${Date.now()}`,
+    userText: prompt,
+    deps: {
+      generateWebsiteHtml: async () => {
+        throw new Error('use universal engine');
+      },
+    },
+  });
+
+  assert.equal(turn.assistantMessage.verificationStatus, 'website_artifact');
+  const html = turn.assistantMessage.artifact?.html ?? '';
+  assert.match(html, /Full-Stack Systems Engineer/i);
+  assert.match(html, /id="projects"/);
+  assert.match(html, /id="skills"/);
+  assert.match(html, /id="contact"/);
+  assert.match(html, /renderProjects/);
+  assert.doesNotMatch(html, /Autonomous Engine|LiDAR|patient intake/i);
+});
+
+test('TEST 9: Developer SaaS platform generates interactive code terminal tabs and capacity simulator', async () => {
+  const prompt = 'Build a SaaS developer platform landing page';
+  assert.equal(detectWebsiteIntent(prompt), true);
+
+  const res = runUniversalWebsitePipeline({ prompt });
+  assert.equal(res.intent.domainId, 'saas');
+  assert.equal(res.consistencyReport.passed, true);
+  assert.match(res.html, /terminal-box/);
+  assert.match(res.html, /id="simulator"/);
+  assert.match(res.html, /id="pricing"/);
+  assert.match(res.html, /req-slider/);
+});
+

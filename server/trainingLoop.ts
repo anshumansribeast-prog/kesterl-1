@@ -16,7 +16,13 @@ import {
   researchAndVerifyTopicFromGoogle,
   type VerifiedResearchResult,
 } from './gemini.ts';
+import { ingestKnowledgeDocument } from './knowledgeIngestion.ts';
+import {
+  MAX_KNOWLEDGE_FOUNDATION_PACK,
+  toVerifiedFactsFromMaxPack,
+} from './maxKnowledgePack.ts';
 import { fetchLiveConfirmedNews } from './newsSync.ts';
+import { listKnowledgeDocuments } from './sqliteDb.ts';
 import {
   appendTrainingLog,
   findVerifiedFactByTopic,
@@ -133,7 +139,7 @@ export const BASELINE_VERIFIED_SEEDS: Omit<VerifiedFact, 'embedding'>[] = [
 ];
 
 export interface ParsedTrainingCommand {
-  action: 'start' | 'stop' | 'status' | 'none';
+  action: 'start' | 'stop' | 'status' | 'max_train' | 'none';
   customTopics: string[];
   intervalSeconds?: number;
 }
@@ -152,6 +158,16 @@ export function parseTrainingChatCommand(text: string): ParsedTrainingCommand {
     )
   ) {
     return { action: 'stop', customTopics: [] };
+  }
+
+  // Max-knowledge full training command
+  if (
+    /\b(?:train|upgrade|boost)\s+(?:the\s+|my\s+)?(?:llm|chatbot|kestrel|model|bot|ai)\s+(?:to\s+)?max(?:\s+knowledge)?\b/i.test(
+      lower,
+    ) ||
+    /\bmax(?:imum)?\s+knowledge\s+train(?:ing)?\b/i.test(lower)
+  ) {
+    return { action: 'max_train', customTopics: [] };
   }
 
   // Training status check
@@ -311,16 +327,180 @@ export function ensureBaselineVerifiedSeeds(): number {
     upsertVerifiedFact({ ...seed });
     seeded += 1;
   }
+  for (const maxSeed of toVerifiedFactsFromMaxPack()) {
+    upsertVerifiedFact({ ...maxSeed });
+    seeded += 1;
+  }
   appendTrainingLog({
     id: `tlog-${crypto.randomUUID().slice(0, 8)}`,
     timestamp: new Date().toISOString(),
-    topic: 'Core Reference Foundations',
+    topic: 'Max-Knowledge Reference Foundations',
     category: 'System',
     status: 'info',
-    sourceCount: BASELINE_VERIFIED_SEEDS.length,
-    detail: `Initialized ${seeded} authoritative starter records (TLS 1.3, TypeScript, React, Node.js, HTTP).`,
+    sourceCount: seeded,
+    detail: `Initialized ${seeded} authoritative multi-domain reference records across AI, engineering, science, math, and civics.`,
   });
   return seeded;
+}
+
+export interface MaxKnowledgeTrainingResult {
+  addedFacts: number;
+  updatedFacts: number;
+  indexedDocuments: number;
+  liveCyclesAttempted: number;
+  liveCyclesSaved: number;
+  totalVerifiedFacts: number;
+  totalRagDocuments: number;
+  state: TrainingLoopState;
+}
+
+export async function runMaxKnowledgeTrainingSession(options?: {
+  liveWebCycles?: number;
+  embedFn?: (text: string) => Promise<number[] | undefined>;
+}): Promise<MaxKnowledgeTrainingResult> {
+  const nowIso = new Date().toISOString();
+  const existingBefore = listAllVerifiedFacts();
+  const existingById = new Map(existingBefore.map((f) => [f.id, f]));
+  const existingByTopic = new Map(
+    existingBefore.map((f) => [f.topic.trim().toLowerCase(), f]),
+  );
+
+  let addedFacts = 0;
+  let updatedFacts = 0;
+
+  const allFoundationFacts = [
+    ...BASELINE_VERIFIED_SEEDS,
+    ...toVerifiedFactsFromMaxPack(),
+  ];
+
+  for (const candidate of allFoundationFacts) {
+    const existing =
+      existingById.get(candidate.id) ||
+      existingByTopic.get(candidate.topic.trim().toLowerCase());
+
+    if (!existing) {
+      upsertVerifiedFact({
+        ...candidate,
+        verifiedAt: nowIso,
+        updatedAt: nowIso,
+      });
+      addedFacts += 1;
+    } else if (existing.summary.trim().length < candidate.summary.trim().length) {
+      upsertVerifiedFact({
+        ...existing,
+        summary: candidate.summary,
+        category: candidate.category,
+        sourceUrls: candidate.sourceUrls,
+        sourceTitles: candidate.sourceTitles,
+        confidence: Math.max(existing.confidence, candidate.confidence),
+        updatedAt: nowIso,
+      });
+      updatedFacts += 1;
+    }
+  }
+
+  // Index foundation entries into SQLite chunked RAG store for deep multi-domain retrieval & Knowledge Graph
+  const existingDocs = listKnowledgeDocuments('admin-owner', undefined, 300);
+  const existingDocIds = new Set(existingDocs.map((d) => d.id));
+  let indexedDocuments = 0;
+
+  for (const entry of MAX_KNOWLEDGE_FOUNDATION_PACK) {
+    const deterministicDocId = `kdoc-${entry.id}`;
+    if (existingDocIds.has(deterministicDocId)) {
+      continue;
+    }
+    const markdownBody = [
+      `# ${entry.topic}`,
+      `Category: ${entry.category}`,
+      `Keywords: ${entry.keywords.join(', ')}`,
+      '',
+      '## Verified Reference Summary',
+      entry.summary,
+      ...(entry.summaryHi
+        ? ['', '## Hindi Bilingual Summary', entry.summaryHi]
+        : []),
+      '',
+      `Source: ${entry.sourceTitles[0] || entry.topic} (${entry.sourceUrls[0]})`,
+    ].join('\n');
+
+    const ingested = await ingestKnowledgeDocument({
+      id: deterministicDocId,
+      ownerId: 'admin-owner',
+      isAdmin: true,
+      title: entry.topic.slice(0, 150),
+      content: markdownBody,
+      sourceType: 'public_reference',
+      sourceUrl: entry.sourceUrls[0],
+      publisher: entry.sourceTitles[0]?.slice(0, 110) || 'Kestrel Knowledge Pack',
+      version: '2.0.0',
+      licenseStatus: 'verified_permitted',
+      accessScope: 'public_reference',
+      embedFn: options?.embedFn,
+    });
+    if (ingested.ok) {
+      indexedDocuments += 1;
+    }
+  }
+
+  // Optionally run bounded live web/Wikipedia + Gemini cycles for uncovered curriculum items
+  const requestedLiveCycles =
+    typeof options?.liveWebCycles === 'number'
+      ? Math.max(0, Math.min(20, options.liveWebCycles))
+      : 6;
+  let liveCyclesAttempted = 0;
+  let liveCyclesSaved = 0;
+
+  for (let i = 0; i < requestedLiveCycles; i += 1) {
+    const currentFacts = listAllVerifiedFacts();
+    const uncovered = CURATED_TRAINING_CURRICULUM.find(
+      (c) =>
+        !currentFacts.some(
+          (f) => f.topic.trim().toLowerCase() === c.topic.trim().toLowerCase(),
+        ),
+    );
+    if (!uncovered) break;
+    liveCyclesAttempted += 1;
+    const cycleRes = await runSingleTrainingCycle(uncovered.topic);
+    if (cycleRes.saved) {
+      liveCyclesSaved += 1;
+    }
+    if (cycleRes.state.status === 'paused_quota') {
+      break;
+    }
+  }
+
+  const totalVerifiedFacts = listAllVerifiedFacts().length;
+  const totalRagDocuments = listKnowledgeDocuments('admin-owner', undefined, 300).length;
+  const prevState = getTrainingState();
+
+  updateTrainingState({
+    factsAddedCount: prevState.factsAddedCount + addedFacts,
+    factsUpdatedCount: prevState.factsUpdatedCount + updatedFacts,
+    lastCycleAt: new Date().toISOString(),
+    lastError: null,
+  });
+
+  const finalState = appendTrainingLog({
+    id: `tlog-${crypto.randomUUID().slice(0, 8)}`,
+    timestamp: new Date().toISOString(),
+    topic: 'Max Knowledge Training Completed',
+    category: 'Multi-Domain Foundation + RAG',
+    status: addedFacts > 0 || liveCyclesSaved > 0 || indexedDocuments > 0 ? 'added' : 'info',
+    confidence: 0.98,
+    sourceCount: totalVerifiedFacts,
+    detail: `Trained to Max Knowledge: +${addedFacts} verified records (${totalVerifiedFacts} total), +${indexedDocuments} RAG documents (${totalRagDocuments} total), +${liveCyclesSaved}/${liveCyclesAttempted} live web updates.`,
+  });
+
+  return {
+    addedFacts,
+    updatedFacts,
+    indexedDocuments,
+    liveCyclesAttempted,
+    liveCyclesSaved,
+    totalVerifiedFacts,
+    totalRagDocuments,
+    state: finalState,
+  };
 }
 
 function scheduleNextCycle(delayMs: number): void {

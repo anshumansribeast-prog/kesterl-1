@@ -523,6 +523,23 @@ export function formatHtmlDocument(rawHtml: string): string {
 
       if (tok.rawTagType === 'script') {
         const isJsonScript = /type=["']application\/(?:ld\+)?json["']/i.test(openClean);
+        const reindentOriginal = (src: string): string => {
+          const rawLines = src.replace(/\r\n?/g, '\n').split('\n');
+          while (rawLines.length > 0 && !rawLines[0].trim()) rawLines.shift();
+          while (rawLines.length > 0 && !rawLines[rawLines.length - 1].trim()) rawLines.pop();
+          const minIndent = rawLines.reduce((min, l) => {
+            if (!l.trim()) return min;
+            const m = l.match(/^(\s*)/);
+            return Math.min(min, m ? m[1].length : 0);
+          }, Infinity);
+          return rawLines
+            .map((l) =>
+              l.trim()
+                ? `${innerPad}${l.slice(Number.isFinite(minIndent) ? minIndent : 0)}`
+                : '',
+            )
+            .join('\n');
+        };
         let formattedScript = '';
         if (isJsonScript) {
           try {
@@ -534,24 +551,27 @@ export function formatHtmlDocument(rawHtml: string): string {
             formattedScript = formatJsBlock(bodyRaw, innerPad);
           }
         } else if (needsCodeFormatting(bodyRaw, 60)) {
-          formattedScript = formatJsBlock(bodyRaw, innerPad);
+          const candidateJs = formatJsBlock(bodyRaw, innerPad);
+          const isModule = /\b(import|export)\s+/m.test(bodyRaw);
+          let rawOk = true;
+          let candidateOk = true;
+          if (!isModule) {
+            try {
+              // eslint-disable-next-line no-new-func
+              new Function(bodyRaw);
+            } catch {
+              rawOk = false;
+            }
+            try {
+              // eslint-disable-next-line no-new-func
+              new Function(candidateJs);
+            } catch {
+              candidateOk = false;
+            }
+          }
+          formattedScript = !candidateOk && rawOk ? reindentOriginal(bodyRaw) : candidateJs;
         } else {
-          // Preserve clean multi-line JS indentation re-anchored to innerPad
-          const rawLines = bodyRaw.replace(/\r\n?/g, '\n').split('\n');
-          while (rawLines.length > 0 && !rawLines[0].trim()) rawLines.shift();
-          while (rawLines.length > 0 && !rawLines[rawLines.length - 1].trim()) rawLines.pop();
-          const minIndent = rawLines.reduce((min, l) => {
-            if (!l.trim()) return min;
-            const m = l.match(/^(\s*)/);
-            return Math.min(min, m ? m[1].length : 0);
-          }, Infinity);
-          formattedScript = rawLines
-            .map((l) =>
-              l.trim()
-                ? `${innerPad}${l.slice(Number.isFinite(minIndent) ? minIndent : 0)}`
-                : '',
-            )
-            .join('\n');
+          formattedScript = reindentOriginal(bodyRaw);
         }
         out.push(`${pad}${openClean}`);
         if (formattedScript) out.push(formattedScript);

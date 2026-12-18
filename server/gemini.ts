@@ -321,7 +321,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
       contents: [structuredPrompt],
       config: {
         systemInstruction:
-          'You are Kestrel’s Universal Domain-Aware Website Architecture Engine. Never reuse generic SaaS boilerplate, automotive/autonomous vehicle sections, or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user requested domain in INTENT & DOMAIN SPECIFICATION. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> multi-line document with embedded <style>, embedded vanilla <script>, zero external CDN/image URLs). Include working interactive UI matching the requested features (e.g., product catalog + working cart for e-commerce, module progress tracker + quiz for online learning, celestial inspector + quiz for astronomy, specialty directory + appointment form for healthcare, SAE level switcher + specs for automotive, calculator for finance). Ensure responsive CSS: keep the header brand and action/cart buttons on a single line with white-space: nowrap and flex-shrink: 0, and hide secondary nav links below 720px so mobile screens never wrap or crowd.',
+          'You are Kestrel’s Universal Domain-Aware Website & Game Architecture Engine. Never reuse generic SaaS boilerplate, automotive/autonomous vehicle sections, or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user requested domain in INTENT & DOMAIN SPECIFICATION. If the user requests a GAME (e.g. space shooter, arcade, snake, brick breaker, runner, puzzle, canvas game): generate a complete, fully playable HTML5 Canvas game with 60 FPS requestAnimationFrame game loop, player controls (keyboard WASD/arrows/Space AND virtual on-screen touch controls for mobile), Web Audio API procedural sound synthesizer (oscillator laser/explosion/pickup sounds with mute toggle so zero external audio files are needed), particle explosions, score/lives/multiplier HUD, start/pause/game over states with restart, and localStorage high score. If generating a website: include working interactive UI matching the requested features (e.g., product catalog + working cart for e-commerce, module progress tracker + quiz for online learning, celestial inspector for astronomy, specialty directory + appointment form for healthcare, developer portfolio with project filter + skills matrix, SaaS code tabs + metrics calculator, gym schedule + calorie calculator). Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, and hide secondary nav links below 720px so mobile screens never wrap or crowd. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> multi-line document with embedded <style>, embedded vanilla <script>, zero external CDN/image URLs).',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -349,7 +349,15 @@ export async function generateWebsiteHtmlWithGemini(input: {
     throw new Error('Website generator returned invalid HTML.');
   }
 
-  const formattedCandidate = formatHtmlDocument(parsed.html) || parsed.html;
+  let candidateHtml = parsed.html;
+  if (candidateHtml.includes('localStorage') && !candidateHtml.includes('_kmem_shim')) {
+    const shim = `<script id="_kmem_shim">try{window.localStorage.getItem('__k');}catch(e){var _m={};try{Object.defineProperty(window,'localStorage',{value:{getItem:function(k){return _m[k]||null;},setItem:function(k,v){_m[k]=String(v);},removeItem:function(k){delete _m[k];},clear:function(){_m={};}},configurable:true});}catch(err){}}</script>`;
+    candidateHtml = candidateHtml.includes('<head>')
+      ? candidateHtml.replace('<head>', `<head>\n  ${shim}`)
+      : shim + candidateHtml;
+  }
+
+  const formattedCandidate = formatHtmlDocument(candidateHtml) || candidateHtml;
 
   // Validate Gemini HTML against Domain Consistency Checker & Self-Correction Engine
   const validated = runUniversalWebsitePipeline({

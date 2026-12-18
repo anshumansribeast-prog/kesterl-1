@@ -60,6 +60,7 @@ import {
 import {
   getTrainingState,
   initTrainingLoopOnServerStart,
+  runMaxKnowledgeTrainingSession,
   runSingleTrainingCycle,
   setCustomTrainingTopics,
   startTrainingLoop,
@@ -1143,6 +1144,18 @@ async function createApp() {
       saved: result.saved,
       fact: result.fact ? { ...result.fact, embedding: undefined } : undefined,
       log: result.log,
+      trainingState: result.state,
+      snapshot: getSnapshotForUser(req.authUser!),
+    });
+  });
+
+  app.post('/api/training/max-train', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const { liveWebCycles } = req.body ?? {};
+    const result = await runMaxKnowledgeTrainingSession({
+      liveWebCycles: typeof liveWebCycles === 'number' ? liveWebCycles : 8,
+    });
+    res.json({
+      ...result,
       trainingState: result.state,
       snapshot: getSnapshotForUser(req.authUser!),
     });

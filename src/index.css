@@ -60,6 +60,65 @@
   background: rgba(113, 113, 122, 0.45);
 }
 
+/* Atmospheric Canvas Backgrounds */
+.kestrel-chat-canvas {
+  background-color: #f7f9f8;
+  background-image:
+    radial-gradient(ellipse 90% 55% at 50% -10%, rgba(13, 148, 136, 0.08), transparent 70%),
+    radial-gradient(circle, rgba(15, 118, 110, 0.07) 1px, transparent 1px);
+  background-size: 100% 100%, 26px 26px;
+  background-attachment: local, local;
+}
+
+:where(.dark, .dark *) .kestrel-chat-canvas {
+  background-color: #080c0d;
+  background-image:
+    radial-gradient(ellipse 90% 55% at 50% -10%, rgba(20, 184, 166, 0.12), transparent 70%),
+    radial-gradient(circle, rgba(45, 212, 191, 0.065) 1px, transparent 1px);
+  background-size: 100% 100%, 26px 26px;
+  background-attachment: local, local;
+}
+
+.kestrel-hero-canvas {
+  background-color: #f8faf9;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -5%, rgba(13, 148, 136, 0.09), transparent 70%),
+    radial-gradient(circle, rgba(15, 118, 110, 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px;
+}
+
+:where(.dark, .dark *) .kestrel-hero-canvas {
+  background-color: #080c0d;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -5%, rgba(20, 184, 166, 0.14), transparent 70%),
+    radial-gradient(circle, rgba(45, 212, 191, 0.065) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px;
+}
+
+.kestrel-glass-dock {
+  background-color: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+:where(.dark, .dark *) .kestrel-glass-dock {
+  background-color: rgba(12, 18, 20, 0.85);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.kestrel-card-surface {
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+:where(.dark, .dark *) .kestrel-card-surface {
+  background-color: rgba(14, 20, 22, 0.92);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -67,3 +126,4 @@
     transition-duration: 0.01ms !important;
   }
 }
+

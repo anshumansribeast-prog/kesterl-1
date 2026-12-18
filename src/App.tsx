@@ -979,6 +979,28 @@ export default function App() {
     }
   };
 
+  const handleRunMaxTraining = async () => {
+    const res = await authFetch('/api/training/max-train', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ liveWebCycles: 8 }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Max-knowledge training failed.');
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+    return {
+      totalVerifiedFacts: Number(data.totalVerifiedFacts ?? 0),
+      totalRagDocuments: Number(data.totalRagDocuments ?? 0),
+      addedFacts: Number(data.addedFacts ?? 0),
+      indexedDocuments: Number(data.indexedDocuments ?? 0),
+      liveCyclesSaved: Number(data.liveCyclesSaved ?? 0),
+    };
+  };
+
   const handleCreateMemoryNote = async (
     content: string,
     category: MemoryCategory,
@@ -1436,6 +1458,7 @@ export default function App() {
       onStartTraining={handleStartTraining}
       onStopTraining={handleStopTraining}
       onRunTrainingCycle={handleRunTrainingCycle}
+      onRunMaxTraining={handleRunMaxTraining}
       onCreateGreetingQuote={handleCreateGreetingQuote}
       onDeleteGreetingQuote={handleDeleteGreetingQuote}
       onCreateVerifiedFact={handleCreateVerifiedFact}

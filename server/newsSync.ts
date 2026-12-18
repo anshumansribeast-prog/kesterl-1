@@ -168,7 +168,35 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
       const wikiJson = (await wikiRes.json().catch(() => null)) as {
         query?: { search?: WikiSearchItem[] };
       } | null;
-      const hits = wikiJson?.query?.search ?? [];
+      let hits = wikiJson?.query?.search ?? [];
+
+      // Fallback: if multi-clause curriculum title returned 0 results, query the primary sub-phrase
+      if (hits.length === 0) {
+        const shortPhrase = cleanQuery
+          .split(/[,:;()]|\band\b|\bvs\b/i)[0]
+          ?.trim()
+          .split(/\s+/)
+          .slice(0, 4)
+          .join(' ');
+        if (shortPhrase && shortPhrase.length >= 3 && shortPhrase.toLowerCase() !== cleanQuery.toLowerCase()) {
+          const fallbackWikiRes = await fetch(
+            `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+              shortPhrase,
+            )}&format=json&srlimit=3`,
+            {
+              signal: controller.signal,
+              headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+            },
+          ).catch(() => null);
+          if (fallbackWikiRes && fallbackWikiRes.ok) {
+            const fallbackJson = (await fallbackWikiRes.json().catch(() => null)) as {
+              query?: { search?: WikiSearchItem[] };
+            } | null;
+            hits = fallbackJson?.query?.search ?? [];
+          }
+        }
+      }
+
       const topTitles = hits
         .map((h) => h.title?.trim())
         .filter((t): t is string => Boolean(t))

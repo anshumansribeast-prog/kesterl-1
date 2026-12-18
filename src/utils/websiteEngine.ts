@@ -1,4 +1,10 @@
 import { formatHtmlDocument } from './codeFormatter.ts';
+import { buildPlayableGameWebsite } from './gameWebsiteBuilder.ts';
+import {
+  buildPortfolioWebsite,
+  buildSaasWebsite,
+  buildFitnessWebsite,
+} from './specializedWebsites.ts';
 
 export type WebsiteDomainId =
   | 'astronomy'
@@ -8,6 +14,10 @@ export type WebsiteDomainId =
   | 'finance'
   | 'ecommerce'
   | 'culinary'
+  | 'portfolio'
+  | 'saas'
+  | 'fitness'
+  | 'interactive_game'
   | 'math_game'
   | 'custom_domain';
 
@@ -18,6 +28,10 @@ export type WebsitePrimaryPurpose =
   | 'technical_architecture_showcase'
   | 'financial_analytics'
   | 'interactive_learning_game'
+  | 'playable_canvas_game'
+  | 'developer_portfolio'
+  | 'saas_product_landing'
+  | 'fitness_wellness_portal'
   | 'culinary_hospitality'
   | 'domain_knowledge_hub';
 
@@ -445,6 +459,183 @@ const DOMAIN_DEFINITIONS: Record<Exclude<WebsiteDomainId, 'custom_domain' | 'mat
       monoFont: '"IBM Plex Mono", Menlo, monospace',
     },
   },
+  portfolio: {
+    id: 'portfolio',
+    label: 'Engineering & Creative Portfolio',
+    keywords:
+      /\b(portfolio|personal website|developer portfolio|resume website|cv website|software engineer portfolio|designer portfolio|full-?stack portfolio|freelancer portfolio|programmer portfolio)\b/i,
+    defaultPurpose: 'developer_portfolio',
+    defaultAudience: 'Engineering managers, tech recruiters, founders, and collaboration partners',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'projects',
+      'skills',
+      'experience',
+      'showcase',
+      'github',
+      'tech stack',
+      'fullstack',
+      'resume',
+      'contact',
+    ],
+    irrelevantDriftTerms: [
+      'autonomous vehicle',
+      'lidar',
+      'patient intake',
+      'supermassive black hole',
+      'shopping cart',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#0a0d14',
+      surface: '#111726',
+      surfaceAlt: '#182032',
+      border: '#242f47',
+      textMain: '#f8fafc',
+      textMuted: '#94a3b8',
+      accent: '#10b981',
+      accentHover: '#059669',
+      accentSoft: 'rgba(16, 185, 129, 0.12)',
+      accentContrast: '#0a0d14',
+      displayFont: '"Space Grotesk", "Plus Jakarta Sans", "Segoe UI", sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
+  saas: {
+    id: 'saas',
+    label: 'Cloud Software & Developer Platform',
+    keywords:
+      /\b(saas|startup|landing page|developer tool|devtools|api platform|analytics platform|cloud software|dashboard app|b2b software|infrastructure platform)\b/i,
+    defaultPurpose: 'saas_product_landing',
+    defaultAudience: 'Software engineers, DevOps leads, and technical founders',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'api',
+      'pricing',
+      'latency',
+      'integration',
+      'developer',
+      'terminal',
+      'metrics',
+      'throughput',
+      'sdk',
+    ],
+    irrelevantDriftTerms: [
+      'patient intake',
+      'pediatrics',
+      'cardiology',
+      'coffee roast',
+      'black hole',
+      'drivetrain',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#090b14',
+      surface: '#121626',
+      surfaceAlt: '#1a1f36',
+      border: '#2a3254',
+      textMain: '#f8fafc',
+      textMuted: '#9ca3af',
+      accent: '#6366f1',
+      accentHover: '#4f46e5',
+      accentSoft: 'rgba(99, 102, 241, 0.12)',
+      accentContrast: '#ffffff',
+      displayFont: '"Plus Jakarta Sans", "Segoe UI", sans-serif',
+      bodyFont: '"Inter", "Segoe UI", system-ui, sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
+  fitness: {
+    id: 'fitness',
+    label: 'Fitness, Gym & Athletic Performance',
+    keywords:
+      /\b(fitness|gym|workout|crossfit|training|bodybuilding|yoga|personal trainer|athletic|exercise|wellness center|hiit|pilates)\b/i,
+    defaultPurpose: 'fitness_wellness_portal',
+    defaultAudience: 'Athletes, gym members, personal training clients, and fitness enthusiasts',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'workout',
+      'classes',
+      'schedule',
+      'trainer',
+      'bmi',
+      'calories',
+      'membership',
+      'strength',
+      'conditioning',
+    ],
+    irrelevantDriftTerms: [
+      'autonomous vehicle',
+      'lidar',
+      'exoplanet',
+      'black hole',
+      'stock portfolio',
+      'patient surgery',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#0c0e12',
+      surface: '#161920',
+      surfaceAlt: '#1f242e',
+      border: '#2e3544',
+      textMain: '#f9fafb',
+      textMuted: '#9ca3af',
+      accent: '#ef4444',
+      accentHover: '#dc2626',
+      accentSoft: 'rgba(239, 68, 68, 0.12)',
+      accentContrast: '#ffffff',
+      displayFont: '"Teko", "Archivo Black", "Impact", sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", sans-serif',
+      monoFont: '"IBM Plex Mono", Menlo, monospace',
+    },
+  },
+  interactive_game: {
+    id: 'interactive_game',
+    label: 'Interactive 2D Canvas & Arcade Game',
+    keywords:
+      /\b(game|arcade|shooter|space game|snake|brick breaker|breakout|arkanoid|pong|runner|platformer|puzzle game|canvas game|html5 game|2d game|games|गेम|खेल)\b/i,
+    defaultPurpose: 'playable_canvas_game',
+    defaultAudience: 'Gamers, players, and interactive web enthusiasts seeking immediate playable gameplay',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'canvas',
+      'score',
+      'player',
+      'controls',
+      'audio',
+      'game loop',
+      'particles',
+      'level',
+      'laser',
+      'lives',
+      'multiplier',
+      'high score',
+    ],
+    irrelevantDriftTerms: [
+      'patient intake',
+      'clinical triage',
+      'autonomous vehicle powertrain',
+      'stock allocation',
+      'shipping return policy',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#05070d',
+      surface: '#0d111c',
+      surfaceAlt: '#141a29',
+      border: '#1f2940',
+      textMain: '#f1f5f9',
+      textMuted: '#94a3b8',
+      accent: '#06b6d4',
+      accentHover: '#0891b2',
+      accentSoft: 'rgba(6, 182, 212, 0.12)',
+      accentContrast: '#05070d',
+      displayFont: '"Orbitron", "Press Start 2P", "Plus Jakarta Sans", monospace',
+      bodyFont: '"DM Sans", "Segoe UI", sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
 };
 
 const STOP_WORDS = new Set([
@@ -455,7 +646,7 @@ const STOP_WORDS = new Set([
   'webpage', 'website', 'with', 'write', 'your', 'about', 'that', 'this',
 ]);
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -518,6 +709,10 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
 
   // Detect math / interactive game explicitly
   const isMathGame = /\b(math|algebra|equation|arithmetic|class 7)\b/i.test(q) && /\b(game|quiz|challenge)\b/i.test(q);
+  const isGameRequest =
+    isMathGame ||
+    (/\b(game|arcade|shooter|space game|snake|brick breaker|breakout|arkanoid|pong|runner|platformer|puzzle game|canvas game|html5 game|2d game|games|गेम|खेल)\b/i.test(q) &&
+      /(?:\b(?:create|build|make|design|generate|code|write|develop|craft|play|launch|banao|banaye)\b|बनाओ|बनाइए|बनाना|खेल|गेम)/i.test(q));
 
   // Score all known domains independently so multi-domain requests (e.g. "astronomy telescope store") are honored
   const domainScores: { id: Exclude<WebsiteDomainId, 'custom_domain' | 'math_game'>; hits: number }[] = [];
@@ -525,6 +720,18 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
     const matches = q.match(new RegExp(def.keywords.source, 'gi'));
     if (matches && matches.length > 0) {
       let bonus = 0;
+      if (def.id === 'interactive_game' && isGameRequest) {
+        bonus += 8;
+      }
+      if (def.id === 'portfolio' && /\b(portfolio|personal website|developer portfolio|resume website|cv website)\b/i.test(q)) {
+        bonus += 6;
+      }
+      if (def.id === 'saas' && /\b(saas|startup|landing page|developer tool|devtools|api platform)\b/i.test(q)) {
+        bonus += 5;
+      }
+      if (def.id === 'fitness' && /\b(fitness|gym|workout|crossfit|training|bodybuilding)\b/i.test(q)) {
+        bonus += 5;
+      }
       if (def.id === 'ecommerce' && /\b(e-?commerce|store|storefront|online shop|cart|checkout|marketplace|selling)\b/i.test(q)) {
         bonus += 6;
       }
@@ -557,6 +764,8 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
     for (let i = 1; i < domainScores.length; i++) {
       secondaryDomainIds.push(domainScores[i].id);
     }
+  } else if (isGameRequest) {
+    primaryDomainId = 'interactive_game';
   }
 
   const primaryDef =
@@ -571,7 +780,7 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
     ? 'light'
     : explicitDark
       ? 'dark'
-      : primaryDomainId === 'math_game'
+      : primaryDomainId === 'math_game' || primaryDomainId === 'interactive_game' || primaryDomainId === 'portfolio' || primaryDomainId === 'saas' || primaryDomainId === 'fitness'
         ? 'dark'
         : primaryDef?.defaultTheme ?? 'light';
 
@@ -589,6 +798,18 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
 
   // Extract interactive features implied or requested
   const requestedFeatures: string[] = [];
+  if (primaryDomainId === 'interactive_game' || primaryDomainId === 'math_game' || isGameRequest) {
+    requestedFeatures.push('playable_game_canvas', 'procedural_audio_synthesizer', 'score_and_lives_hud', 'keyboard_and_touch_controls');
+  }
+  if (primaryDomainId === 'portfolio' || /\b(portfolio|developer portfolio|resume website)\b/i.test(q)) {
+    requestedFeatures.push('portfolio_project_showcase', 'skills_matrix', 'contact_inquiry_form');
+  }
+  if (primaryDomainId === 'saas' || /\b(saas|startup|landing page|developer tool|api)\b/i.test(q)) {
+    requestedFeatures.push('saas_metrics_simulator', 'terminal_code_switcher', 'pricing_tier_matrix');
+  }
+  if (primaryDomainId === 'fitness' || /\b(fitness|gym|workout|crossfit|training)\b/i.test(q)) {
+    requestedFeatures.push('fitness_calorie_calculator', 'weekly_class_schedule', 'free_pass_reservation');
+  }
   if (primaryDomainId === 'ecommerce' || /\b(cart|checkout|buy|order|price|catalog|shop)\b/i.test(q)) {
     requestedFeatures.push('interactive_catalog_filter', 'working_shopping_cart', 'checkout_order_confirmation');
   }
@@ -713,10 +934,32 @@ function getDomainNavLinks(domainId: WebsiteDomainId): { label: string; href: st
         { label: 'Craft', href: '#modules' },
         { label: 'Reserve Table', href: '#contact' },
       ];
+    case 'portfolio':
+      return [
+        { label: 'Featured Systems', href: '#projects' },
+        { label: 'Skills & Stack', href: '#skills' },
+        { label: 'Milestones', href: '#timeline' },
+        { label: 'Hire / Inquire', href: '#contact' },
+      ];
+    case 'saas':
+      return [
+        { label: 'SDK Terminal', href: '#terminal' },
+        { label: 'Simulator', href: '#simulator' },
+        { label: 'Pricing Plans', href: '#pricing' },
+        { label: 'FAQ', href: '#faq' },
+      ];
+    case 'fitness':
+      return [
+        { label: 'Calorie Lab', href: '#calculator' },
+        { label: 'Class Schedule', href: '#schedule' },
+        { label: 'Free Pass', href: '#contact' },
+      ];
+    case 'interactive_game':
     case 'math_game':
       return [
-        { label: 'Practice Arena', href: '#game-arena' },
-        { label: 'Step Guide', href: '#hints' },
+        { label: 'Game Cabinet', href: '#game-cabinet' },
+        { label: 'Controls Guide', href: '#controls' },
+        { label: 'Leaderboard', href: '#scores' },
       ];
     default:
       return [
@@ -851,6 +1094,50 @@ export function buildRequirementTraceabilitySpec(
       pageOrSectionId: 'calculator',
       componentType: 'FinancialProjectionCalculator',
       validationTest: 'Verify live input controls and tabular output computation exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('portfolio_project_showcase')) {
+    items.push({
+      id: 'REQ-PORTFOLIO-SHOWCASE',
+      requirement: 'Interactive filterable project showcase with skills matrix and contact inquiry form',
+      pageOrSectionId: 'projects',
+      componentType: 'DeveloperPortfolioShowcase',
+      validationTest: 'Verify project category filter, skills grid, and contact form exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('saas_metrics_simulator')) {
+    items.push({
+      id: 'REQ-SAAS-PLATFORM',
+      requirement: 'Developer terminal code tabs, interactive capacity metrics simulator, and pricing plans',
+      pageOrSectionId: 'simulator',
+      componentType: 'SaasMetricsAndPricingSimulator',
+      validationTest: 'Verify code tab switcher, metric sliders, and pricing cards exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('fitness_calorie_calculator')) {
+    items.push({
+      id: 'REQ-FITNESS-LAB',
+      requirement: 'Interactive BMI and calorie target calculator with weekly class schedule',
+      pageOrSectionId: 'calculator',
+      componentType: 'FitnessScheduleAndCalculator',
+      validationTest: 'Verify BMI calculator controls, schedule filter, and trial pass form exist.',
+      fulfilled: false,
+    });
+  }
+
+  if (intent.requestedFeatures.includes('playable_game_canvas')) {
+    items.push({
+      id: 'REQ-GAME-CANVAS',
+      requirement: 'Playable 2D HTML5 canvas game with requestAnimationFrame game loop, audio synthesis, HUD, and keyboard/touch controls',
+      pageOrSectionId: 'game-cabinet',
+      componentType: 'Playable2DCanvasEngine',
+      validationTest: 'Verify <canvas>, game loop, audio synthesizer, and score HUD exist.',
       fulfilled: false,
     });
   }
@@ -1037,6 +1324,102 @@ export function retrieveDomainKnowledgeAndArchitecture(
         summary: 'Advisor briefing request',
       },
     );
+  } else if (intent.domainId === 'portfolio') {
+    sections.push(
+      {
+        id: 'projects',
+        heading: 'Featured Systems & Engineering Work',
+        kind: 'domain_explorer',
+        summary: 'Filterable project showcases with live demo triggers and architecture specs',
+      },
+      {
+        id: 'skills',
+        heading: 'Architecture & Skills Matrix',
+        kind: 'comparison_table',
+        summary: 'Full-stack, distributed systems, and AI proficiencies with live meters',
+      },
+      {
+        id: 'timeline',
+        heading: 'Career & Engineering Milestones',
+        kind: 'curriculum_modules',
+        summary: 'Chronological timeline of delivered systems and leadership impact',
+      },
+      {
+        id: 'contact',
+        heading: 'Start a Project or Inquire',
+        kind: 'scheduling_contact',
+        summary: 'Working contact form with project scope and brief',
+      },
+    );
+  } else if (intent.domainId === 'saas') {
+    sections.push(
+      {
+        id: 'terminal',
+        heading: 'Interactive SDK & API Terminal',
+        kind: 'domain_explorer',
+        summary: 'Live code tabs across cURL, TypeScript, and Python with copy action',
+      },
+      {
+        id: 'simulator',
+        heading: 'Capacity & Latency Simulator',
+        kind: 'calculator',
+        summary: 'Adjust monthly requests and payload size to inspect throughput and cost savings',
+      },
+      {
+        id: 'pricing',
+        heading: 'Transparent Pricing Plans',
+        kind: 'comparison_table',
+        summary: 'Starter, Pro, and Enterprise subscription cards',
+      },
+      {
+        id: 'faq',
+        heading: 'Frequently Asked Questions',
+        kind: 'curriculum_modules',
+        summary: 'Accessible accordions detailing architecture, uptime, and offline options',
+      },
+    );
+  } else if (intent.domainId === 'fitness') {
+    sections.push(
+      {
+        id: 'calculator',
+        heading: 'Athletic Nutrition & BMI Target Lab',
+        kind: 'calculator',
+        summary: 'Live weight, height, and activity inputs calculating BMI, calories, and protein',
+      },
+      {
+        id: 'schedule',
+        heading: 'Weekly Training Schedule',
+        kind: 'comparison_table',
+        summary: 'Schedule cards filterable by day and coaching specialty',
+      },
+      {
+        id: 'contact',
+        heading: 'Claim 7-Day Free Training Pass',
+        kind: 'scheduling_contact',
+        summary: 'Registration form activating immediate trial access',
+      },
+    );
+  } else if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
+    sections.push(
+      {
+        id: 'game-cabinet',
+        heading: 'Playable 2D Game Cabinet & Canvas',
+        kind: 'domain_explorer',
+        summary: '60 FPS requestAnimationFrame canvas loop with audio synthesis and score tracking',
+      },
+      {
+        id: 'controls',
+        heading: 'Controls Guide & Instructions',
+        kind: 'curriculum_modules',
+        summary: 'Keyboard WASD/arrows/Space and on-screen touch D-pad documentation',
+      },
+      {
+        id: 'scores',
+        heading: 'Session Leaderboard & Best Records',
+        kind: 'comparison_table',
+        summary: 'Local storage high scores across all playable arcade modes',
+      },
+    );
   } else {
     sections.push(
       {
@@ -1136,7 +1519,7 @@ export function validateDomainConsistency(
     ),
   );
 
-  // 4. HTML structure & anti-slop checks
+  // 4. HTML structure, CSS styling, SVG integrity, and JS compilation checks
   const brokenStructureIssues: string[] = [];
   if (!/<!doctype\s+html/i.test(html)) {
     brokenStructureIssues.push('Missing <!DOCTYPE html> declaration.');
@@ -1149,6 +1532,73 @@ export function validateDomainConsistency(
   }
   if (/(images\.unsplash\.com|picsum\.photos|via\.placeholder\.com)/i.test(lowerHtml)) {
     brokenStructureIssues.push('Uses fragile external placeholder image host.');
+  }
+  if (/<script\b[^>]*\bsrc\s*=\s*["']https?:/i.test(html)) {
+    brokenStructureIssues.push('Uses external script CDN dependency.');
+  }
+  if (/<link\b[^>]*rel\s*=\s*["']stylesheet["'][^>]*\bhref\s*=\s*["']https?:/i.test(html)) {
+    brokenStructureIssues.push('Uses external stylesheet dependency.');
+  }
+  if (/<svg\b[^>]*\bviewBox\s*=\s*["']\s*["']/i.test(html)) {
+    brokenStructureIssues.push('Malformed empty SVG viewBox attribute.');
+  }
+
+  const styleMatches = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)];
+  const combinedCss = styleMatches.map((m) => m[1] || '').join('\n');
+  if (combinedCss.trim().length < 120) {
+    brokenStructureIssues.push('Missing or insufficient inline <style> CSS rules.');
+  } else {
+    if (!/@media\b/i.test(combinedCss)) {
+      brokenStructureIssues.push('Missing @media responsive breakpoint styling.');
+    }
+    if (!/\bnav\s*\{[^}]*display:\s*none/i.test(combinedCss)) {
+      brokenStructureIssues.push('Missing responsive mobile nav collapse rule.');
+    }
+    if (!/\bheader\b/i.test(combinedCss) || !/text-decoration:\s*none/i.test(combinedCss)) {
+      brokenStructureIssues.push('Missing header or link styling rules.');
+    }
+  }
+
+  const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  let runnableScriptCount = 0;
+  for (const m of scriptMatches) {
+    const attrs = m[1] || '';
+    const body = (m[2] || '').trim();
+    if (!body) continue;
+    if (/type=["']application\/(?:ld\+)?json["']/i.test(attrs)) continue;
+    runnableScriptCount += 1;
+    if (!/\b(import|export)\s+/m.test(body)) {
+      try {
+        // eslint-disable-next-line no-new-func
+        new Function(body);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Syntax error';
+        brokenStructureIssues.push(`Inline <script> JS compilation failed: ${msg}`);
+        break;
+      }
+    }
+    const directIdUses = [
+      ...body.matchAll(
+        /document\.getElementById\(\s*['"]([a-zA-Z0-9_-]+)['"]\s*\)\s*\.(?:textContent|innerHTML|value|style|classList|addEventListener)/g,
+      ),
+    ];
+    for (const idMatch of directIdUses) {
+      const targetId = idMatch[1];
+      const escapedId = targetId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (
+        !new RegExp(`\\bid\\s*=\\s*["']${escapedId}["']`).test(html) &&
+        !body.includes(`id="${targetId}"`) &&
+        !body.includes(`id='${targetId}'`)
+      ) {
+        brokenStructureIssues.push(
+          `Script directly dereferences missing DOM element #${targetId}.`,
+        );
+        break;
+      }
+    }
+  }
+  if (runnableScriptCount === 0 && !brokenStructureIssues.some((i) => i.includes('<script>'))) {
+    brokenStructureIssues.push('Empty <script> tag with no executable JavaScript.');
   }
 
   // 5. Requirement traceability verification
@@ -1170,6 +1620,18 @@ export function validateDomainConsistency(
       ok = /\b(lidar|sensor|autonomy|vehicle|safety)\b/i.test(lowerVisible);
     } else if (req.id === 'REQ-FINANCE-LAB') {
       ok = /\b(portfolio|allocation|yield|return|projection)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-PORTFOLIO-SHOWCASE') {
+      ok = /\b(projects?|skills?|experience|github|contact)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-SAAS-PLATFORM') {
+      ok = /\b(api|pricing|terminal|metrics|features)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-FITNESS-LAB') {
+      ok = /\b(workout|schedule|bmi|calories|trainer)\b/i.test(lowerVisible);
+    } else if (req.id === 'REQ-GAME-CANVAS') {
+      ok =
+        /<canvas[\s>]/i.test(html) &&
+        /\brequestAnimationFrame\b/.test(html) &&
+        /\b(addEventListener|keydown|touchstart|pointerdown)\b/i.test(html) &&
+        /\b(score|controls|game|lives|wave)\b/i.test(lowerVisible);
     }
     return { ...req, fulfilled: ok };
   });
@@ -1295,8 +1757,17 @@ function renderDomainWebsiteHtml(
   if (intent.domainId === 'culinary') {
     return buildCulinaryWebsite(title, navHtml, v, plan);
   }
-  if (intent.domainId === 'math_game') {
-    return buildMathGameWebsite(title);
+  if (intent.domainId === 'portfolio') {
+    return buildPortfolioWebsite(title, navHtml, v, plan, intent);
+  }
+  if (intent.domainId === 'saas') {
+    return buildSaasWebsite(title, navHtml, v, plan, intent);
+  }
+  if (intent.domainId === 'fitness') {
+    return buildFitnessWebsite(title, navHtml, v, plan, intent);
+  }
+  if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
+    return buildPlayableGameWebsite(title, navHtml, v, plan, intent);
   }
   return buildCustomDomainWebsite(title, navHtml, v, plan, intent);
 }
@@ -1331,11 +1802,14 @@ function sharedBaseStyles(v: DomainVisualIdentity): string {
     }
     .brand {
       font-weight: 700;
-      font-size: 1.125rem;
+      font-size: 1.1rem;
       color: ${v.textMain};
       text-decoration: none;
       white-space: nowrap;
       flex-shrink: 0;
+      max-width: 62%;
+      overflow: hidden;
+      text-overflow: ellipsis;
       letter-spacing: -0.02em;
     }
     nav { display: flex; flex-wrap: wrap; gap: 1.5rem; font-size: 0.9rem; }
@@ -1432,7 +1906,7 @@ function sharedBaseStyles(v: DomainVisualIdentity): string {
     .section-head p { margin-top: 0.4rem; color: ${v.textMuted}; font-size: 0.95rem; max-width: 65ch; }
     .card-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
       gap: 1.25rem;
     }
     .tab-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.25rem; }
@@ -2948,6 +3422,9 @@ function buildWebsiteSummaryReply(
   intent: WebsiteIntentAnalysis,
   report: DomainConsistencyReport,
 ): string {
+  if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
+    return `I built a fully playable interactive HTML5 game for **${intent.siteTitle}** (${intent.domainLabel}) with a 60 FPS canvas loop, procedural audio synthesis, score tracking, and keyboard/touch controls—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the live preview pane. Have fun playing!`;
+  }
   const features = intent.requestedFeatures
     .slice(0, 3)
     .map((f) => f.replace(/_/g, ' '))

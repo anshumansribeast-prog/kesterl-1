@@ -95,18 +95,18 @@ test('chatOrchestrator falls back to Wikipedia/News evidence when topic is not i
   const res = await executeKestrelChatTurn({
     authUser: TEST_USER,
     conversationId: `conv-test-wiki-${Date.now()}`,
-    userText: 'Who invented the World Wide Web?',
+    userText: 'Tell me about the Atacama Cosmology Telescope survey',
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
       generateReply: HIGH_DEMAND_ERR,
       fetchEvidence: async () => ({
         contextText:
-          'Wikipedia (Tim Berners-Lee): Sir Timothy John Berners-Lee invented the World Wide Web in 1989 while working at CERN.',
+          'Wikipedia (Atacama Cosmology Telescope): Located on Cerro Toco in Chile, ACT measured cosmic microwave background polarization.',
         sources: [
           {
-            title: 'Wikipedia — Tim Berners-Lee',
-            uri: 'https://en.wikipedia.org/wiki/Tim_Berners-Lee',
+            title: 'Wikipedia — Atacama Cosmology Telescope',
+            uri: 'https://en.wikipedia.org/wiki/Atacama_Cosmology_Telescope',
           },
         ],
       }),
@@ -115,6 +115,6 @@ test('chatOrchestrator falls back to Wikipedia/News evidence when topic is not i
 
   assert.equal(res.assistantMessage.providerUsed, 'kestrel-native');
   assert.equal(res.assistantMessage.verificationStatus, 'verified_web');
-  assert.match(res.assistantMessage.content, /Tim Berners-Lee|CERN/i);
+  assert.match(res.assistantMessage.content, /Atacama Cosmology Telescope|Cerro Toco/i);
   assert.equal(res.assistantMessage.sources?.length, 1);
 });

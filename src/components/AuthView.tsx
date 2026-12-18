@@ -291,9 +291,9 @@ export function AuthView({
   )}`;
 
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50 text-zinc-900 dark:bg-[#09090b] dark:text-zinc-100">
+    <div className="flex min-h-screen flex-col bg-stone-50 text-zinc-900 dark:bg-[#080c0d] dark:text-zinc-100">
       {/* Three-Zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-stone-50/90 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#09090b]/90">
+      <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-stone-50/85 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#080c0d]/85">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
           <a
             href="#top"
@@ -381,14 +381,15 @@ export function AuthView({
 
       <main id="top" className="flex-1">
         {/* Asymmetric Hero Split with Interactive Capability Showcase + Elevated Auth Panel */}
-        <section className="border-b border-zinc-200/80 dark:border-zinc-800/80">
+        <section className="kestrel-hero-canvas border-b border-zinc-200/80 dark:border-zinc-800/80">
           <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:items-stretch lg:gap-10 lg:px-8 lg:py-14">
             {/* Left 7 cols: Value proposition + Live Interactive Showcase */}
             <div className="lg:col-span-7 flex flex-col justify-between space-y-7">
               <div className="space-y-4">
-                <p className="text-xs font-medium tracking-wide text-teal-700 dark:text-teal-400">
-                  Self-Reliant Personal AI · Hindi &amp; English · Works Offline
-                </p>
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-teal-600/25 bg-teal-500/10 px-3.5 py-1 text-xs font-medium text-teal-800 shadow-2xs backdrop-blur-xs dark:border-teal-400/25 dark:bg-teal-400/10 dark:text-teal-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-teal-600 dark:bg-teal-400" />
+                  <span>Self-Reliant Personal AI · Hindi &amp; English · Works Offline</span>
+                </div>
                 <h1 className="font-display text-3xl leading-[1.08] font-bold tracking-tight text-zinc-950 sm:text-5xl dark:text-zinc-50 [text-wrap:balance]">
                   Code, live websites, and bilingual answers on your own terms.
                 </h1>
@@ -409,9 +410,9 @@ export function AuthView({
               {/* Interactive Capability Switcher */}
               <div
                 id="showcase"
-                className="flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+                className="flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-zinc-200/90 bg-white/90 shadow-md backdrop-blur-md transition-all dark:border-zinc-800/90 dark:bg-[#0e1416]/90"
               >
-                <div className="border-b border-zinc-200 bg-zinc-50/70 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-950/60">
+                <div className="border-b border-zinc-200/80 bg-zinc-50/75 px-4 py-3 backdrop-blur-xs dark:border-zinc-800/80 dark:bg-zinc-950/70">
                   <div
                     role="tablist"
                     aria-label="Kestrel studio capabilities"
@@ -426,9 +427,9 @@ export function AuthView({
                           role="tab"
                           aria-selected={active}
                           onClick={() => setActiveShowcase(tab.id)}
-                          className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
                             active
-                              ? 'bg-teal-700 text-white'
+                              ? 'bg-teal-700 text-white shadow-xs'
                               : 'text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100'
                           }`}
                         >
@@ -482,7 +483,7 @@ export function AuthView({
 
             {/* Right 5 cols: Sign In / Register / Google / Free Chat / Admin Panel */}
             <div id="auth-card" className="lg:col-span-5 flex">
-              <div className="animate-kestrel-in flex w-full flex-col justify-between rounded-2xl border border-zinc-200 bg-white p-6 sm:p-7 dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="animate-kestrel-in flex w-full flex-col justify-between rounded-3xl border border-zinc-200/90 bg-white/95 p-6 shadow-xl ring-1 ring-zinc-950/5 backdrop-blur-md transition-all dark:border-zinc-800/90 dark:bg-[#0d1315]/95 dark:ring-white/5 sm:p-7">
                 <div>
                   <div className="mb-5">
                     <h2 className="font-display text-2xl font-semibold tracking-tight text-zinc-950 dark:text-zinc-50 [text-wrap:balance]">
@@ -521,7 +522,7 @@ export function AuthView({
                             type="button"
                             disabled={submitting}
                             onClick={handleFreeChatClick}
-                            className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-700/30 bg-teal-50 px-4 py-2.5 text-sm font-semibold text-teal-900 transition-colors hover:bg-teal-100 disabled:opacity-50 dark:border-teal-500/30 dark:bg-teal-950/50 dark:text-teal-200 dark:hover:bg-teal-900/60 whitespace-nowrap"
+                            className="flex w-full items-center justify-center gap-2 rounded-xl border border-teal-700/30 bg-teal-50/90 px-4 py-2.5 text-sm font-semibold text-teal-900 shadow-2xs transition-all hover:-translate-y-0.5 hover:bg-teal-100 hover:shadow-xs disabled:opacity-50 dark:border-teal-500/30 dark:bg-teal-950/50 dark:text-teal-200 dark:hover:bg-teal-900/60 whitespace-nowrap"
                           >
                             <MessageSquare className="h-4 w-4 text-teal-700 dark:text-teal-400" />
                             <span>Continue as Guest (No Sign-In)</span>
@@ -533,7 +534,7 @@ export function AuthView({
                             type="button"
                             disabled={submitting}
                             onClick={handleGoogleClick}
-                            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-800 whitespace-nowrap"
+                            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-zinc-300/80 bg-white px-4 py-2.5 text-sm font-medium text-zinc-800 shadow-2xs transition-all hover:-translate-y-0.5 hover:bg-zinc-50 hover:shadow-xs disabled:opacity-50 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-800 whitespace-nowrap"
                           >
                             <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                               <path
@@ -569,14 +570,14 @@ export function AuthView({
                     <div
                       role="tablist"
                       aria-label="Account access"
-                      className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800"
+                      className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-zinc-100/90 p-1 dark:bg-zinc-800/90"
                     >
                       <button
                         type="button"
                         role="tab"
                         aria-selected={mode === 'login'}
                         onClick={() => switchMode('login')}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                           mode === 'login'
                             ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
                             : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -589,7 +590,7 @@ export function AuthView({
                         role="tab"
                         aria-selected={mode === 'register'}
                         onClick={() => switchMode('register')}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                           mode === 'register'
                             ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
                             : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -676,7 +677,7 @@ export function AuthView({
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                           placeholder="Alex Rivera"
-                          className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                          className="w-full rounded-xl border border-zinc-300/90 bg-white px-3.5 py-2.5 text-sm text-zinc-900 shadow-2xs placeholder:text-zinc-400 transition-all focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-teal-400 dark:focus:ring-teal-400/20"
                         />
                       </div>
                     )}
@@ -698,7 +699,7 @@ export function AuthView({
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@example.com"
-                            className="w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                            className="w-full rounded-xl border border-zinc-300/90 bg-white px-3.5 py-2.5 text-sm text-zinc-900 shadow-2xs placeholder:text-zinc-400 transition-all focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-teal-400 dark:focus:ring-teal-400/20"
                           />
                         </div>
 
@@ -721,7 +722,7 @@ export function AuthView({
                               value={password}
                               onChange={(e) => setPassword(e.target.value)}
                               placeholder="At least 8 characters"
-                              className="w-full rounded-xl border border-zinc-300 bg-white py-2.5 pr-10 pl-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                              className="w-full rounded-xl border border-zinc-300/90 bg-white py-2.5 pr-10 pl-3.5 text-sm text-zinc-900 shadow-2xs placeholder:text-zinc-400 transition-all focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:focus:border-teal-400 dark:focus:ring-teal-400/20"
                             />
                             <button
                               type="button"
@@ -897,7 +898,7 @@ export function AuthView({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-600 disabled:opacity-50"
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:-translate-y-0.5 hover:bg-teal-600 hover:shadow-md disabled:opacity-50 disabled:hover:translate-y-0"
                     >
                       {mode === 'register' ? (
                         <>

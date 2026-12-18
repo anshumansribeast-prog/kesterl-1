@@ -168,7 +168,7 @@ export function WebsitePreviewPane({
             <iframe
               title={artifact.title}
               srcDoc={artifact.html}
-              sandbox="allow-scripts"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
               className="h-full w-full bg-white"
             />
           </div>

@@ -33,6 +33,13 @@ interface GreetingsFactsViewProps {
   }) => Promise<void>;
   onStopTraining?: () => Promise<void>;
   onRunTrainingCycle?: (topic?: string) => Promise<void>;
+  onRunMaxTraining?: () => Promise<{
+    totalVerifiedFacts: number;
+    totalRagDocuments: number;
+    addedFacts: number;
+    indexedDocuments: number;
+    liveCyclesSaved: number;
+  }>;
   onCreateGreetingQuote: (input: {
     category: GreetingCategory;
     triggers: string[];
@@ -76,6 +83,7 @@ export function GreetingsFactsView({
   onStartTraining,
   onStopTraining,
   onRunTrainingCycle,
+  onRunMaxTraining,
   onCreateGreetingQuote,
   onDeleteGreetingQuote,
   onCreateVerifiedFact,
@@ -191,6 +199,24 @@ export function GreetingsFactsView({
     } catch (err) {
       setTrainingNotice(
         err instanceof Error ? err.message : 'Research cycle failed.',
+      );
+    } finally {
+      setTrainingBusy(false);
+    }
+  };
+
+  const handleMaxKnowledgeTraining = async () => {
+    if (!onRunMaxTraining) return;
+    setTrainingNotice(null);
+    setTrainingBusy(true);
+    try {
+      const result = await onRunMaxTraining();
+      setTrainingNotice(
+        `Max Knowledge training complete: ${result.totalVerifiedFacts} verified records & ${result.totalRagDocuments} RAG documents ready (+${result.addedFacts} records, +${result.indexedDocuments} docs, +${result.liveCyclesSaved} live web cycles).`,
+      );
+    } catch (err) {
+      setTrainingNotice(
+        err instanceof Error ? err.message : 'Max-knowledge training failed.',
       );
     } finally {
       setTrainingBusy(false);
@@ -467,7 +493,13 @@ export function GreetingsFactsView({
             </div>
 
             {trainingNotice && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
+              <div
+                className={`rounded-xl border px-4 py-2.5 text-xs ${
+                  trainingNotice.startsWith('Max Knowledge training complete')
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
+                    : 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300'
+                }`}
+              >
                 {trainingNotice}
               </div>
             )}
@@ -484,6 +516,18 @@ export function GreetingsFactsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {onRunMaxTraining && (
+                    <button
+                      type="button"
+                      disabled={trainingBusy}
+                      onClick={handleMaxKnowledgeTraining}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-teal-600/40 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-50 dark:border-teal-500/40 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/60 whitespace-nowrap"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Train to Max Knowledge</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={trainingBusy}

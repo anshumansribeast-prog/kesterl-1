@@ -9,6 +9,7 @@ import type {
   WebsiteArtifact,
   WebsiteAuditReport,
 } from '../types/assistant.ts';
+import { MAX_KNOWLEDGE_FOUNDATION_PACK } from '../../server/maxKnowledgePack.ts';
 import {
   analyzeWebsiteIntentAndDomain,
   extractDynamicSiteTitle,
@@ -231,6 +232,23 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
     details:
       'Prefer O(n log n) comparisons or O(n) hash indexes over nested O(n^2) loops whenever collections grow beyond a few hundred records.',
   },
+  ...MAX_KNOWLEDGE_FOUNDATION_PACK.filter(
+    (entry) =>
+      ![
+        'fact-max-rag-vectors',
+        'fact-max-postgres-internals',
+        'fact-max-oauth-pkce',
+        'fact-max-docker-k8s',
+        'fact-max-algorithms-dsa',
+      ].includes(entry.id),
+  ).map((entry) => ({
+    keywords: entry.keywords,
+    topic: entry.topic,
+    summary: entry.summary,
+    details: `Category: ${entry.category}. Reference: ${entry.sourceTitles[0] || entry.topic} (${entry.sourceUrls[0]}).`,
+    ...(entry.summaryHi ? { summaryHi: entry.summaryHi } : {}),
+    ...(entry.detailsHi ? { detailsHi: entry.detailsHi } : {}),
+  })),
 ];
 
 function isPureGreeting(text: string): boolean {

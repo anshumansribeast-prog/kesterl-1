@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { listAllVerifiedFacts, updateTrainingState } from './store.ts';
+import { initSqliteDb } from './sqliteDb.ts';
+import {
+  deleteVerifiedFact,
+  listAllVerifiedFacts,
+  updateTrainingState,
+} from './store.ts';
 import {
   configureTrainingDepsForTests,
   parseTrainingChatCommand,
   pickNextTrainingTopic,
+  runMaxKnowledgeTrainingSession,
   runSingleTrainingCycle,
   startTrainingLoop,
   stopTrainingLoop,
 } from './trainingLoop.ts';
+import { runKestrelNativeEngine } from './kestrelNativeEngine.ts';
 
 test('parseTrainingChatCommand detects start, stop, status, and ignores normal questions', () => {
   const stop1 = parseTrainingChatCommand('stop');
@@ -106,6 +113,9 @@ test('accuracy gate rejects low-confidence or sourceless findings and preserves 
       (f) => f.topic === uniqueTopic && f.sourceUrls.length === 1,
     ),
   );
+  if (accepted.fact) {
+    deleteVerifiedFact(accepted.fact.id);
+  }
 
   configureTrainingDepsForTests();
 });
@@ -151,5 +161,55 @@ test('startTrainingLoop runs scheduled cycles until stopTrainingLoop halts it cl
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(callCount, countAtStop);
 
+  for (const f of listAllVerifiedFacts()) {
+    if (f.topic.startsWith(testTopic)) {
+      deleteVerifiedFact(f.id);
+    }
+  }
   configureTrainingDepsForTests();
+});
+
+test('parseTrainingChatCommand recognizes max-knowledge training command and runMaxKnowledgeTrainingSession populates DB + RAG', async () => {
+  initSqliteDb(':memory:');
+  const cmd1 = parseTrainingChatCommand('train my LLM to max knowledge');
+  assert.equal(cmd1.action, 'max_train');
+  const cmd2 = parseTrainingChatCommand('Run maximum knowledge training now');
+  assert.equal(cmd2.action, 'max_train');
+
+  const res = await runMaxKnowledgeTrainingSession({ liveWebCycles: 0 });
+  assert.ok(
+    res.totalVerifiedFacts >= 28,
+    `Expected >= 28 verified facts after max training, got ${res.totalVerifiedFacts}`,
+  );
+  assert.ok(
+    res.totalRagDocuments >= 25,
+    `Expected >= 25 RAG documents in SQLite after max training, got ${res.totalRagDocuments}`,
+  );
+
+  // Verify English and Hindi knowledge retrieval works cleanly from the trained corpus
+  const enReply = runKestrelNativeEngine({
+    ownerId: 'user-max-test',
+    isAdmin: false,
+    userName: 'Tester',
+    userText: 'Explain Transformer architecture and self-attention',
+    history: [],
+    verifiedFacts: listAllVerifiedFacts(),
+    greetingQuotes: [],
+    memoryNotes: [],
+    projectProfiles: [],
+  });
+  assert.match(enReply.replyText, /attention|Transformer|Query|Key|Value/i);
+
+  const hiReply = runKestrelNativeEngine({
+    ownerId: 'user-max-test',
+    isAdmin: false,
+    userName: 'Tester',
+    userText: 'ISRO चंद्रयान-3 के बारे में बताओ',
+    history: [],
+    verifiedFacts: listAllVerifiedFacts(),
+    greetingQuotes: [],
+    memoryNotes: [],
+    projectProfiles: [],
+  });
+  assert.match(hiReply.replyText, /ISRO|इसरो|Chandrayaan|चंद्रयान/i);
 });

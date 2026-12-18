@@ -552,11 +552,11 @@ export function ChatView({
           activeArtifact ? 'hidden lg:flex' : 'flex'
         } min-w-0 flex-1 flex-col`}
       >
-        <div className="flex-1 overflow-y-auto px-4 py-6 md:px-8">
+        <div className="kestrel-chat-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <div className="mx-auto max-w-3xl">
             {!hasMessages ? (
               <div className="animate-kestrel-in py-8 md:py-14">
-                <div className="mb-3 inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300">
+                <div className="mb-3.5 inline-flex items-center gap-2 rounded-full border border-teal-600/20 bg-teal-500/10 px-3.5 py-1.5 text-xs font-medium text-teal-800 shadow-2xs backdrop-blur-xs dark:border-teal-500/20 dark:bg-teal-500/10 dark:text-teal-300">
                   <Sparkles className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
                   <span>
                     {isAdmin
@@ -588,7 +588,7 @@ export function ChatView({
                         key={item.title}
                         type="button"
                         onClick={() => handleSubmit(item.prompt)}
-                        className="group flex flex-col items-start rounded-2xl border border-zinc-200 bg-white p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-teal-600/40 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-teal-500/40"
+                        className="group flex flex-col items-start rounded-2xl border border-zinc-200/80 bg-white/85 p-4 text-left shadow-xs backdrop-blur-xs transition-all duration-150 hover:-translate-y-0.5 hover:border-teal-600/40 hover:bg-white hover:shadow-sm dark:border-zinc-800/80 dark:bg-[#0e1416]/85 dark:hover:border-teal-500/40 dark:hover:bg-[#0e1416]"
                       >
                         <div className="mb-2.5 flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 transition-colors group-hover:bg-teal-50 group-hover:text-teal-700 dark:bg-zinc-800 dark:text-zinc-300 dark:group-hover:bg-teal-950/60 dark:group-hover:text-teal-400">
                           <Icon className="h-4 w-4" />
@@ -644,7 +644,7 @@ export function ChatView({
                   return (
                     <article
                       key={msg.id}
-                      className="animate-kestrel-in rounded-2xl border border-zinc-200 bg-white p-5 transition-colors dark:border-zinc-800 dark:bg-zinc-900"
+                      className="animate-kestrel-in rounded-2xl border border-zinc-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-xs transition-colors hover:border-zinc-300 dark:border-zinc-800/80 dark:bg-[#0e1416]/90 dark:hover:border-zinc-700"
                     >
                       {showTrace && msg.trace && <TraceBanner trace={msg.trace} />}
 
@@ -817,7 +817,7 @@ export function ChatView({
                 {isSending && streamingReplyText ? (
                   <article
                     aria-live="polite"
-                    className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+                    className="rounded-2xl border border-zinc-200/80 bg-white/90 p-5 shadow-xs backdrop-blur-xs dark:border-zinc-800/80 dark:bg-[#0e1416]/90"
                   >
                     <div className="space-y-2.5 text-sm leading-relaxed text-zinc-800 dark:text-zinc-200 [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-teal-600/50 [&_blockquote]:pl-3 [&_blockquote]:text-zinc-500 dark:[&_blockquote]:text-zinc-400 [&_pre]:max-h-96 [&_pre]:overflow-auto [&_pre]:rounded-xl [&_pre]:bg-zinc-950 [&_pre]:p-3.5 [&_pre]:text-xs [&_pre]:leading-relaxed [&_pre]:text-zinc-100 [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-zinc-100 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs dark:[&_:not(pre)>code]:bg-zinc-800 [&_a]:text-teal-700 [&_a]:underline dark:[&_a]:text-teal-400">
                       <Markdown remarkPlugins={[remarkGfm]}>
@@ -826,7 +826,7 @@ export function ChatView({
                     </div>
                   </article>
                 ) : isSending ? (
-                  <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200 bg-white px-5 py-4 text-sm text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
+                  <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200/80 bg-white/90 px-5 py-4 text-sm text-zinc-600 shadow-xs backdrop-blur-xs dark:border-zinc-800/80 dark:bg-[#0e1416]/90 dark:text-zinc-400">
                     <Loader2 className="h-4 w-4 animate-spin text-teal-700 dark:text-teal-400" />
                     <span>Thinking...</span>
                   </div>
@@ -859,7 +859,7 @@ export function ChatView({
           </div>
         )}
 
-        <div className="border-t border-zinc-200 bg-zinc-50 px-4 py-3.5 dark:border-zinc-800 dark:bg-zinc-950 md:px-8">
+        <div className="border-t border-zinc-200/80 bg-white/80 px-4 py-3.5 backdrop-blur-md dark:border-zinc-800/80 dark:bg-[#080c0d]/80 md:px-8">
           <div className="mx-auto max-w-3xl">
             {isAdmin && (
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -947,7 +947,7 @@ export function ChatView({
                 e.preventDefault();
                 handleSubmit();
               }}
-              className="flex items-end gap-1.5 rounded-2xl border border-zinc-300 bg-white p-2.5 shadow-xs transition-colors focus-within:border-teal-700 dark:border-zinc-700 dark:bg-zinc-900 dark:focus-within:border-teal-500"
+              className="flex items-end gap-1.5 rounded-2xl border border-zinc-300/80 bg-white/95 p-2.5 shadow-sm transition-all focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/20 dark:border-zinc-700/80 dark:bg-[#0d1315]/95 dark:focus-within:border-teal-400 dark:focus-within:ring-teal-400/20"
             >
               <input
                 ref={fileInputRef}

@@ -78,6 +78,7 @@ import {
 import { loadSystemPrompt } from './systemPrompt.ts';
 import {
   parseTrainingChatCommand,
+  runMaxKnowledgeTrainingSession,
   startTrainingLoop,
   stopTrainingLoop,
 } from './trainingLoop.ts';
@@ -309,6 +310,40 @@ export async function executeKestrelChatTurn(input: {
           {
             label: 'Training Loop Control',
             detail: `Started timed Google Search training every ${startedState.intervalSeconds}s.`,
+            status: 'done',
+          },
+        ],
+      });
+    }
+
+    if (trainCmd.action === 'max_train') {
+      const maxRes = await runMaxKnowledgeTrainingSession({ liveWebCycles: 6 });
+      const replyText =
+        `Kestrel has been **trained to Max Knowledge**.\n\n` +
+        `- **Verified facts database:** ${maxRes.totalVerifiedFacts} records (${maxRes.addedFacts} newly added, ${maxRes.updatedFacts} upgraded)\n` +
+        `- **SQLite RAG documents indexed:** ${maxRes.totalRagDocuments} multi-domain documents (${maxRes.indexedDocuments} newly indexed)\n` +
+        `- **Live web & Wikipedia cycles:** ${maxRes.liveCyclesSaved}/${maxRes.liveCyclesAttempted} confirmed updates\n\n` +
+        `Kestrel is now ready across AI & ML, engineering, databases, cybersecurity, astronomy, physics, mathematics, healthcare, space (ISRO), economics, and Hindi/English bilingual queries.`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-max-knowledge-trainer',
+        retrievedFromInternet: maxRes.liveCyclesSaved > 0,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [
+          {
+            label: 'Max Knowledge Corpus & RAG Training',
+            detail: `Verified DB=${maxRes.totalVerifiedFacts} facts, RAG docs=${maxRes.totalRagDocuments}, live web=+${maxRes.liveCyclesSaved}.`,
             status: 'done',
           },
         ],
