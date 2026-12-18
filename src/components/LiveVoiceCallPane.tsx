@@ -32,7 +32,7 @@ import {
 interface LiveVoiceCallPaneProps {
   isOpen: boolean;
   onClose: () => void;
-  onSendMessage: (text: string) => Promise<void>;
+  onSendMessage: (text: string, opts?: { voiceMode?: boolean }) => Promise<void>;
   lastAssistantMessage?: ChatMessage | null;
   isSending: boolean;
   preferredLanguage?: LanguageCode;
@@ -107,10 +107,13 @@ export function LiveVoiceCallPane({
 
   const [isMuted, setIsMuted] = useState(false);
   const [voiceVolume, setVoiceVolume] = useState(true);
+  const [voiceSpeedMode, setVoiceSpeedMode] = useState<'instant' | 'neural'>(
+    'instant',
+  );
   const [showTuning, setShowTuning] = useState(true);
   const [micAvailable, setMicAvailable] = useState(true);
   const [activeEngineLabel, setActiveEngineLabel] = useState<string>(
-    'Indian Bilingual · Hi-IN / En-IN',
+    'Instant Bilingual Voice · Hi-IN / En-IN (<200ms)',
   );
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
@@ -225,7 +228,7 @@ export function LiveVoiceCallPane({
 
         if (captured) {
           setCallState('thinking');
-          void onSendMessage(captured);
+          void onSendMessage(captured, { voiceMode: true });
           return;
         }
 
@@ -234,7 +237,7 @@ export function LiveVoiceCallPane({
             if (activeCallRef.current && isComponentMountedRef.current) {
               startListening();
             }
-          }, 700);
+          }, 150);
         } else {
           setCallState('idle');
         }
@@ -255,7 +258,7 @@ export function LiveVoiceCallPane({
             if (activeCallRef.current && isComponentMountedRef.current) {
               startListening();
             }
-          }, 1200);
+          }, 300);
         }
       };
 
@@ -284,7 +287,7 @@ export function LiveVoiceCallPane({
         if (activeCallRef.current && isComponentMountedRef.current && !isMuted) {
           startListening();
         }
-      }, 900);
+      }, 250);
       return;
     }
 
@@ -292,7 +295,7 @@ export function LiveVoiceCallPane({
     await speakWithIndianVoicePipeline({
       text,
       authFetch,
-      preferNeuralTts: true,
+      preferNeuralTts: voiceSpeedMode === 'neural',
       options: {
         profileId: activeProfile,
         personaId: activePersona,
@@ -302,13 +305,15 @@ export function LiveVoiceCallPane({
         pitchOverride: pitchMod,
         lexiconEnabled: true,
         bilingualSegmentSwitch: true,
+        fastCadence: true,
+        ttsTimeoutMs: 1350,
       },
       onStart: (meta) => {
         if (!isComponentMountedRef.current) return;
         setActiveEngineLabel(
           meta.engine === 'gemini-neural-indian'
             ? `Neural Indian · ${meta.voiceName || activePersona}`
-            : `Indian Voice · ${meta.voiceName || meta.locale || 'hi-IN / en-IN'}`,
+            : `Instant Indian Voice · ${meta.voiceName || meta.locale || 'hi-IN / en-IN'}`,
         );
       },
       onEnd: () => {
@@ -413,7 +418,7 @@ export function LiveVoiceCallPane({
     if (!clean || isSending) return;
     setQuickPrompt('');
     setCallState('thinking');
-    await onSendMessage(clean);
+    await onSendMessage(clean, { voiceMode: true });
   };
 
   if (!isOpen) return null;
@@ -564,6 +569,32 @@ export function LiveVoiceCallPane({
               }`}
             >
               {item.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Response Speed Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
+          <span className="mr-1 text-xs text-zinc-500 dark:text-zinc-400">
+            Voice Response:
+          </span>
+          {(
+            [
+              { id: 'instant', label: 'Instant (<200ms)' },
+              { id: 'neural', label: 'Neural HD (1.4s cap)' },
+            ] as const
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setVoiceSpeedMode(mode.id)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                voiceSpeedMode === mode.id
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700'
+              }`}
+            >
+              {mode.label}
             </button>
           ))}
         </div>

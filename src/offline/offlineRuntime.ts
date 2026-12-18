@@ -57,6 +57,7 @@ import {
   validatePasswordInput,
   validateRegistrationInput,
 } from '../utils/authValidation.ts';
+import { toVerifiedFactsFromMaxPack } from '../../server/maxKnowledgePack.ts';
 import { DEFAULT_GREETING_QUOTES } from '../utils/greetingsCatalog.ts';
 import { runKestrelNativeEngine } from '../utils/kestrelEngineCore.ts';
 import {
@@ -309,7 +310,7 @@ function createInitialOfflineStore(): OfflineStoreData {
     memoryNotes: [],
     greetingQuotes: [...DEFAULT_GREETING_QUOTES],
     projectProfiles: createDefaultProjectProfiles(OFFLINE_ADMIN_ID),
-    verifiedFacts: [],
+    verifiedFacts: toVerifiedFactsFromMaxPack(),
     sessions: {},
     subscriptions: {},
     subscriptionLedger: [],
@@ -359,9 +360,11 @@ function loadStore(): OfflineStoreData {
             parsed.projectProfiles.length > 0
               ? parsed.projectProfiles
               : createDefaultProjectProfiles(OFFLINE_ADMIN_ID),
-          verifiedFacts: Array.isArray(parsed.verifiedFacts)
-            ? parsed.verifiedFacts
-            : [],
+          verifiedFacts:
+            Array.isArray(parsed.verifiedFacts) &&
+            parsed.verifiedFacts.length > 0
+              ? parsed.verifiedFacts
+              : toVerifiedFactsFromMaxPack(),
           sessions:
             parsed.sessions && typeof parsed.sessions === 'object'
               ? parsed.sessions

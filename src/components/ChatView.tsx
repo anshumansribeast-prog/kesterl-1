@@ -95,6 +95,7 @@ interface ChatViewProps {
     text: string,
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
+    options?: { voiceMode?: boolean },
   ) => Promise<void>;
   agentInstances?: AgentInstance[];
   orchestratorTasks?: OrchestratorTask[];
@@ -371,7 +372,7 @@ export function ChatView({
     void speakWithIndianVoicePipeline({
       text,
       authFetch,
-      preferNeuralTts: true,
+      preferNeuralTts: !voiceOutputEnabled,
       options: {
         profileId: voiceProfile,
         personaId: voicePersona,
@@ -381,6 +382,8 @@ export function ChatView({
         pitchOverride: voicePitch,
         lexiconEnabled: true,
         bilingualSegmentSwitch: true,
+        fastCadence: voiceOutputEnabled,
+        ttsTimeoutMs: 1450,
       },
       onEnd: () =>
         setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
@@ -489,7 +492,10 @@ export function ChatView({
           .webkitSpeechRecognition,
     );
 
-  const handleSubmit = async (textOverride?: string) => {
+  const handleSubmit = async (
+    textOverride?: string,
+    sendOptions?: { voiceMode?: boolean },
+  ) => {
     const raw = (textOverride ?? draft).trim();
     const pendingFiles = textOverride ? [] : attachments;
     const text =
@@ -508,6 +514,9 @@ export function ChatView({
       text,
       isAdmin ? forceRoute : 'auto',
       pendingFiles.length > 0 ? pendingFiles : undefined,
+      sendOptions?.voiceMode || voiceOutputEnabled
+        ? { voiceMode: true }
+        : undefined,
     );
   };
 
@@ -725,6 +734,34 @@ export function ChatView({
                           )}
                         </div>
                       )}
+
+                      {msg.sources &&
+                        msg.sources.some((s) => Boolean(safeExternalUrl(s.uri))) && (
+                          <div className="mt-3.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/50">
+                            <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-zinc-500 uppercase dark:text-zinc-400">
+                              <Globe className="h-3 w-3 text-teal-600 dark:text-teal-400" />
+                              <span>Verified Sources</span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {msg.sources.slice(0, 6).map((src, idx) => {
+                                const validHref = safeExternalUrl(src.uri);
+                                if (!validHref) return null;
+                                return (
+                                  <a
+                                    key={`${msg.id}-src-${idx}`}
+                                    href={validHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-teal-700 transition-colors hover:border-teal-500/50 hover:text-teal-800 dark:border-zinc-700 dark:bg-zinc-950 dark:text-teal-400 dark:hover:border-teal-500/50 dark:hover:text-teal-300"
+                                  >
+                                    <span className="truncate">{src.title}</span>
+                                    <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1048,8 +1085,8 @@ export function ChatView({
         <LiveVoiceCallPane
           isOpen={voiceCallOpen}
           onClose={() => setVoiceCallOpen(false)}
-          onSendMessage={async (text) => {
-            await handleSubmit(text);
+          onSendMessage={async (text, opts) => {
+            await handleSubmit(text, opts);
           }}
           lastAssistantMessage={messages[messages.length - 1]}
           isSending={isSending}

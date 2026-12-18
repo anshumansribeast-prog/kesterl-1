@@ -112,3 +112,20 @@ test('getSpeechProfile and getSpeechPersona return distinct calibrated defaults'
   const puck = getSpeechPersona('Puck');
   assert.ok(charon.pitchOffset < puck.pitchOffset);
 });
+
+test('speakWithIndianVoicePipeline skips neural TTS fetch when preferNeuralTts is false (instant mode)', async () => {
+  const { speakWithIndianVoicePipeline } = await import('./indianSpeechEngine');
+  let fetchCalled = false;
+  const outcome = await speakWithIndianVoicePipeline({
+    text: 'Computer science is the study of algorithms and computation.',
+    preferNeuralTts: false,
+    options: { fastCadence: true },
+    authFetch: async () => {
+      fetchCalled = true;
+      return new Response(JSON.stringify({ available: false }));
+    },
+  });
+  assert.equal(fetchCalled, false);
+  assert.equal(outcome.segmentsSpoken, 0); // Node env has no window.speechSynthesis
+});
+

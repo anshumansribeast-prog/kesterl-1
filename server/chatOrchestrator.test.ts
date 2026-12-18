@@ -118,3 +118,256 @@ test('chatOrchestrator falls back to Wikipedia/News evidence when topic is not i
   assert.match(res.assistantMessage.content, /Atacama Cosmology Telescope|Cerro Toco/i);
   assert.equal(res.assistantMessage.sources?.length, 1);
 });
+
+test('matchCasualGreeting never hijacks real Hindi questions containing partial substrings', async () => {
+  const { matchCasualGreeting } = await import('../src/utils/greetingsCatalog.ts');
+  const { cleanEvidenceSearchQuery } = await import('./newsSync.ts');
+
+  assert.equal(matchCasualGreeting('कंप्यूटर कैसे चलता है?', []), null);
+  assert.equal(matchCasualGreeting('कंप्यूटर साइंस क्या है?', []), null);
+  assert.equal(matchCasualGreeting('धन्यवाद पत्र कैसे लिखें?', []), null);
+
+  const realGreeting = matchCasualGreeting('आप कैसे हैं?', []);
+  assert.ok(realGreeting);
+  assert.equal(realGreeting?.category, 'how_are_you');
+
+  const cleanedHindi = cleanEvidenceSearchQuery('कंप्यूटर साइंस क्या है?');
+  assert.match(cleanedHindi, /कंप्यूटर साइंस/);
+});
+
+test('chatOrchestrator answers general Computer Science questions in English & Hindi without deflection', async () => {
+  const csEn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-cs-en-${Date.now()}`,
+    userText: 'what is computer science',
+    voiceMode: true,
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: HIGH_DEMAND_ERR,
+      fetchEvidence: async () => ({ contextText: '', sources: [] }),
+    },
+  });
+
+  assert.match(csEn.assistantMessage.content, /computer science|algorithms|computation/i);
+  assert.doesNotMatch(csEn.assistantMessage.content, /how can i help you|here is how we can approach/i);
+
+  const csHi = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-cs-hi-${Date.now()}`,
+    userText: 'कंप्यूटर साइंस क्या है और यह कैसे काम करता है?',
+    voiceMode: true,
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: HIGH_DEMAND_ERR,
+      fetchEvidence: async () => ({ contextText: '', sources: [] }),
+    },
+  });
+
+  assert.match(csHi.assistantMessage.content, /कंप्यूटर|एल्गोरिदम|प्रोग्रामिंग/);
+  assert.doesNotMatch(csHi.assistantMessage.content, /how can i help you/i);
+});
+
+test('chatOrchestrator skips unnecessary Google Search and blocking embeddings for voiceMode general queries', async () => {
+  let embedCalled = false;
+  let receivedEnableGoogleSearch: boolean | undefined;
+  let receivedVoiceMode: boolean | undefined;
+
+  const res = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-voice-fast-${Date.now()}`,
+    userText: 'Explain what an operating system does',
+    voiceMode: true,
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => {
+        embedCalled = true;
+        return [0.1, 0.2];
+      },
+      generateReply: async (input) => {
+        receivedEnableGoogleSearch = input.enableGoogleSearch;
+        receivedVoiceMode = input.voiceMode;
+        return {
+          text: 'An operating system manages CPU, memory, storage, and hardware devices so applications can run safely.',
+          modelUsed: 'gemini-2.5-flash',
+          groundedFromGoogle: false,
+          sources: [],
+        };
+      },
+    },
+  });
+
+  assert.equal(embedCalled, false);
+  assert.equal(receivedEnableGoogleSearch, false);
+  assert.equal(receivedVoiceMode, true);
+  assert.match(res.assistantMessage.content, /operating system/i);
+});
+
+test('retrieveContextChunks bridges Hindi queries to English RAG chunks and enforces per-source diversity', async () => {
+  const { retrieveContextChunks } = await import('./contextRetrieval.ts');
+
+  const sampleFacts: VerifiedFact[] = [
+    {
+      id: 'fact-net-http',
+      topic: 'HTTP Request Methods and TCP Networking',
+      summary:
+        'HTTP runs over TCP/QUIC networking and defines idempotent GET requests alongside POST, caching, and status codes.',
+      category: 'Networking',
+      sourceUrls: ['https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview'],
+      sourceTitles: ['MDN HTTP Overview'],
+      confidence: 0.99,
+      verifiedAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      id: 'fact-bio-cell',
+      topic: 'Mitochondria and Cellular Respiration',
+      summary:
+        'Mitochondria generate ATP energy molecules inside eukaryotic biological cells.',
+      category: 'Biology',
+      sourceUrls: ['https://example.com/bio'],
+      sourceTitles: ['Cell Biology'],
+      confidence: 0.95,
+      verifiedAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+
+  const multiChunksFromSameDoc = [1, 2, 3, 4].map((idx) => ({
+    id: `chunk-pg-${idx}`,
+    documentId: 'doc-postgres-guide',
+    ownerId: 'admin-owner',
+    projectId: null,
+    accessScope: 'public_reference' as const,
+    chunkIndex: idx,
+    heading: `PostgreSQL Index Section ${idx}`,
+    content: `PostgreSQL SQL database B-Tree index tuning and Python psycopg query optimization part ${idx}.`,
+    tokenCount: 16,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    documentTitle: 'PostgreSQL and Python SQL Guide',
+    sourceType: 'public_reference' as const,
+    sourceUrl: 'https://www.postgresql.org/docs/current/indexes.html',
+  }));
+
+  const hindiNetworkingHits = retrieveContextChunks({
+    query: 'कंप्यूटर नेटवर्किंग और HTTP कैसे काम करता है?',
+    verifiedFacts: sampleFacts,
+    topK: 3,
+    minScore: 0.24,
+  });
+
+  assert.ok(hindiNetworkingHits.length >= 1);
+  assert.equal(hindiNetworkingHits[0].sourceId, 'fact-net-http');
+  assert.ok(!hindiNetworkingHits.some((h) => h.sourceId === 'fact-bio-cell'));
+
+  const diversityHits = retrieveContextChunks({
+    query: 'पायथन डेटाबेस SQL इंडेक्स',
+    verifiedFacts: sampleFacts,
+    knowledgeChunks: multiChunksFromSameDoc,
+    topK: 5,
+    minScore: 0.24,
+  });
+
+  const pgDocCount = diversityHits.filter((h) => h.sourceId === 'doc-postgres-guide').length;
+  assert.ok(pgDocCount >= 1 && pgDocCount <= 2, `Expected max 2 chunks per sourceId, got ${pgDocCount}`);
+});
+
+test('buildBilingualSearchQueries normalizes Hindi+English coding and localized news intents cleanly', async () => {
+  const { buildBilingualSearchQueries } = await import('./newsSync.ts');
+  const { detectCodingQueryIntent } = await import('../src/utils/knowledgeEngine.ts');
+
+  const hindiCoding = buildBilingualSearchQueries(
+    'पायथन में binary search का कोड लिखें और time complexity समझाएं',
+  );
+  assert.equal(hindiCoding.hasHindiScript, true);
+  assert.equal(hindiCoding.isCodingQuery, true);
+  assert.match(hindiCoding.englishTechnicalQuery, /python/i);
+  assert.match(hindiCoding.englishTechnicalQuery, /binary/i);
+
+  const hindiNews = buildBilingualSearchQueries(
+    'भारत के अंतरिक्ष मिशन चंद्रयान और आज की ताज़ा ख़बर बताओ',
+  );
+  assert.equal(hindiNews.wantsNewsOrCurrentEvents, true);
+  assert.equal(hindiNews.wantsIndiaRegionalNews, true);
+  assert.equal(detectCodingQueryIntent('Write a TypeScript debounce function with generics'), true);
+  assert.equal(detectCodingQueryIntent('What is the capital of France?'), false);
+});
+
+test('chatOrchestrator enables needsWebEvidence when RAG score is weak on unknown technical queries', async () => {
+  let receivedNeedsWeb: boolean | undefined;
+
+  const res = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-web-enrich-${Date.now()}`,
+    userText: 'Explain Raft distributed consensus leader election edge cases cleanly',
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: async (input) => {
+        receivedNeedsWeb = input.needsWebEvidence;
+        return {
+          text: 'Raft elects a single leader per term using randomized election timeouts.',
+          modelUsed: 'gemini-3.5-flash-lite',
+          groundedFromGoogle: true,
+          sources: [
+            {
+              title: 'Wikipedia — Raft (algorithm)',
+              uri: 'https://en.wikipedia.org/wiki/Raft_(algorithm)',
+            },
+          ],
+        };
+      },
+    },
+  });
+
+  assert.equal(receivedNeedsWeb, true);
+  assert.equal(res.assistantMessage.verificationStatus, 'verified_web');
+  assert.equal(res.assistantMessage.sources?.[0]?.title, 'Wikipedia — Raft (algorithm)');
+});
+
+test('retrieveContextChunks rejects baseline cosine noise with zero lexical overlap', async () => {
+  const { retrieveContextChunks } = await import('./contextRetrieval.ts');
+
+  // Vector [1, 0] vs [0.72, 0.694] -> cosine ~ 0.72 (typical unrelated CS/tech baseline cosine)
+  const unrelatedFact: VerifiedFact = {
+    id: 'fact-wasm-noise',
+    topic: 'WebAssembly Browser Sandbox',
+    summary: 'WebAssembly executes portable binary modules inside modern browser engines.',
+    category: 'Web Engineering',
+    sourceUrls: ['https://en.wikipedia.org/wiki/WebAssembly'],
+    sourceTitles: ['Wikipedia — WebAssembly'],
+    embedding: [0.72, 0.694],
+    confidence: 0.99,
+    verifiedAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  // High semantic alignment [0.91, 0.41] (~0.91 cosine) without exact words still retrieves
+  const strongSemanticFact: VerifiedFact = {
+    id: 'fact-binary-search-semantic',
+    topic: 'Divide and Conquer Sorted Array Lookup',
+    summary: 'Repeatedly halving the interval locates items in logarithmic time.',
+    category: 'Algorithms',
+    sourceUrls: ['https://en.wikipedia.org/wiki/Binary_search'],
+    sourceTitles: ['Wikipedia — Binary Search'],
+    embedding: [0.91, 0.414],
+    confidence: 0.99,
+    verifiedAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  const results = retrieveContextChunks({
+    query: 'Write a binary search function in Python',
+    queryEmbedding: [1, 0],
+    verifiedFacts: [unrelatedFact, strongSemanticFact],
+    topK: 5,
+    minScore: 0.24,
+  });
+
+  assert.ok(!results.some((r) => r.sourceId === 'fact-wasm-noise'));
+  assert.ok(results.some((r) => r.sourceId === 'fact-binary-search-semantic'));
+});
+
+
+

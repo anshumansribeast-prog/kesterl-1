@@ -491,10 +491,13 @@ if __name__ == "__main__":
   if (/\b(binary search|search)\b/.test(q)) {
     if (language === 'python') {
       const code = `def binary_search(nums: list[int], target: int) -> int:
-    low, high = 0, len(nums) - 1
+    """Return index of target in a sorted ascending list, or -1 if absent."""
+    if not nums:
+        return -1
 
+    low, high = 0, len(nums) - 1
     while low <= high:
-        mid = (low + high) // 2
+        mid = low + (high - low) // 2
         if nums[mid] == target:
             return mid
         if nums[mid] < target:
@@ -502,12 +505,22 @@ if __name__ == "__main__":
         else:
             high = mid - 1
 
-    return -1`;
+    return -1
+
+
+if __name__ == "__main__":
+    print(binary_search([], 5))               # -1 (empty list edge case)
+    print(binary_search([7], 7))              # 0  (single-element match)
+    print(binary_search([2, 5, 8, 12, 16], 12))  # 3`;
       return `${intro(
-        'Here is an iterative **O(log n)** binary search in Python:',
-        'यहाँ Python में **O(log n)** Binary Search का कोड है:',
-        'Yahan Python mein iterative **O(log n)** binary search hai:',
-      )}\n\n\`\`\`python\n${code}\n\`\`\``;
+        'Here is a production-ready Python **Binary Search** handling empty lists, single-element inputs, and absent targets:',
+        'यहाँ Python में **Binary Search** का पूरा कोड है जो खाली लिस्ट, एक एलिमेंट और सभी एज-केस को संभालता है:',
+        'Yahan Python mein edge-case safe **Binary Search** implementation hai:',
+      )}\n\n\`\`\`python\n${code}\n\`\`\`\n\n${intro(
+        '- **Precondition:** Input list `nums` must already be sorted in ascending order (for unsorted arrays, sort first or scan linearly).\n- **Duplicates:** Returns a valid matching index; tweak `high = mid - 1` (while recording `ans = mid`) if you need the leftmost index.\n- **Complexity:** **Time `O(log n)`** (halves search interval per step) · **Space `O(1)`** (constant auxiliary pointers).',
+        '- **शर्त:** इनपुट लिस्ट `nums` आरोही क्रम (sorted) में होनी चाहिए।\n- **टाइम कॉम्प्लेक्सिटी:** **O(log n)** · **स्पेस कॉम्प्लेक्सिटी:** **O(1)**।',
+        '- **Note:** List sorted honi chahiye. **Time Complexity:** **O(log n)** · **Space Complexity:** **O(1)**.',
+      )}`;
     }
 
     const code = `export function binarySearch(nums: readonly number[], target: number): number {
@@ -793,20 +806,38 @@ function findBuiltinCorpusMatch(query: string): CorpusEntry | null {
   for (const entry of BUILTIN_CORPUS) {
     let score = 0;
     for (const kw of entry.keywords) {
+      const kwLower = kw.toLowerCase();
       const hasNonAscii = /[^\x00-\x7f]/.test(kw);
+      const isMultiWord = kw.trim().includes(' ');
       if (hasNonAscii) {
-        if (query.includes(kw)) score += 2;
+        if (query.includes(kw)) {
+          score += isMultiWord ? 5 : 3;
+        }
       } else {
-        const re = new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-        if (re.test(qLower)) score += 1;
+        const re = new RegExp(`\\b${kwLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (re.test(qLower)) {
+          score += isMultiWord ? 4 : 1.5;
+        }
       }
     }
+
+    // Topic-header keyword boost for conceptual questions (e.g., "what is computer science")
+    const topicWords = entry.topic
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4);
+    for (const tw of topicWords) {
+      if (new RegExp(`\\b${tw}\\b`, 'i').test(qLower)) {
+        score += 0.6;
+      }
+    }
+
     if (score > bestScore) {
       bestScore = score;
       best = entry;
     }
   }
-  return bestScore > 0 ? best : null;
+  return bestScore >= 1.2 ? best : null;
 }
 
 function extractNameFromHistory(history: ChatMessage[]): string | null {
@@ -1368,6 +1399,54 @@ export function runKestrelNativeEngine(input: {
     };
   }
 
+  const corpusMatch = findBuiltinCorpusMatch(effectiveRetrievalQuery);
+  const topChunkScore = contextChunksUsed[0]?.score ?? 0;
+  const topChunkHasDevanagari = /[\u0900-\u097F]/.test(contextChunksUsed[0]?.text || '');
+
+  if (
+    corpusMatch &&
+    (contextChunksUsed.length === 0 ||
+      topChunkScore < 0.55 ||
+      (detectedLanguage.code === 'hi' &&
+        Boolean(corpusMatch.summaryHi) &&
+        !topChunkHasDevanagari))
+  ) {
+    const wantsDetail = isDetailRequest(userQuery);
+    const useHindiCopy =
+      (detectedLanguage.code === 'hi' || detectedLanguage.code === 'hi-Latn') &&
+      Boolean(corpusMatch.summaryHi);
+    const baseSummary = useHindiCopy ? corpusMatch.summaryHi! : corpusMatch.summary;
+    const baseDetails = useHindiCopy
+      ? corpusMatch.detailsHi || corpusMatch.details
+      : corpusMatch.details;
+
+    const intro =
+      followUp && previousTopic
+        ? l(
+            `Building on **${corpusMatch.topic}**: `,
+            `**${corpusMatch.topic}** को आगे बढ़ाते हुए: `,
+            `**${corpusMatch.topic}** par aage baat karte hue: `,
+          )
+        : '';
+    const answer = wantsDetail ? `${baseSummary} ${baseDetails}` : baseSummary;
+
+    return {
+      replyText: `${intro}${answer} ${l(
+        'Would you like an example or more detail on any part of this?',
+        'बताइए, क्या आप इसका कोड उदाहरण या कोई और पहलू समझना चाहेंगे?',
+        'Batayein, kya aapko iska example ya aur detail chahiye?',
+      )}`,
+      verificationStatus: 'verified_database',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
+
   if (contextChunksUsed.length > 0) {
     const primaryChunk = contextChunksUsed[0];
     const secondaryChunk = contextChunksUsed[1];
@@ -1406,44 +1485,6 @@ export function runKestrelNativeEngine(input: {
         'Would you like me to go into more detail on that?',
         'क्या आप चाहते हैं कि मैं इसे और विस्तार से समझाऊँ या इसका उदाहरण दूँ?',
         'Kya main is par aur detail ya example doon?',
-      )}`,
-      verificationStatus: 'verified_database',
-      modelUsed: 'kestrel-native-engine-v2',
-      detectedLanguage,
-      messagesSent,
-      memoryNotesUsed,
-      contextChunksUsed,
-      extractedMemories,
-      updatedOwnerMemories,
-    };
-  }
-
-  const corpusMatch = findBuiltinCorpusMatch(effectiveRetrievalQuery);
-  if (corpusMatch) {
-    const wantsDetail = isDetailRequest(userQuery);
-    const useHindiCopy =
-      (detectedLanguage.code === 'hi' || detectedLanguage.code === 'hi-Latn') &&
-      Boolean(corpusMatch.summaryHi);
-    const baseSummary = useHindiCopy ? corpusMatch.summaryHi! : corpusMatch.summary;
-    const baseDetails = useHindiCopy
-      ? corpusMatch.detailsHi || corpusMatch.details
-      : corpusMatch.details;
-
-    const intro =
-      followUp && previousTopic
-        ? l(
-            `Building on **${corpusMatch.topic}**: `,
-            `**${corpusMatch.topic}** को आगे बढ़ाते हुए: `,
-            `**${corpusMatch.topic}** par aage baat karte hue: `,
-          )
-        : '';
-    const answer = wantsDetail ? `${baseSummary} ${baseDetails}` : baseSummary;
-
-    return {
-      replyText: `${intro}${answer} ${l(
-        'Would you like an example or more detail on any part of this?',
-        'बताइए, क्या आप इसका कोड उदाहरण या कोई और पहलू समझना चाहेंगे?',
-        'Batayein, kya aapko iska example ya aur detail chahiye?',
       )}`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
@@ -1563,11 +1604,30 @@ export function runKestrelNativeEngine(input: {
   }
 
   const topicPreview = userQuery.replace(/\s+/g, ' ').slice(0, 90);
+  if (containsQuestion) {
+    return {
+      replyText: l(
+        `${memoryAckPrefix}${namePrefix}I'm currently running in local offline mode without a live web lookup for **"${topicPreview}"**. Reconnect to the live AI backend or check if the topic is indexed in your Knowledge Core, and I can also write runnable code or build an interactive webpage on this topic anytime.`,
+        `${memoryAckPrefix}${namePrefix}अभी मैं पूरी तरह ऑफलाइन मोड में हूँ और **"${topicPreview}"** के लिए लाइव वेब कनेक्शन उपलब्ध नहीं है। नेटवर्क जुड़ते ही मैं ताज़ा संदर्भ से विस्तृत उत्तर दे दूँगा — तब तक चाहें तो मैं इस विषय पर कोड या वेबपेज तैयार कर सकता हूँ।`,
+        `${memoryAckPrefix}${namePrefix}abhi offline mode mein **"${topicPreview}"** ke liye live web search available nahi hai. Network aate hi main live details nikal dunga — tab tak aap chahein toh is par code ya webpage banwa sakte hain.`,
+      ),
+      verificationStatus: 'conversational',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      usedFallback: true,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
+
   return {
     replyText: l(
-      `${memoryAckPrefix}${namePrefix}here is how we can approach **"${topicPreview}"**:\n\n- **Goal & Key Question:** Tell me the exact outcome or stack you prefer so I can tailor the answer.\n- **Hands-on Next Step:** Ask me to write multi-line code, design a responsive website, or look up verified references anytime.\n\nShare any extra detail and we'll dive straight in!`,
-      `${memoryAckPrefix}${namePrefix}**"${topicPreview}"** पर मैं आपकी तुरंत मदद कर सकता हूँ। बताइए आप इनमें से क्या चाहते हैं:\n\n- **स्पष्ट व्याख्या:** आसान हिंदी में चरण-दर-चरण समझना\n- **कोड या वेबसाइट:** Python, JavaScript, React या HTML5 में पूरा कोड लिखवाना\n- **मेमोरी या डेटा:** किसी प्रोजेक्ट या नोट को सहेजना\n\nअपनी ज़रूरत थोड़ा और स्पष्ट लिखिए, मैं तुरंत सटीक जवाब दूँगा!`,
-      `${memoryAckPrefix}${namePrefix}**"${topicPreview}"** par main aapki turant help kar sakta hoon! Batayein aapko step-by-step explanation chahiye, multi-line code, ya ek responsive website?`,
+      `${memoryAckPrefix}${namePrefix}ready to help with **"${topicPreview}"** — ask me a direct question, request multi-line code, or ask me to build a webpage or game!`,
+      `${memoryAckPrefix}${namePrefix}**"${topicPreview}"** पर मैं तैयार हूँ — आप सीधे अपना सवाल पूछें, कोड लिखवाएँ या वेबसाइट/गेम बनवाएँ!`,
+      `${memoryAckPrefix}${namePrefix}**"${topicPreview}"** par main ready hoon — apna sawal, coding task ya website prompt seedhe batayein!`,
     ),
     verificationStatus: 'conversational',
     modelUsed: 'kestrel-native-engine-v2',

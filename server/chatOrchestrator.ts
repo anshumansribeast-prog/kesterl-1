@@ -22,7 +22,11 @@ import {
   matchCasualGreeting,
   sanitizeAccountDisplayName,
 } from '../src/utils/greetingsCatalog.ts';
-import { detectWebsiteIntent } from '../src/utils/knowledgeEngine.ts';
+import {
+  detectConversationalIntent,
+  detectNewsOrTimeSensitiveIntent,
+  detectWebsiteIntent,
+} from '../src/utils/knowledgeEngine.ts';
 import {
   analyzeWebsiteIntentAndDomain,
   filterDomainIsolatedHistory,
@@ -117,8 +121,9 @@ function formatLiveEvidenceAnswer(
   langCode?: DetectedLanguageResult['code'],
 ): string {
   const blocks = contextText
+    .replace(/<[^>]+>/g, ' ')
     .split(/\n{2,}/)
-    .map((b) => b.trim())
+    .map((b) => b.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
     .slice(0, 3);
   if (blocks.length === 0) return '';
@@ -154,6 +159,7 @@ export async function executeKestrelChatTurn(input: {
   conversationId: string;
   userText: string;
   forceRoute?: 'auto' | 'website_builder';
+  voiceMode?: boolean;
   extraVerifiedFacts?: VerifiedFact[];
   extraGreetingQuotes?: GreetingQuote[];
   attachments?: MultimodalAttachment[];
@@ -317,7 +323,10 @@ export async function executeKestrelChatTurn(input: {
     }
 
     if (trainCmd.action === 'max_train') {
-      const maxRes = await runMaxKnowledgeTrainingSession({ liveWebCycles: 6 });
+      const maxRes = await runMaxKnowledgeTrainingSession({
+        liveWebCycles: 6,
+        embedFn: hasGeminiApiKey() ? embedText : undefined,
+      });
       const replyText =
         `Kestrel has been **trained to Max Knowledge**.\n\n` +
         `- **Verified facts database:** ${maxRes.totalVerifiedFacts} records (${maxRes.addedFacts} newly added, ${maxRes.updatedFacts} upgraded)\n` +
@@ -817,7 +826,26 @@ export async function executeKestrelChatTurn(input: {
   const accountDisplayName = sanitizeAccountDisplayName(input.authUser.name);
   const knownName = rememberedName || accountDisplayName;
 
-  const queryEmbedding = await (input.deps?.embed ?? embedText)(trimmed);
+  const hasStoredEmbeddings =
+    combinedVerifiedFacts.some(
+      (f) => Array.isArray(f.embedding) && f.embedding.length > 0,
+    ) ||
+    authorizedDocChunks.some(
+      (d) => Array.isArray(d.embedding) && d.embedding.length > 0,
+    );
+
+  const queryEmbedding = input.voiceMode
+    ? undefined
+    : input.deps?.embed
+      ? await input.deps.embed(trimmed)
+      : hasStoredEmbeddings
+        ? await Promise.race([
+            embedText(trimmed),
+            new Promise<undefined>((resolve) =>
+              setTimeout(() => resolve(undefined), 850),
+            ),
+          ])
+        : undefined;
   const contextChunksUsed = retrieveContextChunks({
     query: trimmed,
     verifiedFacts: combinedVerifiedFacts,
@@ -858,6 +886,10 @@ export async function executeKestrelChatTurn(input: {
     .join('\n\n');
 
   const basePrompt = loadSystemPrompt();
+  const voiceDirective = input.voiceMode
+    ? 'VOICE CONVERSATION MODE: Respond rapidly and naturally as an articulate live voice partner in 2–4 crisp, easy-to-speak sentences (Hindi/Hinglish/Indian English matching the user). Avoid bullet lists, markdown tables, or meta filler unless code/lists are explicitly requested.'
+    : '';
+
   const fullSystemInstruction = [
     buildSystemInstructionWithContext({
       systemPrompt: basePrompt,
@@ -865,27 +897,51 @@ export async function executeKestrelChatTurn(input: {
       contextBlock,
     }),
     orchestration ? `LANGUAGE DIRECTIVE: ${orchestration.languageInstruction}` : '',
+    voiceDirective,
   ]
     .filter(Boolean)
     .join('\n\n');
 
   const datasetSources: GroundingSource[] = [];
+  const seenDatasetUris = new Set<string>();
+  const seenDatasetTitles = new Set<string>();
+  const addDatasetSource = (title: string, uri: string) => {
+    const cleanTitle = title.trim();
+    const normTitle = cleanTitle.toLowerCase();
+    if (!uri || seenDatasetUris.has(uri) || seenDatasetTitles.has(normTitle)) return;
+    seenDatasetUris.add(uri);
+    seenDatasetTitles.add(normTitle);
+    datasetSources.push({ title: cleanTitle, uri });
+  };
+
   for (const chunk of contextChunksUsed.slice(0, 4)) {
     if (chunk.sourceType === 'verified_fact') {
       const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
       if (matchedFact?.sourceUrls?.[0]) {
-        datasetSources.push({
-          title: matchedFact.sourceTitles?.[0] || matchedFact.topic,
-          uri: matchedFact.sourceUrls[0],
-        });
+        addDatasetSource(
+          matchedFact.sourceTitles?.[0] || matchedFact.topic,
+          matchedFact.sourceUrls[0],
+        );
       }
     } else if (chunk.sourceType === 'knowledge_document' && chunk.sourceUrl) {
-      datasetSources.push({
-        title: `${chunk.title}${chunk.version ? ` (v${chunk.version})` : ''}`,
-        uri: chunk.sourceUrl,
-      });
+      addDatasetSource(
+        `${chunk.title}${chunk.version ? ` (v${chunk.version})` : ''}`,
+        chunk.sourceUrl,
+      );
     }
   }
+
+  const topRagScore = contextChunksUsed[0]?.score ?? 0;
+  const shouldSearchLiveWeb = detectNewsOrTimeSensitiveIntent(trimmed);
+  const needsWebEvidence =
+    !input.voiceMode &&
+    (shouldSearchLiveWeb ||
+      (topRagScore < 0.45 && !detectConversationalIntent(trimmed)));
+  const outerTimeoutMs = input.voiceMode
+    ? 6500
+    : shouldSearchLiveWeb || needsWebEvidence
+      ? 17500
+      : 14500;
 
   try {
     const generateReply = input.deps?.generateReply ?? generateChatGptStyleReply;
@@ -894,12 +950,14 @@ export async function executeKestrelChatTurn(input: {
         systemInstruction: fullSystemInstruction,
         history,
         userText: trimmed,
-        enableGoogleSearch: true,
+        enableGoogleSearch: shouldSearchLiveWeb,
+        needsWebEvidence,
+        voiceMode: input.voiceMode,
       }),
       new Promise<never>((_, reject) =>
         setTimeout(
           () => reject(new Error('Upstream model timeout; falling back to Kestrel Native Engine')),
-          10_000,
+          outerTimeoutMs,
         ),
       ),
     ]);
@@ -949,9 +1007,9 @@ export async function executeKestrelChatTurn(input: {
         status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
       },
       {
-        label: 'Google Search Grounding',
+        label: 'Live Internet & Search Grounding',
         detail: geminiReply.groundedFromGoogle
-          ? `Verified live via Google Search (${geminiReply.sources.length} source${
+          ? `Verified live from authoritative web sources (${geminiReply.sources.length} source${
               geminiReply.sources.length === 1 ? '' : 's'
             }).`
           : 'Answered directly via model reasoning.',

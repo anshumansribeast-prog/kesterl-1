@@ -524,6 +524,7 @@ async function createApp() {
       conversationId,
       message,
       forceRoute,
+      voiceMode,
       extraVerifiedFacts,
       extraGreetingQuotes,
       attachments,
@@ -569,6 +570,7 @@ async function createApp() {
         conversationId: targetConvId,
         userText: trimmed,
         forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
+        voiceMode: Boolean(voiceMode),
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
@@ -596,6 +598,7 @@ async function createApp() {
       conversationId,
       message,
       forceRoute,
+      voiceMode,
       extraVerifiedFacts,
       extraGreetingQuotes,
       attachments,
@@ -642,6 +645,7 @@ async function createApp() {
         conversationId: targetConvId,
         userText: trimmed,
         forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
+        voiceMode: Boolean(voiceMode),
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
@@ -662,8 +666,14 @@ async function createApp() {
     }
 
     const fullText = outcome.assistantMessage.content;
-    const stepSize = fullText.length > 6000 ? 240 : fullText.length > 1500 ? 80 : 24;
-    const delayMs = fullText.length > 6000 ? 4 : 8;
+    const stepSize = voiceMode
+      ? Math.max(120, Math.ceil(fullText.length / 4))
+      : fullText.length > 6000
+        ? 240
+        : fullText.length > 1500
+          ? 80
+          : 24;
+    const delayMs = voiceMode ? 0 : fullText.length > 6000 ? 4 : 8;
     const chunks: string[] = [];
     for (let i = 0; i < fullText.length; i += stepSize) {
       chunks.push(fullText.slice(i, i + stepSize));
@@ -682,7 +692,9 @@ async function createApp() {
     for (const piece of chunks) {
       if (clientDisconnected) break;
       res.write(`data: ${JSON.stringify({ type: 'delta', text: piece })}\n\n`);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
     }
 
     if (!clientDisconnected) {
@@ -1153,6 +1165,7 @@ async function createApp() {
     const { liveWebCycles } = req.body ?? {};
     const result = await runMaxKnowledgeTrainingSession({
       liveWebCycles: typeof liveWebCycles === 'number' ? liveWebCycles : 8,
+      embedFn: hasGeminiApiKey() ? embedText : undefined,
     });
     res.json({
       ...result,
@@ -1908,7 +1921,7 @@ async function createApp() {
     '/api/voice/synthesize',
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
-      const { text, profileId, personaId, preferredLanguage, hintedBcp47 } =
+      const { text, profileId, personaId, preferredLanguage, hintedBcp47, timeoutMs } =
         req.body ?? {};
       if (typeof text !== 'string' || !text.trim()) {
         res.status(400).json({ error: 'Text for voice synthesis is required.' });
@@ -1945,6 +1958,7 @@ async function createApp() {
           styleDirective: `${profile.ttsStyleDirective} Voice persona: ${persona.toneHint}.`,
           locale: targetLocale,
           voicePersona: persona.id,
+          timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : 1800,
         });
         res.json({
           available: true,

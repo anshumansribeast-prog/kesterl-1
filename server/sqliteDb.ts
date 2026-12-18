@@ -1803,6 +1803,17 @@ export function listAuthorizedKnowledgeChunks(
   });
 }
 
+export function updateKnowledgeChunkEmbedding(
+  chunkId: string,
+  embedding: number[],
+): void {
+  if (!chunkId || !Array.isArray(embedding) || embedding.length === 0) return;
+  const db = getDb();
+  db.prepare(
+    `UPDATE knowledge_chunks SET embedding_json = ? WHERE id = ?`,
+  ).run(JSON.stringify(embedding), chunkId);
+}
+
 export function updateKnowledgeDocumentReviewStatus(input: {
   id: string;
   ownerId: string;

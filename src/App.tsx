@@ -785,6 +785,7 @@ export default function App() {
     text: string,
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
+    options?: { voiceMode?: boolean },
   ) => {
     if (!activeConversation) return;
     setIsSending(true);
@@ -800,6 +801,7 @@ export default function App() {
           conversationId: activeConversation.id,
           message: text,
           forceRoute: isAdmin ? forceRoute : 'auto',
+          voiceMode: Boolean(options?.voiceMode),
           extraVerifiedFacts: cloudFacts.slice(0, 20),
           extraGreetingQuotes: cloudGreetings.slice(0, 30),
           attachments: attachments?.slice(0, 4),

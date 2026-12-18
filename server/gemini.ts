@@ -2,10 +2,13 @@ import {
   type GenerateContentParameters,
   type GenerateContentResponse,
   GoogleGenAI,
+  ThinkingLevel,
   Type,
 } from '@google/genai';
 import type { ChatMessage, GroundingSource } from '../src/types/assistant.ts';
 import {
+  buildModelConfigForTarget,
+  buildRetrySchedule,
   DAILY_QUOTA_COOLDOWN_MS,
   DEFAULT_COOLDOWN_MS,
   extractReadableError,
@@ -13,7 +16,6 @@ import {
   isDailyQuotaError,
   isQuotaError,
   isTransientOrQuotaError,
-  pickModelOrder,
   PRIMARY_MODEL,
   recordModelCooldown,
 } from '../src/utils/modelRouter.ts';
@@ -28,6 +30,10 @@ import {
   runUniversalWebsitePipeline,
 } from '../src/utils/websiteEngine.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
+import {
+  detectCodingQueryIntent,
+  extractUrlsFromText,
+} from '../src/utils/knowledgeEngine.ts';
 
 const modelCooldowns = new Map<string, number>();
 let googleSearchToolBlockedUntil = 0;
@@ -80,22 +86,30 @@ async function generateWithModelFallback(
   timeoutMs: number = 5500,
 ): Promise<{ response: GenerateContentResponse; modelUsed: string }> {
   const ai = getClient();
-  const candidates = pickModelOrder({
+  const schedule = buildRetrySchedule({
     preferredModel,
     secondaryModel: FAST_LITE_MODEL,
     cooldownMap: modelCooldowns,
   });
 
   let lastError: unknown;
-  for (const model of candidates) {
+  for (let i = 0; i < schedule.length; i += 1) {
+    const step = schedule[i];
+    if (step.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+    }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const base = buildParams(model);
+      const base = buildParams(step.model);
+      const safeConfig = buildModelConfigForTarget(
+        step.model,
+        (base.config ?? {}) as Record<string, unknown>,
+      );
       const params: GenerateContentParameters = {
         ...base,
         config: {
-          ...(base.config ?? {}),
+          ...(safeConfig ?? {}),
           abortSignal: controller.signal,
         },
       };
@@ -104,18 +118,24 @@ async function generateWithModelFallback(
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             controller.abort();
-            reject(new Error(`Model ${model} timed out after ${timeoutMs}ms`));
+            reject(new Error(`Model ${step.model} timed out after ${timeoutMs}ms`));
           }, timeoutMs);
         }),
       ]);
-      return { response, modelUsed: model };
+      return { response, modelUsed: step.model };
     } catch (err) {
       lastError = err;
       if (isTransientOrQuotaError(err)) {
-        const ttl = isDailyQuotaError(err)
-          ? DAILY_QUOTA_COOLDOWN_MS
-          : Math.max(DEFAULT_COOLDOWN_MS, 180_000);
-        recordModelCooldown(modelCooldowns, model, Date.now(), ttl);
+        if (isDailyQuotaError(err)) {
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
+        } else if (i === schedule.length - 1 || schedule[i + 1]?.model !== step.model) {
+          recordModelCooldown(
+            modelCooldowns,
+            step.model,
+            Date.now(),
+            Math.max(DEFAULT_COOLDOWN_MS, 90_000),
+          );
+        }
         continue;
       }
       throw err;
@@ -200,13 +220,15 @@ export async function generateChatGptStyleReply(input: {
   history: ChatMessage[];
   userText: string;
   enableGoogleSearch?: boolean;
+  needsWebEvidence?: boolean;
+  voiceMode?: boolean;
 }): Promise<ChatGptStyleReplyResult> {
   const recentHistory = input.history
     .filter((m) => m.content && m.content.trim().length > 0)
-    .slice(-14)
+    .slice(input.voiceMode ? -8 : -14)
     .map((m) => ({
       role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
-      parts: [{ text: m.content.slice(0, 24000) }],
+      parts: [{ text: m.content.slice(0, input.voiceMode ? 4000 : 24000) }],
     }));
 
   const contents = [
@@ -217,56 +239,106 @@ export async function generateChatGptStyleReply(input: {
     },
   ];
 
-  const enableSearch = input.enableGoogleSearch !== false;
+  // For conversational and conceptual queries, LOW thinking cuts latency dramatically.
+  // Use MEDIUM only for deep architectural/code/algorithmic engineering requests; LOW for voice mode.
+  const isCodingQuery = detectCodingQueryIntent(input.userText);
+  const isDeepCodingRequest =
+    !input.voiceMode &&
+    ((input.userText.length > 140 &&
+      /\b(architecture|refactor|debug|algorithm|full\s+stack|system\s+design|prove|derive)\b/i.test(
+        input.userText,
+      )) ||
+      (isCodingQuery && input.userText.length > 220));
+  const targetThinkingLevel = isDeepCodingRequest
+    ? ThinkingLevel.MEDIUM
+    : ThinkingLevel.LOW;
 
-  if (enableSearch && Date.now() >= googleSearchToolBlockedUntil) {
+  const codingDirective =
+    isCodingQuery && !input.voiceMode
+      ? '\n\nCODING & TECHNICAL PRECISION DIRECTIVE: Deliver a complete, production-ready, copy-pasteable code solution inside fenced markdown code blocks tagged with the language (e.g., ```python, ```typescript). Handle edge cases cleanly, briefly explain key design choices and Time/Space complexity where algorithmic, and match the user’s language (English, Hindi Devanagari, or Hinglish) cleanly.'
+      : '';
+
+  const baseSystemInstruction = codingDirective
+    ? `${input.systemInstruction}${codingDirective}`
+    : input.systemInstruction;
+
+  const enableSearch = input.enableGoogleSearch === true;
+  const detectedUrls = extractUrlsFromText(input.userText);
+  const shouldFetchExternalEvidence = enableSearch || input.needsWebEvidence === true;
+  const searchTimeoutMs = input.voiceMode ? 5500 : 15000;
+  const directTimeoutMs = input.voiceMode ? 5000 : 14000;
+
+  if (
+    (enableSearch || detectedUrls.length > 0) &&
+    Date.now() >= googleSearchToolBlockedUntil
+  ) {
+    const activeTools: Array<{ googleSearch?: Record<string, never>; urlContext?: Record<string, never> }> = [];
+    if (enableSearch) activeTools.push({ googleSearch: {} });
+    if (detectedUrls.length > 0) activeTools.push({ urlContext: {} });
+
     try {
-      const { response, modelUsed } = await generateWithModelFallback((model) => ({
-        model,
-        contents,
-        config: {
-          systemInstruction: input.systemInstruction,
-          tools: [{ googleSearch: {} }],
-        },
-      }));
+      const { response, modelUsed } = await generateWithModelFallback(
+        (model) => ({
+          model,
+          contents,
+          config: {
+            systemInstruction: baseSystemInstruction,
+            tools: activeTools,
+            thinkingConfig: { thinkingLevel: targetThinkingLevel },
+          },
+        }),
+        PRIMARY_MODEL,
+        searchTimeoutMs,
+      );
       const rawText = (response.text || '').trim();
       if (rawText) {
         const text = formatMarkdownCodeBlocks(rawText);
         const sources = extractGroundingSourcesFromResponse(
           response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
         );
-        return {
-          text,
-          sources,
-          modelUsed,
-          groundedFromGoogle: sources.length > 0,
-        };
+        if (!enableSearch || sources.length > 0) {
+          return {
+            text,
+            sources,
+            modelUsed,
+            groundedFromGoogle: sources.length > 0,
+          };
+        }
       }
     } catch (err) {
       if (isQuotaError(err) || isDailyQuotaError(err)) {
         googleSearchToolBlockedUntil = Date.now() + 5 * 60 * 1000;
-      } else {
+      } else if (!isTransientOrQuotaError(err) && !(err instanceof Error && /timed out/i.test(err.message))) {
         throw err;
       }
     }
   }
 
-  // Fallback when built-in googleSearch tool hits quota: gather real Wikipedia & Google News RSS evidence
-  const evidence = enableSearch
-    ? await fetchWikipediaAndGoogleEvidence(input.userText)
+  // Pull fast multi-source live internet evidence (Hindi+English Wikipedia, DuckDuckGo, MDN, StackOverflow, localized RSS)
+  // whenever live search is needed OR local RAG lacks strong coverage for a non-voice factual/coding query.
+  const evidence = shouldFetchExternalEvidence
+    ? await fetchWikipediaAndGoogleEvidence(input.userText).catch(() => ({
+        contextText: '',
+        sources: [],
+      }))
     : { contextText: '', sources: [] };
 
   const enrichedSystemInstruction = evidence.contextText
-    ? `${input.systemInstruction}\n\nLIVE WEB & REFERENCE EVIDENCE:\n${evidence.contextText}\n\nUse verified facts from the evidence above and your own expertise to deliver an accurate, well-structured answer.`
-    : input.systemInstruction;
+    ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${evidence.contextText}\n\nSynthesize verified facts from the evidence above and your own expertise into a clear, accurate, comprehensive response matching the user's language.`
+    : baseSystemInstruction;
 
-  const { response, modelUsed } = await generateWithModelFallback((model) => ({
-    model,
-    contents,
-    config: {
-      systemInstruction: enrichedSystemInstruction,
-    },
-  }));
+  const { response, modelUsed } = await generateWithModelFallback(
+    (model) => ({
+      model,
+      contents,
+      config: {
+        systemInstruction: enrichedSystemInstruction,
+        thinkingConfig: { thinkingLevel: targetThinkingLevel },
+      },
+    }),
+    PRIMARY_MODEL,
+    directTimeoutMs,
+  );
 
   const rawText = (response.text || '').trim();
   if (!rawText) {
@@ -414,13 +486,17 @@ Instructions:
 3. Explicitly note anything that cannot be confirmed from reliable sources.`;
 
     try {
-      const { response: stage1Response } = await generateWithModelFallback((model) => ({
-        model,
-        contents: researchPrompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      }));
+      const { response: stage1Response } = await generateWithModelFallback(
+        (model) => ({
+          model,
+          contents: researchPrompt,
+          config: {
+            tools: [{ googleSearch: {} }],
+          },
+        }),
+        FAST_LITE_MODEL,
+        8500,
+      );
       stage1Notes = (stage1Response.text || '').trim();
       sources = extractGroundingSourcesFromResponse(
         stage1Response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
@@ -488,25 +564,29 @@ Rules:
   };
 
   try {
-    const { response: stage2Response } = await generateWithModelFallback((model) => ({
-      model,
-      contents: stage2Prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            verified: { type: Type.BOOLEAN },
-            confidence: { type: Type.NUMBER },
-            topic: { type: Type.STRING },
-            category: { type: Type.STRING },
-            summary: { type: Type.STRING },
-            rejectionReason: { type: Type.STRING },
+    const { response: stage2Response } = await generateWithModelFallback(
+      (model) => ({
+        model,
+        contents: stage2Prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              verified: { type: Type.BOOLEAN },
+              confidence: { type: Type.NUMBER },
+              topic: { type: Type.STRING },
+              category: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              rejectionReason: { type: Type.STRING },
+            },
+            required: ['verified', 'confidence', 'topic', 'category', 'summary'],
           },
-          required: ['verified', 'confidence', 'topic', 'category', 'summary'],
         },
-      },
-    }));
+      }),
+      FAST_LITE_MODEL,
+      9000,
+    );
 
     audit = JSON.parse((stage2Response.text || '').trim());
   } catch (err) {
@@ -580,26 +660,30 @@ export async function generateMoreTrainingTopics(input: {
         ? `Prioritize these user-requested focus areas first: ${input.focusAreas.join(', ')}.`
         : 'Cover balanced high-value ChatGPT reference domains: AI/ML, Software Engineering, Cloud/Systems, Web Standards, Science, History/World Knowledge, Cybersecurity, and Economics.';
 
-    const { response } = await generateWithModelFallback((model) => ({
-      model,
-      contents: `Propose 8 distinct, factual, encyclopedic reference topics to expand Kestrel's verified chatbot knowledge dataset.
+    const { response } = await generateWithModelFallback(
+      (model) => ({
+        model,
+        contents: `Propose 8 distinct, factual, encyclopedic reference topics to expand Kestrel's verified chatbot knowledge dataset.
 ${focusNote}
 Avoid duplicating any of these already-trained topics: ${recentList}`,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              topic: { type: Type.STRING },
-              category: { type: Type.STRING },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                topic: { type: Type.STRING },
+                category: { type: Type.STRING },
+              },
+              required: ['topic', 'category'],
             },
-            required: ['topic', 'category'],
           },
         },
-      },
-    }));
+      }),
+      FAST_LITE_MODEL,
+      8500,
+    );
 
     const parsed = JSON.parse((response.text || '[]').trim());
     if (!Array.isArray(parsed)) return [];
@@ -623,19 +707,30 @@ export interface IndianTtsSynthesisResult {
   locale: 'hi-IN' | 'en-IN';
 }
 
+const ttsAudioCache = new Map<string, IndianTtsSynthesisResult>();
+const MAX_TTS_CACHE_ENTRIES = 32;
+
 export async function synthesizeBilingualIndianSpeech(input: {
   text: string;
   styleDirective: string;
   locale: 'hi-IN' | 'en-IN';
   voicePersona?: 'Kore' | 'Puck' | 'Zephyr' | 'Charon' | 'Fenrir';
+  timeoutMs?: number;
 }): Promise<IndianTtsSynthesisResult> {
   const audioAi = getAudioClient();
   const voice = input.voicePersona || 'Kore';
-  const cleanText = input.text.trim().slice(0, 950);
+  const cleanText = input.text.trim().slice(0, 520);
   if (!cleanText) {
     throw new Error('Speech synthesis text cannot be empty.');
   }
 
+  const cacheKey = `${input.locale}::${voice}::${input.styleDirective.slice(0, 48)}::${cleanText}`;
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const effectiveTimeoutMs = Math.max(900, Math.min(4500, input.timeoutMs ?? 2400));
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
@@ -668,7 +763,7 @@ export async function synthesizeBilingualIndianSpeech(input: {
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           reject(new Error('Gemini TTS timed out; falling back to Indian Web Speech.'));
-        }, 5500);
+        }, effectiveTimeoutMs);
       }),
     ]);
 
@@ -677,12 +772,20 @@ export async function synthesizeBilingualIndianSpeech(input: {
       throw new Error('TTS model returned no audio output.');
     }
 
-    return {
+    const result: IndianTtsSynthesisResult = {
       audioBase64: audio.data,
       mimeType: audio.mime_type || 'audio/wav',
       modelUsed: 'gemini-3.8-flash-lite-tts',
       locale: input.locale,
     };
+
+    if (ttsAudioCache.size >= MAX_TTS_CACHE_ENTRIES) {
+      const oldestKey = ttsAudioCache.keys().next().value;
+      if (oldestKey) ttsAudioCache.delete(oldestKey);
+    }
+    ttsAudioCache.set(cacheKey, result);
+
+    return result;
   } finally {
     if (timer) clearTimeout(timer);
   }

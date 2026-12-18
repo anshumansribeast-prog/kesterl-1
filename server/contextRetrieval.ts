@@ -29,8 +29,57 @@ const STOPWORDS = new Set([
   'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'should', 'could',
   'can', 'may', 'might', 'what', 'which', 'who', 'whom', 'this', 'that', 'these',
   'those', 'it', 'its', 'my', 'your', 'our', 'about', 'me', 'tell', 'explain',
-  'please', 'more', 'how', 'why',
+  'please', 'more', 'how', 'why', 'write', 'code', 'example',
+  'क्या', 'कैसे', 'क्यों', 'कौन', 'कहाँ', 'कब', 'है', 'हैं', 'था', 'थे', 'का',
+  'की', 'के', 'को', 'में', 'से', 'पर', 'और', 'या', 'यह', 'वह', 'इस', 'उस',
+  'एक', 'बताओ', 'बताइए', 'समझाओ', 'करता', 'करते', 'होता', 'होती', 'होते', 'काम',
+  'लिखो', 'लिखें', 'दिखाओ', 'बारे',
 ]);
+
+export const BILINGUAL_CONCEPT_PAIRS: ReadonlyArray<readonly [string, string[]]> = [
+  ['कंप्यूटर', ['computer', 'computing']],
+  ['साइंस', ['science']],
+  ['विज्ञान', ['science']],
+  ['एल्गोरिदम', ['algorithm', 'algorithms']],
+  ['डेटा', ['data']],
+  ['डेटाबेस', ['database', 'sql', 'postgres']],
+  ['नेटवर्क', ['network', 'networking', 'http']],
+  ['नेटवर्किंग', ['networking', 'network', 'http', 'tcp']],
+  ['प्रोग्रामिंग', ['programming', 'coding', 'software']],
+  ['कोडिंग', ['coding', 'programming']],
+  ['पायथन', ['python']],
+  ['जावास्क्रिप्ट', ['javascript', 'js']],
+  ['टाइपस्क्रिप्ट', ['typescript']],
+  ['रिएक्ट', ['react']],
+  ['सुरक्षा', ['security', 'tls', 'https', 'encryption']],
+  ['साइबर', ['cybersecurity', 'security']],
+  ['एन्क्रिप्शन', ['encryption', 'tls', 'cryptography']],
+  ['गणित', ['mathematics', 'math', 'algebra', 'calculus']],
+  ['भौतिकी', ['physics', 'mechanics', 'quantum']],
+  ['रसायन', ['chemistry', 'chemical', 'periodic']],
+  ['जीवविज्ञान', ['biology', 'cell', 'dna']],
+  ['कोशिका', ['cell', 'mitochondria', 'biology']],
+  ['प्रकाश', ['light', 'photosynthesis', 'optics']],
+  ['संश्लेषण', ['photosynthesis', 'synthesis']],
+  ['इतिहास', ['history', 'historical']],
+  ['भूगोल', ['geography', 'earth', 'continent']],
+  ['अर्थशास्त्र', ['economics', 'economy', 'inflation']],
+  ['संविधान', ['constitution', 'civic', 'democracy']],
+  ['अंतरिक्ष', ['space', 'astronomy', 'isro', 'cosmos']],
+  ['सौर', ['solar', 'sun', 'planet']],
+  ['ग्रह', ['planet', 'planets', 'solar']],
+  ['बनाना', ['build', 'create']],
+  ['सिस्टम', ['system', 'operating']],
+  ['ऑपरेटिंग', ['operating', 'os', 'kernel']],
+  ['वेबसाइट', ['website', 'web', 'html']],
+  ['खबर', ['news', 'headlines']],
+  ['समाचार', ['news', 'headlines']],
+  ['मौसम', ['weather', 'climate']],
+  ['कृत्रिम', ['artificial', 'ai']],
+  ['बुद्धिमत्ता', ['intelligence', 'ai']],
+  ['मशीन', ['machine', 'ml']],
+  ['लर्निंग', ['learning', 'ml']],
+];
 
 export function tokenizeForRetrieval(text: string): string[] {
   return text
@@ -41,10 +90,45 @@ export function tokenizeForRetrieval(text: string): string[] {
     .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
 }
 
+export function getBridgeSynonymsForToken(token: string): string[] {
+  const synonyms = new Set<string>();
+  for (const [hiWord, enList] of BILINGUAL_CONCEPT_PAIRS) {
+    if (token === hiWord || token.includes(hiWord)) {
+      for (const enWord of enList) {
+        if (enWord !== token) synonyms.add(enWord);
+      }
+    } else if (enList.includes(token)) {
+      if (hiWord !== token) synonyms.add(hiWord);
+    }
+  }
+  return Array.from(synonyms);
+}
+
+export function expandBilingualTokens(tokens: string[]): {
+  primaryTokens: string[];
+  bridgeTokens: string[];
+} {
+  const primarySet = new Set(tokens);
+  const bridgeSet = new Set<string>();
+
+  for (const token of tokens) {
+    for (const syn of getBridgeSynonymsForToken(token)) {
+      if (!primarySet.has(syn)) {
+        bridgeSet.add(syn);
+      }
+    }
+  }
+
+  return {
+    primaryTokens: Array.from(primarySet),
+    bridgeTokens: Array.from(bridgeSet).slice(0, 12),
+  };
+}
+
 export function chunkText(
   text: string,
-  maxChunkChars = 360,
-  overlapChars = 60,
+  maxChunkChars = 420,
+  overlapChars = 70,
 ): string[] {
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
@@ -58,6 +142,7 @@ export function chunkText(
     if (end < normalized.length) {
       const sentenceBreak = Math.max(
         normalized.lastIndexOf('. ', end),
+        normalized.lastIndexOf('। ', end),
         normalized.lastIndexOf('\n', end),
       );
       if (sentenceBreak > start + Math.floor(maxChunkChars * 0.45)) {
@@ -79,35 +164,113 @@ export function chunkText(
   return chunks;
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsWholeOrStemToken(haystack: string, token: string): boolean {
+  if (!haystack.includes(token)) return false;
+  if (/[^\x00-\x7f]/.test(token)) {
+    return true;
+  }
+  const exactRe = new RegExp(`\\b${escapeRegExp(token)}(?:s|es|ed|ing)?\\b`, 'i');
+  return exactRe.test(haystack);
+}
+
 function scoreChunk(
   queryTokens: string[],
+  bridgeTokens: string[],
   rawQuery: string,
   title: string,
   category: string,
   chunkBody: string,
   tags: string[] = [],
 ): number {
-  if (queryTokens.length === 0) return 0;
+  if (queryTokens.length === 0 && bridgeTokens.length === 0) return 0;
   const titleLower = title.toLowerCase();
   const catLower = category.toLowerCase();
   const bodyLower = chunkBody.toLowerCase();
   const tagsLower = tags.map((t) => t.toLowerCase());
   const qLower = rawQuery.toLowerCase();
 
-  let weightedHits = 0;
-  for (const token of queryTokens) {
+  const scoreSingleCandidateTerm = (
+    term: string,
+    isBridge: boolean,
+  ): { score: number; isCore: boolean; isTitle: boolean } => {
     let tokenScore = 0;
-    if (titleLower.includes(token)) tokenScore = Math.max(tokenScore, 1.0);
-    if (tagsLower.some((t) => t.includes(token))) tokenScore = Math.max(tokenScore, 0.9);
-    if (catLower.includes(token)) tokenScore = Math.max(tokenScore, 0.75);
-    if (bodyLower.includes(token)) tokenScore = Math.max(tokenScore, 0.72);
-    weightedHits += tokenScore;
+    let isTitle = false;
+    let isCore = false;
+
+    const inTitle = containsWholeOrStemToken(titleLower, term) || (!isBridge && titleLower.includes(term));
+    const inTags = tagsLower.some((t) => containsWholeOrStemToken(t, term) || (!isBridge && t.includes(term)));
+    const inBody = containsWholeOrStemToken(bodyLower, term);
+    const inCategory = catLower.includes(term);
+
+    if (inTitle) {
+      tokenScore = Math.max(
+        tokenScore,
+        isBridge ? 0.88 : containsWholeOrStemToken(titleLower, term) ? 1.05 : 0.85,
+      );
+      isTitle = true;
+      isCore = true;
+    }
+    if (inTags) {
+      tokenScore = Math.max(tokenScore, isBridge ? 0.78 : 0.9);
+      isCore = true;
+    }
+    if (inBody) {
+      tokenScore = Math.max(tokenScore, isBridge ? 0.72 : 0.78);
+      isCore = true;
+    } else if (!isBridge && bodyLower.includes(term)) {
+      tokenScore = Math.max(tokenScore, 0.55);
+      isCore = true;
+    }
+
+    if (!isCore && inCategory) {
+      tokenScore = 0.2;
+    }
+    return { score: tokenScore, isCore, isTitle };
+  };
+
+  let weightedHits = 0;
+  let coreHits = 0;
+  let titleHits = 0;
+
+  for (const token of queryTokens) {
+    let best = scoreSingleCandidateTerm(token, false);
+    const groupSyns = getBridgeSynonymsForToken(token);
+    for (const syn of groupSyns) {
+      const synEval = scoreSingleCandidateTerm(syn, true);
+      if (synEval.score > best.score) {
+        best = synEval;
+      }
+    }
+    weightedHits += best.score;
+    if (best.isCore) coreHits += 1;
+    if (best.isTitle) titleHits += 1;
   }
 
-  let baseScore = weightedHits / queryTokens.length;
-  if (qLower.length >= 4 && bodyLower.includes(qLower)) {
-    baseScore = Math.min(1, baseScore + 0.25);
+  if (coreHits === 0) {
+    return 0;
   }
+
+  let baseScore = weightedHits / Math.max(1, queryTokens.length);
+  const cleanPhrase = queryTokens.join(' ');
+  const hasPhraseMatch =
+    (qLower.length >= 6 && (titleLower.includes(qLower) || bodyLower.includes(qLower))) ||
+    (queryTokens.length >= 2 &&
+      (titleLower.includes(cleanPhrase) || bodyLower.includes(cleanPhrase)));
+
+  if (hasPhraseMatch) {
+    baseScore = Math.min(1, baseScore + 0.28);
+  } else if (queryTokens.length >= 2 && coreHits === 1 && titleHits === 0) {
+    // Prevent a single generic token in an unrelated paragraph from hijacking multi-word queries
+    baseScore *= 0.45;
+  } else if (queryTokens.length >= 2 && coreHits === 1) {
+    // Partial concept match (e.g., matching "computer" without "science" in "computer science")
+    baseScore *= 0.72;
+  }
+
   return Number(Math.min(1, baseScore).toFixed(3));
 }
 
@@ -138,10 +301,11 @@ export function retrieveContextChunks(input: {
   topK?: number;
   minScore?: number;
 }): KnowledgeChunk[] {
-  const queryTokens = Array.from(new Set(tokenizeForRetrieval(input.query)));
+  const rawTokens = Array.from(new Set(tokenizeForRetrieval(input.query)));
+  const { primaryTokens: queryTokens, bridgeTokens } = expandBilingualTokens(rawTokens);
   const hasEmbedding =
     Array.isArray(input.queryEmbedding) && input.queryEmbedding.length > 0;
-  if (queryTokens.length === 0 && !hasEmbedding) return [];
+  if (queryTokens.length === 0 && bridgeTokens.length === 0 && !hasEmbedding) return [];
 
   const minScore = input.minScore ?? 0.24;
   const topK = input.topK ?? 5;
@@ -158,19 +322,27 @@ export function retrieveContextChunks(input: {
     const pieces = chunkText(fact.summary);
     pieces.forEach((piece, idx) => {
       const lexicalScore =
-        queryTokens.length > 0
+        queryTokens.length > 0 || bridgeTokens.length > 0
           ? scoreChunk(
               queryTokens,
+              bridgeTokens,
               input.query,
               fact.topic,
               fact.category,
               piece,
+              fact.sourceTitles,
             )
           : 0;
 
+      const calibratedSemantic =
+        semanticScore > 0.58 ? (semanticScore - 0.58) / 0.42 : 0;
       const combinedScore =
-        semanticScore > 0
-          ? Number((semanticScore * 0.55 + lexicalScore * 0.45).toFixed(3))
+        calibratedSemantic > 0
+          ? lexicalScore > 0
+            ? Number((calibratedSemantic * 0.48 + lexicalScore * 0.58).toFixed(3))
+            : calibratedSemantic >= 0.58
+              ? Number((calibratedSemantic * 0.52).toFixed(3))
+              : 0
           : lexicalScore;
 
       if (combinedScore >= minScore) {
@@ -181,7 +353,7 @@ export function retrieveContextChunks(input: {
           title: fact.topic,
           category: fact.category,
           text: piece,
-          score: combinedScore,
+          score: Math.min(1, combinedScore),
           verifiedAt: fact.verifiedAt,
           sourceUrl: fact.sourceUrls?.[0],
         });
@@ -200,9 +372,10 @@ export function retrieveContextChunks(input: {
     const docTitle = docChunk.documentTitle || 'Knowledge Document';
     const docCategory = docChunk.sourceType || 'knowledge_document';
     const lexicalScore =
-      queryTokens.length > 0
+      queryTokens.length > 0 || bridgeTokens.length > 0
         ? scoreChunk(
             queryTokens,
+            bridgeTokens,
             input.query,
             `${docTitle} ${docChunk.heading}`,
             docCategory,
@@ -211,9 +384,15 @@ export function retrieveContextChunks(input: {
           )
         : 0;
 
+    const calibratedSemantic =
+      semanticScore > 0.58 ? (semanticScore - 0.58) / 0.42 : 0;
     const combinedScore =
-      semanticScore > 0
-        ? Number((semanticScore * 0.55 + lexicalScore * 0.45).toFixed(3))
+      calibratedSemantic > 0
+        ? lexicalScore > 0
+          ? Number((calibratedSemantic * 0.48 + lexicalScore * 0.58).toFixed(3))
+          : calibratedSemantic >= 0.58
+            ? Number((calibratedSemantic * 0.52).toFixed(3))
+            : 0
         : lexicalScore;
 
     if (combinedScore >= minScore) {
@@ -224,7 +403,7 @@ export function retrieveContextChunks(input: {
         title: docTitle,
         category: docCategory,
         text: docChunk.content,
-        score: combinedScore,
+        score: Math.min(1, combinedScore),
         heading: docChunk.heading,
         sourceUrl: docChunk.sourceUrl,
         publisher: docChunk.publisher,
@@ -255,6 +434,7 @@ export function retrieveContextChunks(input: {
     pieces.forEach((piece, idx) => {
       const score = scoreChunk(
         queryTokens,
+        bridgeTokens,
         input.query,
         `${project.name} (${project.domain})`,
         'Project Website',
@@ -276,9 +456,25 @@ export function retrieveContextChunks(input: {
     });
   }
 
-  // Rerank: deduplicate identical content snippets and prefer higher relevance
+  // Rerank: deduplicate similar snippets and cap at most 2 chunks per sourceId for balanced RAG coverage
   candidates.sort((a, b) => b.score - a.score);
-  return candidates.slice(0, topK);
+  const selected: KnowledgeChunk[] = [];
+  const sourceCounts = new Map<string, number>();
+  const seenPrefixes = new Set<string>();
+
+  for (const candidate of candidates) {
+    const count = sourceCounts.get(candidate.sourceId) ?? 0;
+    if (count >= 2) continue;
+    const prefix = candidate.text.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 110);
+    if (seenPrefixes.has(prefix)) continue;
+
+    seenPrefixes.add(prefix);
+    sourceCounts.set(candidate.sourceId, count + 1);
+    selected.push(candidate);
+    if (selected.length >= topK) break;
+  }
+
+  return selected;
 }
 
 export function assessEvidenceSufficiency(chunks: KnowledgeChunk[]): {

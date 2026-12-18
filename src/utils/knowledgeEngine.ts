@@ -7,12 +7,15 @@ const STOP_WORDS = new Set([
   'that', 'the', 'their', 'there', 'these', 'they', 'this', 'to', 'up',
   'was', 'we', 'what', 'when', 'where', 'which', 'who', 'why', 'will',
   'with', 'you', 'your', 'about', 'into', 'than', 'then', 'could', 'would',
+  'क्या', 'कैसे', 'क्यों', 'कौन', 'कहाँ', 'कब', 'है', 'हैं', 'था', 'थे', 'का',
+  'की', 'के', 'को', 'में', 'से', 'पर', 'और', 'या', 'यह', 'वह', 'इस', 'उस',
+  'एक', 'बताओ', 'बताइए', 'समझाओ', 'करता', 'करते', 'होता', 'होते', 'लिखो', 'लिखें',
 ]);
 
 export function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .replace(/[^a-z0-9\s._-]/g, ' ')
+    .replace(/[^a-z0-9\u0900-\u097f\s._-]/g, ' ')
     .split(/\s+/)
     .map((t) => t.replace(/^[._-]+|[._-]+$/g, ''))
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
@@ -96,10 +99,31 @@ export function detectConversationalIntent(query: string): boolean {
   );
 }
 
+export function detectCodingQueryIntent(query: string): boolean {
+  const q = query.toLowerCase();
+  if (
+    /\b(code|coding|program|programming|function|method|class|interface|algorithm|data structure|quicksort|mergesort|binary search|linked list|dynamic programming|recursion|async|await|promise|closure|typescript|javascript|python|java|c\+\+|cpp|rust|golang|go\b|sql|postgres|postgresql|sqlite|mongodb|react|next\.js|nextjs|node\.js|nodejs|express|html|css|flexbox|grid|api|rest|graphql|grpc|regex|docker|kubernetes|git|debug|bug|error|exception|stack\s*trace|compile|runtime|complexity|big\s*o|o\(n|refactor|unit test|vitest|jest)\b/.test(
+      q,
+    ) ||
+    /(?:कोड|कोडिंग|प्रोग्रामिंग|प्रोग्राम|फंक्शन|एल्गोरिदम|डेटाबेस|डिबग|एरर|पायथन|जावास्क्रिप्ट|टाइपस्क्रिप्ट|रिएक्ट|एचटीएमएल|सीएसएस|एसक्यूएल)/.test(
+      query,
+    ) ||
+    /```/.test(query)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function detectNewsOrTimeSensitiveIntent(query: string): boolean {
   const q = query.toLowerCase();
-  return /\b(news|latest|breaking|today|yesterday|this week|this month|current|headline|headlines|recent|update|updates|confirm|confirmed|verify|election|score|match|winner|won|price|stock|release|launched|announced|happened)\b/.test(
-    q,
+  return (
+    /\b(news|latest|breaking|today|today's|yesterday|this week|this month|current|currently|right now|headline|headlines|recent|update|updates|confirm|confirmed|verify|election|score|live score|match|winner|won|price|stock|weather|forecast|release|released|launched|announced|happened|2025|2026|google search|search online|search web|look up|official docs|documentation|latest version|changelog|release notes|who is the current)\b/.test(
+      q,
+    ) ||
+    /(?:ताज़ा|ताजा|आज की|आज का|अभी का|नवीनतम|समाचार|खबर|ख़बर|चुनाव|मौसम|क्रिकेट|स्कोर|कीमत|गूगल सर्च|इंटरनेट पर खोजो|ऑनलाइन खोजो|वेब पर खोजो|अंतरिक्ष समाचार)/.test(
+      query,
+    )
   );
 }
 

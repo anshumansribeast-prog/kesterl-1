@@ -1,5 +1,97 @@
-import { tokenize } from '../src/utils/knowledgeEngine.ts';
+import {
+  detectCodingQueryIntent,
+  detectNewsOrTimeSensitiveIntent,
+  tokenize,
+} from '../src/utils/knowledgeEngine.ts';
 import { parseRssItems, type ParsedNewsItem } from '../src/utils/rssParser.ts';
+import { BILINGUAL_CONCEPT_PAIRS, expandBilingualTokens } from './contextRetrieval.ts';
+
+function stripHtmlAndDecodeEntities(raw: string): string {
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function cleanEvidenceSearchQuery(query: string): string {
+  const unicodeClean = query
+    .replace(/[^\p{L}\p{M}\p{N}\s&+/.-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const stripped = unicodeClean
+    .replace(
+      /^(?:what\s+is|what\s+are|who\s+is|define|explain|tell\s+me\s+about|how\s+does|how\s+do|write|create|show\s+me)\s+/i,
+      '',
+    )
+    .replace(
+      /(?:क्या\s+है|क्या\s+हैं|कैसे\s+होता\s+है|कैसे\s+काम\s+करता\s+है|कैसे\s+काम\s+करते\s+हैं|के\s+बारे\s+में\s+बताओ|के\s+बारे\s+में\s+बताइए|समझाओ|बताओ|बताइए)/g,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return (stripped.length >= 2 ? stripped : unicodeClean).slice(0, 140);
+}
+
+export function extractEnglishAndTechnicalSearchTerms(query: string): string {
+  const clean = cleanEvidenceSearchQuery(query);
+  const tokens = clean
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const technicalLatin = tokens.filter((t) => /^[a-z0-9_.+#/-]{2,}$/i.test(t));
+  const bridged = new Set<string>(technicalLatin);
+
+  const lower = clean.toLowerCase();
+  for (const [hiWord, enList] of BILINGUAL_CONCEPT_PAIRS) {
+    if (lower.includes(hiWord)) {
+      for (const enWord of enList.slice(0, 2)) {
+        bridged.add(enWord);
+      }
+    }
+  }
+
+  return Array.from(bridged).slice(0, 8).join(' ').trim();
+}
+
+export function buildBilingualSearchQueries(query: string): {
+  primaryCleanQuery: string;
+  hasHindiScript: boolean;
+  englishTechnicalQuery: string;
+  isCodingQuery: boolean;
+  wantsNewsOrCurrentEvents: boolean;
+  wantsIndiaRegionalNews: boolean;
+} {
+  const primaryCleanQuery = cleanEvidenceSearchQuery(query);
+  const hasHindiScript = /[\u0900-\u097F]/.test(primaryCleanQuery || query);
+  const englishTechnicalQuery = hasHindiScript
+    ? extractEnglishAndTechnicalSearchTerms(primaryCleanQuery || query)
+    : primaryCleanQuery;
+  const isCodingQuery = detectCodingQueryIntent(query);
+  const wantsNewsOrCurrentEvents = detectNewsOrTimeSensitiveIntent(query);
+  const wantsIndiaRegionalNews =
+    hasHindiScript ||
+    /\b(india|indian|bharat|isro|chandrayaan|delhi|mumbai|bengaluru|rupee|rbi|cricket|ipl|upi|sebi|niti)\b/i.test(
+      query,
+    );
+
+  return {
+    primaryCleanQuery,
+    hasHindiScript,
+    englishTechnicalQuery,
+    isCodingQuery,
+    wantsNewsOrCurrentEvents,
+    wantsIndiaRegionalNews,
+  };
+}
 
 async function fetchFeed(
   url: string,
@@ -7,7 +99,7 @@ async function fetchFeed(
   maxItems = 6,
 ): Promise<ParsedNewsItem[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
+  const timer = setTimeout(() => controller.abort(), 4200);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
@@ -31,50 +123,102 @@ async function fetchFeed(
 export async function fetchLiveConfirmedNews(
   query: string,
 ): Promise<ParsedNewsItem[]> {
+  const plan = buildBilingualSearchQueries(query);
+  const noiseWords = new Set([
+    'latest',
+    'confirmed',
+    'news',
+    'today',
+    'current',
+    'right',
+    'now',
+    'updates',
+    'update',
+    'breaking',
+    'give',
+    'tell',
+    'check',
+    'verify',
+    'developments',
+    'ताज़ा',
+    'ताजा',
+    'आज',
+    'समाचार',
+    'खबर',
+    'ख़बर',
+    'बताओ',
+    'बताइए',
+  ]);
+
   const keywords = tokenize(query)
-    .filter(
-      (t) =>
-        ![
-          'latest',
-          'confirmed',
-          'news',
-          'today',
-          'current',
-          'right',
-          'now',
-          'updates',
-          'update',
-          'breaking',
-          'give',
-          'tell',
-          'check',
-          'verify',
-          'developments',
-        ].includes(t),
-    )
+    .filter((t) => !noiseWords.has(t))
     .slice(0, 6);
 
   const searchPhrase =
-    keywords.length > 0 ? keywords.join(' ') : 'world technology news';
-  const googleNewsUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(
-    searchPhrase,
-  )}&hl=en-US&gl=US&ceid=US:en`;
+    keywords.length > 0
+      ? keywords.join(' ')
+      : plan.hasHindiScript
+        ? 'भारत प्रमुख समाचार'
+        : 'world technology news';
+  const englishSearchPhrase =
+    plan.englishTechnicalQuery ||
+    (plan.wantsIndiaRegionalNews ? 'India top news today' : searchPhrase);
 
-  const wantsTech = /\b(ai|tech|technology|software|science|space|apple|google|microsoft|nvidia|meta|openai)\b/i.test(
-    query,
-  );
+  const wantsTech =
+    /\b(ai|tech|technology|software|science|space|apple|google|microsoft|nvidia|meta|openai|isro)\b/i.test(
+      `${query} ${englishSearchPhrase}`,
+    ) || /(?:अंतरिक्ष|विज्ञान|तकनीक|तकनीकी|एआई)/.test(query);
 
-  const feeds = await Promise.all([
-    fetchFeed(googleNewsUrl, 'Google News Wire', 6),
+  const feedTasks: Promise<ParsedNewsItem[]>[] = [];
+
+  if (plan.hasHindiScript) {
+    feedTasks.push(
+      fetchFeed(
+        `https://news.google.com/rss/search?q=${encodeURIComponent(
+          searchPhrase,
+        )}&hl=hi&gl=IN&ceid=IN:hi`,
+        'Google News India (Hindi)',
+        5,
+      ),
+    );
+  }
+
+  if (plan.wantsIndiaRegionalNews) {
+    feedTasks.push(
+      fetchFeed(
+        `https://news.google.com/rss/search?q=${encodeURIComponent(
+          englishSearchPhrase,
+        )}&hl=en-IN&gl=IN&ceid=IN:en`,
+        'Google News India',
+        5,
+      ),
+    );
+  } else {
+    feedTasks.push(
+      fetchFeed(
+        `https://news.google.com/rss/search?q=${encodeURIComponent(
+          englishSearchPhrase,
+        )}&hl=en-US&gl=US&ceid=US:en`,
+        'Google News Wire',
+        6,
+      ),
+    );
+  }
+
+  feedTasks.push(
     fetchFeed(
       wantsTech
         ? 'https://feeds.bbci.co.uk/news/technology/rss.xml'
-        : 'https://feeds.bbci.co.uk/news/world/rss.xml',
+        : plan.wantsIndiaRegionalNews
+          ? 'https://feeds.bbci.co.uk/news/world/asia/india/rss.xml'
+          : 'https://feeds.bbci.co.uk/news/world/rss.xml',
       'BBC News',
       4,
     ),
     fetchFeed('https://feeds.npr.org/1001/rss.xml', 'NPR News', 3),
-  ]);
+  );
+
+  const feeds = await Promise.all(feedTasks);
 
   const merged: ParsedNewsItem[] = [];
   const seenLinks = new Set<string>();
@@ -97,15 +241,244 @@ interface WikiSearchItem {
   snippet?: string;
 }
 
+async function fetchWikipediaSummaryNotes(input: {
+  wikiHost: 'en.wikipedia.org' | 'hi.wikipedia.org';
+  searchQuery: string;
+  signal: AbortSignal;
+  maxResults?: number;
+}): Promise<{ title: string; uri: string; extract: string }[]> {
+  if (!input.searchQuery || input.searchQuery.trim().length < 2) return [];
+  try {
+    const searchRes = await fetch(
+      `https://${input.wikiHost}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        input.searchQuery.trim(),
+      )}&format=json&srlimit=${input.maxResults ?? 2}`,
+      {
+        signal: input.signal,
+        headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+      },
+    ).catch(() => null);
+    if (!searchRes || !searchRes.ok) return [];
+
+    const wikiJson = (await searchRes.json().catch(() => null)) as {
+      query?: { search?: WikiSearchItem[] };
+    } | null;
+    let hits = wikiJson?.query?.search ?? [];
+
+    if (hits.length === 0) {
+      const shortPhrase = input.searchQuery
+        .split(/[,:;()]|\band\b|\bvs\b|और|या/i)[0]
+        ?.trim()
+        .split(/\s+/)
+        .slice(0, 4)
+        .join(' ');
+      if (
+        shortPhrase &&
+        shortPhrase.length >= 3 &&
+        shortPhrase.toLowerCase() !== input.searchQuery.toLowerCase()
+      ) {
+        const fallbackRes = await fetch(
+          `https://${input.wikiHost}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+            shortPhrase,
+          )}&format=json&srlimit=2`,
+          {
+            signal: input.signal,
+            headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+          },
+        ).catch(() => null);
+        if (fallbackRes && fallbackRes.ok) {
+          const fallbackJson = (await fallbackRes.json().catch(() => null)) as {
+            query?: { search?: WikiSearchItem[] };
+          } | null;
+          hits = fallbackJson?.query?.search ?? [];
+        }
+      }
+    }
+
+    const topTitles = hits
+      .map((h) => h.title?.trim())
+      .filter((t): t is string => Boolean(t))
+      .slice(0, input.maxResults ?? 2);
+
+    const summaries = await Promise.all(
+      topTitles.map(async (title) => {
+        try {
+          const sumRes = await fetch(
+            `https://${input.wikiHost}/api/rest_v1/page/summary/${encodeURIComponent(
+              title.replace(/ /g, '_'),
+            )}`,
+            {
+              signal: input.signal,
+              headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+            },
+          );
+          if (!sumRes.ok) return null;
+          const payload = (await sumRes.json()) as {
+            title?: string;
+            extract?: string;
+            content_urls?: { desktop?: { page?: string } };
+          };
+          if (!payload?.extract) return null;
+          const pageTitle = payload.title || title;
+          const uri =
+            payload.content_urls?.desktop?.page ||
+            `https://${input.wikiHost}/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`;
+          return {
+            title: pageTitle,
+            uri,
+            extract: stripHtmlAndDecodeEntities(payload.extract).slice(0, 1600),
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    return summaries.filter(
+      (item): item is { title: string; uri: string; extract: string } => Boolean(item),
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDuckDuckGoInstantAnswer(
+  searchQuery: string,
+  signal: AbortSignal,
+): Promise<{ title: string; uri: string; text: string } | null> {
+  if (!searchQuery || searchQuery.trim().length < 2) return null;
+  try {
+    const res = await fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(
+        searchQuery.trim(),
+      )}&format=json&no_html=1&skip_disambig=1`,
+      {
+        signal,
+        headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+      },
+    ).catch(() => null);
+    if (!res || !res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      Heading?: string;
+      AbstractText?: string;
+      AbstractURL?: string;
+      AbstractSource?: string;
+      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+    } | null;
+    if (!data) return null;
+
+    if (data.AbstractText && data.AbstractURL) {
+      return {
+        title: `${data.AbstractSource || 'DuckDuckGo Reference'} — ${data.Heading || searchQuery}`,
+        uri: data.AbstractURL,
+        text: stripHtmlAndDecodeEntities(data.AbstractText).slice(0, 1200),
+      };
+    }
+
+    const firstRelated = data.RelatedTopics?.find((t) => t.Text && t.FirstURL);
+    if (firstRelated?.Text && firstRelated?.FirstURL) {
+      return {
+        title: data.Heading ? `DuckDuckGo — ${data.Heading}` : 'DuckDuckGo Reference',
+        uri: firstRelated.FirstURL,
+        text: stripHtmlAndDecodeEntities(firstRelated.Text).slice(0, 900),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchMdnDocsEvidence(
+  searchQuery: string,
+  signal: AbortSignal,
+): Promise<{ title: string; uri: string; summary: string }[]> {
+  if (!searchQuery || searchQuery.trim().length < 2) return [];
+  try {
+    const res = await fetch(
+      `https://developer.mozilla.org/api/v1/search?q=${encodeURIComponent(
+        searchQuery.trim(),
+      )}&locale=en-US`,
+      {
+        signal,
+        headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+dev-docs-grounding)' },
+      },
+    ).catch(() => null);
+    if (!res || !res.ok) return [];
+
+    const data = (await res.json().catch(() => null)) as {
+      documents?: Array<{
+        title?: string;
+        summary?: string;
+        mdn_url?: string;
+      }>;
+    } | null;
+
+    const docs = data?.documents ?? [];
+    return docs
+      .filter((d) => d.title && d.mdn_url)
+      .slice(0, 2)
+      .map((d) => ({
+        title: `MDN Web Docs — ${d.title}`,
+        uri: d.mdn_url!.startsWith('http')
+          ? d.mdn_url!
+          : `https://developer.mozilla.org${d.mdn_url}`,
+        summary: stripHtmlAndDecodeEntities(d.summary || d.title || '').slice(0, 800),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+async function fetchStackOverflowEvidence(
+  searchQuery: string,
+  signal: AbortSignal,
+): Promise<{ title: string; uri: string; summary: string }[]> {
+  if (!searchQuery || searchQuery.trim().length < 2) return [];
+  try {
+    const res = await fetch(
+      `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=votes&q=${encodeURIComponent(
+        searchQuery.trim(),
+      )}&accepted=True&pagesize=2&site=stackoverflow`,
+      {
+        signal,
+        headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+dev-docs-grounding)' },
+      },
+    ).catch(() => null);
+    if (!res || !res.ok) return [];
+
+    const data = (await res.json().catch(() => null)) as {
+      items?: Array<{
+        title?: string;
+        link?: string;
+        score?: number;
+        tags?: string[];
+      }>;
+    } | null;
+
+    return (data?.items ?? [])
+      .filter((item) => item.title && item.link)
+      .slice(0, 2)
+      .map((item) => {
+        const cleanTitle = stripHtmlAndDecodeEntities(item.title!);
+        const tags = (item.tags ?? []).slice(0, 4).join(', ');
+        return {
+          title: `StackOverflow — ${cleanTitle.slice(0, 100)}`,
+          uri: item.link!,
+          summary: `Accepted community Q&A (${item.score ?? 0} votes${tags ? `; tags: ${tags}` : ''}): ${cleanTitle}`,
+        };
+      });
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   contextText: string;
   sources: { title: string; uri: string }[];
 }> {
-  const cleanQuery = query
-    .replace(/[^\w\s&+/.-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 140);
+  const plan = buildBilingualSearchQueries(query);
+  const cleanQuery = plan.primaryCleanQuery;
   if (!cleanQuery) {
     return { contextText: '', sources: [] };
   }
@@ -128,117 +501,90 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), 4500);
 
-  const wantsNewsOrCurrentEvents =
-    /\b(news|latest|today|headline|headlines|current|breaking|update|updates|2025|2026|president|election|summit|match|score|market|stock|price)\b/i.test(
-      query,
-    );
-  const queryKeywords = tokenize(query).filter(
+  const rawKeywords = tokenize(query).filter(
     (t) =>
-      t.length >= 4 &&
+      t.length >= 3 &&
       !['kestrel', 'summon', 'design', 'build', 'create', 'write', 'explain', 'schema'].includes(
         t,
       ),
   );
+  const { primaryTokens, bridgeTokens } = expandBilingualTokens(rawKeywords);
+  const filterKeywords = Array.from(new Set([...primaryTokens, ...bridgeTokens]));
+
+  const ddgQuery = plan.englishTechnicalQuery || cleanQuery;
+  const codingSearchQuery = plan.englishTechnicalQuery || cleanQuery;
 
   try {
-    const [wikiRes, rawNewsItems] = await Promise.all([
-      fetch(
-        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-          cleanQuery,
-        )}&format=json&srlimit=3`,
-        {
-          signal: controller.signal,
-          headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
-        },
-      ).catch(() => null),
-      wantsNewsOrCurrentEvents
+    const [
+      hiWikiResults,
+      enWikiResults,
+      ddgResult,
+      mdnResults,
+      soResults,
+      rawNewsItems,
+    ] = await Promise.all([
+      plan.hasHindiScript
+        ? fetchWikipediaSummaryNotes({
+            wikiHost: 'hi.wikipedia.org',
+            searchQuery: cleanQuery,
+            signal: controller.signal,
+            maxResults: 2,
+          })
+        : Promise.resolve([]),
+      fetchWikipediaSummaryNotes({
+        wikiHost: 'en.wikipedia.org',
+        searchQuery: plan.hasHindiScript
+          ? plan.englishTechnicalQuery || ''
+          : cleanQuery,
+        signal: controller.signal,
+        maxResults: 2,
+      }),
+      fetchDuckDuckGoInstantAnswer(ddgQuery, controller.signal),
+      plan.isCodingQuery
+        ? fetchMdnDocsEvidence(codingSearchQuery, controller.signal)
+        : Promise.resolve([]),
+      plan.isCodingQuery
+        ? fetchStackOverflowEvidence(codingSearchQuery, controller.signal)
+        : Promise.resolve([]),
+      plan.wantsNewsOrCurrentEvents
         ? fetchLiveConfirmedNews(cleanQuery).catch(() => [] as ParsedNewsItem[])
         : Promise.resolve([] as ParsedNewsItem[]),
     ]);
 
-    const newsItems = rawNewsItems.filter((item) => {
-      if (wantsNewsOrCurrentEvents && queryKeywords.length === 0) return true;
-      const hay = `${item.title} ${item.snippet}`.toLowerCase();
-      return queryKeywords.some((k) => hay.includes(k));
-    });
-
-    if (wikiRes && wikiRes.ok) {
-      const wikiJson = (await wikiRes.json().catch(() => null)) as {
-        query?: { search?: WikiSearchItem[] };
-      } | null;
-      let hits = wikiJson?.query?.search ?? [];
-
-      // Fallback: if multi-clause curriculum title returned 0 results, query the primary sub-phrase
-      if (hits.length === 0) {
-        const shortPhrase = cleanQuery
-          .split(/[,:;()]|\band\b|\bvs\b/i)[0]
-          ?.trim()
-          .split(/\s+/)
-          .slice(0, 4)
-          .join(' ');
-        if (shortPhrase && shortPhrase.length >= 3 && shortPhrase.toLowerCase() !== cleanQuery.toLowerCase()) {
-          const fallbackWikiRes = await fetch(
-            `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-              shortPhrase,
-            )}&format=json&srlimit=3`,
-            {
-              signal: controller.signal,
-              headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
-            },
-          ).catch(() => null);
-          if (fallbackWikiRes && fallbackWikiRes.ok) {
-            const fallbackJson = (await fallbackWikiRes.json().catch(() => null)) as {
-              query?: { search?: WikiSearchItem[] };
-            } | null;
-            hits = fallbackJson?.query?.search ?? [];
-          }
-        }
-      }
-
-      const topTitles = hits
-        .map((h) => h.title?.trim())
-        .filter((t): t is string => Boolean(t))
-        .slice(0, 2);
-
-      const summaries = await Promise.all(
-        topTitles.map(async (title) => {
-          try {
-            const sumRes = await fetch(
-              `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
-                title.replace(/ /g, '_'),
-              )}`,
-              {
-                signal: controller.signal,
-                headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
-              },
-            );
-            if (!sumRes.ok) return null;
-            return (await sumRes.json()) as {
-              title?: string;
-              extract?: string;
-              content_urls?: { desktop?: { page?: string } };
-            };
-          } catch {
-            return null;
-          }
-        }),
-      );
-
-      for (const s of summaries) {
-        if (!s?.extract) continue;
-        const pageUrl =
-          s.content_urls?.desktop?.page ||
-          `https://en.wikipedia.org/wiki/${encodeURIComponent((s.title || '').replace(/ /g, '_'))}`;
-        addSource(`Wikipedia — ${s.title || cleanQuery}`, pageUrl);
-        notes.push(`Wikipedia (${s.title || cleanQuery}): ${s.extract.slice(0, 1800)}`);
-      }
+    for (const s of [...hiWikiResults, ...enWikiResults]) {
+      addSource(`Wikipedia — ${s.title}`, s.uri);
+      notes.push(`Wikipedia (${s.title}): ${s.extract}`);
     }
 
-    for (const item of newsItems.slice(0, 3)) {
+    if (ddgResult) {
+      addSource(ddgResult.title, ddgResult.uri);
+      notes.push(`${ddgResult.title}: ${ddgResult.text}`);
+    }
+
+    for (const m of mdnResults) {
+      addSource(m.title, m.uri);
+      notes.push(`${m.title}: ${m.summary}`);
+    }
+
+    for (const so of soResults) {
+      addSource(so.title, so.uri);
+      notes.push(`${so.title}: ${so.summary}`);
+    }
+
+    const newsItems = rawNewsItems.filter((item) => {
+      if (filterKeywords.length === 0) return true;
+      const hay = `${item.title} ${item.snippet}`.toLowerCase();
+      return filterKeywords.some((k) => hay.includes(k));
+    });
+
+    const effectiveNews = newsItems.length > 0 ? newsItems : rawNewsItems.slice(0, 2);
+    for (const item of effectiveNews.slice(0, 3)) {
       addSource(`${item.publisher}: ${item.title}`, item.link);
-      notes.push(`Google News (${item.publisher}, ${item.pubDate}): ${item.title} — ${item.snippet}`);
+      notes.push(
+        `Live News (${item.publisher}, ${item.pubDate}): ${stripHtmlAndDecodeEntities(item.title)} — ${stripHtmlAndDecodeEntities(item.snippet)}`,
+      );
     }
   } finally {
     clearTimeout(timer);

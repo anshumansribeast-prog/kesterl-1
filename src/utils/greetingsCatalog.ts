@@ -264,33 +264,44 @@ export function matchCasualGreeting(
   };
 
   // Devanagari Hindi greetings ("नमस्ते", "नमस्ते, आप कैसे हैं?", "धन्यवाद", etc.)
+  // Strictly anchored so real Hindi questions (e.g., "कंप्यूटर कैसे चलता है?") are never hijacked.
   if (hasDevanagari) {
-    if (/(कैसे हो|कैसे हैं|क्या हाल|सब ठीक|कैसे चल)/.test(normalized)) {
+    const devLead = '(?:(?:नमस्ते|नमस्कार|प्रणाम|हेलो|हाय|हे|अरे|जी)[,\\s]+)?';
+    const devTail = '(?:[,\\s]+(?:भाई|दोस्त|यार|सर|मैम|जी|मित्र|केस्टरल))?';
+    if (
+      new RegExp(
+        `^${devLead}(?:आप\\s+|तुम\\s+|सब\\s+)?(?:कैसे हो|कैसे हैं|कैसी हो|कैसी हैं|क्या हाल(?:\\s+है|\\s+हैं|\\s+चाल(?:\\s+है)?)?|सब ठीक(?:\\s+है)?|सब बढ़िया(?:\\s+है)?|कैसा चल रहा है|कैसे चल रहा है)${devTail}$`,
+      ).test(normalized)
+    ) {
       return {
         category: 'how_are_you',
         language: 'hi',
         matchedQuote: pickByCategory('how_are_you'),
       };
     }
-    if (/(सुप्रभात|शुभ प्रभात)/.test(normalized)) {
+    if (new RegExp(`^${devLead}(?:सुप्रभात|शुभ प्रभात|गुड मॉर्निंग)${devTail}$`).test(normalized)) {
       return { category: 'morning', language: 'hi', matchedQuote: pickByCategory('morning') };
     }
-    if (/(शुभ दोपहर)/.test(normalized)) {
+    if (new RegExp(`^${devLead}(?:शुभ दोपहर|गुड आफ्टरनून)${devTail}$`).test(normalized)) {
       return { category: 'afternoon', language: 'hi', matchedQuote: pickByCategory('afternoon') };
     }
-    if (/(शुभ संध्या)/.test(normalized)) {
+    if (new RegExp(`^${devLead}(?:शुभ संध्या|गुड ईवनिंग)${devTail}$`).test(normalized)) {
       return { category: 'evening', language: 'hi', matchedQuote: pickByCategory('evening') };
     }
-    if (/(शुभ रात्रि)/.test(normalized)) {
+    if (new RegExp(`^${devLead}(?:शुभ रात्रि|गुड नाइट)${devTail}$`).test(normalized)) {
       return { category: 'night', language: 'hi', matchedQuote: pickByCategory('night') };
     }
-    if (/(शुक्रिया|धन्यवाद|बहुत धन्यवाद)/.test(normalized)) {
+    if (
+      new RegExp(
+        `^(?:आपका\\s+|बहुत\\s+|बड़ा\\s+)?(?:शुक्रिया|धन्यवाद|थैंक्यू|थैंक्स)${devTail}$`,
+      ).test(normalized)
+    ) {
       return { category: 'thanks', language: 'hi', matchedQuote: pickByCategory('thanks') };
     }
-    if (/(अलविदा|फिर मिलेंगे|बाय)/.test(normalized)) {
+    if (new RegExp(`^(?:अच्छा[,\\s]+)?(?:अलविदा|फिर मिलेंगे|बाय|बाय बाय|चलते हैं)${devTail}$`).test(normalized)) {
       return { category: 'farewell', language: 'hi', matchedQuote: pickByCategory('farewell') };
     }
-    if (/^(नमस्ते|नमस्कार|प्रणाम|हेलो|हाय|हे)(\s+(नमस्ते|केस्टरल|दोस्त|जी))?$/.test(normalized)) {
+    if (/^(?:नमस्ते|नमस्कार|प्रणाम|हेलो|हाय|हे)(?:\s+(?:नमस्ते|केस्टरल|दोस्त|भाई|सर|जी))?$/.test(normalized)) {
       return { category: 'greeting', language: 'hi', matchedQuote: pickByCategory('greeting') };
     }
   }

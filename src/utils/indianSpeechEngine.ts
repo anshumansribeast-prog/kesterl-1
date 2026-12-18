@@ -52,6 +52,8 @@ export interface IndianSpeechOptions {
   pitchOverride?: number;
   lexiconEnabled?: boolean;
   bilingualSegmentSwitch?: boolean;
+  fastCadence?: boolean;
+  ttsTimeoutMs?: number;
 }
 
 export const DEFAULT_VOICE_PROFILE_ID: IndianVoiceProfileId =
@@ -742,6 +744,15 @@ export interface SpeechPlaybackOutcome {
  * 2) Falls back seamlessly to multi-segment Indian Web Speech API with en-IN/hi-IN voice selection,
  *    pronunciation lexicons, and cadence/pitch modulation.
  */
+// Pre-warm Web Speech voice registry once on module load in browser environments
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  try {
+    window.speechSynthesis.getVoices();
+  } catch {
+    // ignore browser voice enumeration restriction
+  }
+}
+
 export async function speakWithIndianVoicePipeline(input: {
   text: string;
   options?: IndianSpeechOptions;
@@ -771,27 +782,34 @@ export async function speakWithIndianVoicePipeline(input: {
     return { engineUsed: 'cancelled', segmentsSpoken: 0 };
   }
 
-  // 1. Optional Neural Gemini Indian TTS (when authenticated & enabled)
-  if (input.preferNeuralTts !== false && input.authFetch && typeof Audio !== 'undefined') {
+  // 1. Optional Neural Gemini Indian TTS (strictly latency-capped so speech NEVER stalls 4s)
+  if (input.preferNeuralTts === true && input.authFetch && typeof Audio !== 'undefined') {
+    const ttsTimeoutMs = Math.max(700, Math.min(3500, opts.ttsTimeoutMs ?? 1450));
+    const fetchController = new AbortController();
+    const onStopRequested = () => fetchController.abort();
+    controller.signal.addEventListener('abort', onStopRequested, { once: true });
+    const ttsAbortTimer = setTimeout(() => {
+      fetchController.abort();
+    }, ttsTimeoutMs);
+
     try {
       const res = await input.authFetch('/api/voice/synthesize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
+        signal: fetchController.signal,
         body: JSON.stringify({
-          text: normalized.slice(0, 900),
+          text: normalized.slice(0, 480),
           profileId: profile.id,
           personaId: opts.personaId ?? DEFAULT_VOICE_PERSONA_ID,
           preferredLanguage: opts.preferredLanguage ?? 'auto',
           hintedBcp47: opts.hintedBcp47,
+          timeoutMs: ttsTimeoutMs,
         }),
       });
+      clearTimeout(ttsAbortTimer);
+      controller.signal.removeEventListener('abort', onStopRequested);
 
-      if (controller.signal.aborted) {
-        return { engineUsed: 'cancelled', segmentsSpoken: 0 };
-      }
-
-      if (res.ok) {
+      if (!controller.signal.aborted && !fetchController.signal.aborted && res.ok) {
         const data = (await res.json()) as {
           available?: boolean;
           audioBase64?: string;
@@ -841,21 +859,30 @@ export async function speakWithIndianVoicePipeline(input: {
         }
       }
     } catch {
-      // Fall back smoothly to tuned Indian Web Speech API
+      clearTimeout(ttsAbortTimer);
+      controller.signal.removeEventListener('abort', onStopRequested);
+      // Timeout or network issue -> fall through immediately to instant Indian Web Speech
     }
   }
 
-  if (controller.signal.aborted) {
+  const playbackController = activePlaybackAbort ?? controller;
+  if (playbackController.signal.aborted) {
     return { engineUsed: 'cancelled', segmentsSpoken: 0 };
   }
 
-  // 2. Tuned Multi-Segment Indian Web Speech API Fallback
+  // 2. Instant Tuned Multi-Segment Indian Web Speech API
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     input.onEnd?.();
     return { engineUsed: 'cancelled', segmentsSpoken: 0 };
   }
 
-  const segments = segmentBilingualSpeech(normalized, opts);
+  const rawSegments = segmentBilingualSpeech(normalized, opts);
+  const segments = opts.fastCadence
+    ? rawSegments.map((s) => ({
+        ...s,
+        pauseAfterMs: Math.min(s.pauseAfterMs, 55),
+      }))
+    : rawSegments;
   if (segments.length === 0) {
     input.onEnd?.();
     return { engineUsed: 'cancelled', segmentsSpoken: 0 };
@@ -879,7 +906,7 @@ export async function speakWithIndianVoicePipeline(input: {
     voices = window.speechSynthesis.getVoices();
   }
 
-  if (controller.signal.aborted) {
+  if (playbackController.signal.aborted) {
     return { engineUsed: 'cancelled', segmentsSpoken: 0 };
   }
 
@@ -895,7 +922,7 @@ export async function speakWithIndianVoicePipeline(input: {
   let spokenCount = 0;
 
   for (const segment of segments) {
-    if (controller.signal.aborted) {
+    if (playbackController.signal.aborted) {
       return { engineUsed: 'cancelled', segmentsSpoken: spokenCount };
     }
 
@@ -931,7 +958,7 @@ export async function speakWithIndianVoicePipeline(input: {
           finish(false);
         };
 
-        controller.signal.addEventListener(
+        playbackController.signal.addEventListener(
           'abort',
           () => {
             clearTimeout(watchdog);
@@ -946,13 +973,13 @@ export async function speakWithIndianVoicePipeline(input: {
       }
     });
 
-    if (!ok && controller.signal.aborted) {
+    if (!ok && playbackController.signal.aborted) {
       return { engineUsed: 'cancelled', segmentsSpoken: spokenCount };
     }
 
     spokenCount += 1;
 
-    if (segment.pauseAfterMs > 0 && !controller.signal.aborted) {
+    if (segment.pauseAfterMs > 0 && !playbackController.signal.aborted) {
       await new Promise<void>((resolve) => {
         activePauseTimer = setTimeout(() => {
           activePauseTimer = null;
@@ -962,7 +989,7 @@ export async function speakWithIndianVoicePipeline(input: {
     }
   }
 
-  if (!controller.signal.aborted) {
+  if (!playbackController.signal.aborted) {
     input.onEnd?.();
   }
 

@@ -22,7 +22,11 @@ import {
   toVerifiedFactsFromMaxPack,
 } from './maxKnowledgePack.ts';
 import { fetchLiveConfirmedNews } from './newsSync.ts';
-import { listKnowledgeDocuments } from './sqliteDb.ts';
+import {
+  listAuthorizedKnowledgeChunks,
+  listKnowledgeDocuments,
+  updateKnowledgeChunkEmbedding,
+} from './sqliteDb.ts';
 import {
   appendTrainingLog,
   findVerifiedFactByTopic,
@@ -347,6 +351,7 @@ export interface MaxKnowledgeTrainingResult {
   addedFacts: number;
   updatedFacts: number;
   indexedDocuments: number;
+  backfilledEmbeddings: number;
   liveCyclesAttempted: number;
   liveCyclesSaved: number;
   totalVerifiedFacts: number;
@@ -442,6 +447,46 @@ export async function runMaxKnowledgeTrainingSession(options?: {
     }
   }
 
+  // Backfill semantic vector embeddings on facts and SQLite RAG chunks that lack vectors yet
+  let backfilledEmbeddings = 0;
+  if (options?.embedFn) {
+    const missingFacts = listAllVerifiedFacts().filter(
+      (f) => !Array.isArray(f.embedding) || f.embedding.length === 0,
+    );
+    for (let i = 0; i < missingFacts.length; i += 6) {
+      const batch = missingFacts.slice(i, i + 6);
+      await Promise.all(
+        batch.map(async (fact) => {
+          const vec = await options
+            .embedFn!(`${fact.topic}\n${fact.category}\n${fact.summary}`)
+            .catch(() => undefined);
+          if (vec && vec.length > 0) {
+            upsertVerifiedFact({ ...fact, embedding: vec });
+            backfilledEmbeddings += 1;
+          }
+        }),
+      );
+    }
+
+    const missingChunks = listAuthorizedKnowledgeChunks('admin-owner', undefined, 500).filter(
+      (c) => !Array.isArray(c.embedding) || c.embedding.length === 0,
+    );
+    for (let i = 0; i < missingChunks.length; i += 6) {
+      const batch = missingChunks.slice(i, i + 6);
+      await Promise.all(
+        batch.map(async (chunk) => {
+          const vec = await options
+            .embedFn!(`${chunk.documentTitle || ''} ${chunk.heading}\n${chunk.content}`)
+            .catch(() => undefined);
+          if (vec && vec.length > 0) {
+            updateKnowledgeChunkEmbedding(chunk.id, vec);
+            backfilledEmbeddings += 1;
+          }
+        }),
+      );
+    }
+  }
+
   // Optionally run bounded live web/Wikipedia + Gemini cycles for uncovered curriculum items
   const requestedLiveCycles =
     typeof options?.liveWebCycles === 'number'
@@ -485,16 +530,17 @@ export async function runMaxKnowledgeTrainingSession(options?: {
     timestamp: new Date().toISOString(),
     topic: 'Max Knowledge Training Completed',
     category: 'Multi-Domain Foundation + RAG',
-    status: addedFacts > 0 || liveCyclesSaved > 0 || indexedDocuments > 0 ? 'added' : 'info',
+    status: addedFacts > 0 || liveCyclesSaved > 0 || indexedDocuments > 0 || backfilledEmbeddings > 0 ? 'added' : 'info',
     confidence: 0.98,
     sourceCount: totalVerifiedFacts,
-    detail: `Trained to Max Knowledge: +${addedFacts} verified records (${totalVerifiedFacts} total), +${indexedDocuments} RAG documents (${totalRagDocuments} total), +${liveCyclesSaved}/${liveCyclesAttempted} live web updates.`,
+    detail: `Trained to Max Knowledge: +${addedFacts} verified records (${totalVerifiedFacts} total), +${indexedDocuments} RAG documents (${totalRagDocuments} total), +${backfilledEmbeddings} semantic embeddings, +${liveCyclesSaved}/${liveCyclesAttempted} live web updates.`,
   });
 
   return {
     addedFacts,
     updatedFacts,
     indexedDocuments,
+    backfilledEmbeddings,
     liveCyclesAttempted,
     liveCyclesSaved,
     totalVerifiedFacts,
