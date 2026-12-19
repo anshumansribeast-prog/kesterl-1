@@ -10,6 +10,10 @@ import {
   detectEnterpriseSoftwareType,
   getEnterpriseSoftwareBlueprint,
 } from './enterpriseSoftwareBuilder.ts';
+import {
+  detectCmmsTemplateId,
+  getCmmsTemplate,
+} from './cmmsTemplates.ts';
 
 export type WebsiteDomainId =
   | 'astronomy'
@@ -3506,7 +3510,8 @@ function buildWebsiteSummaryReply(
   if (intent.domainId === 'enterprise_software') {
     const swType = detectEnterpriseSoftwareType(intent.rawPrompt) || 'cmms';
     if (swType === 'cmms') {
-      return `I built a full **Industrial CMMS Suite** for **${intent.siteTitle}** with 6 connected modules (**Dashboard**, **Work Orders** with List + Kanban Board & interactive Detail Drawer, **PM Schedules** with one-click ticket generation, **Asset Registry** with instant breakdown reporting, **Spare Parts MRO Inventory** with automatic stock deduction on issue, and **MTTR/MTBF Reliability Reports** with CSV exports) saved in \`localStorage\`. Click the **Expand Full Screen** icon in the preview toolbar for the full desktop workspace view!`;
+      const tpl = getCmmsTemplate(detectCmmsTemplateId(intent.rawPrompt));
+      return `I built a **${tpl.label}** scaffold for **${intent.siteTitle}** (${tpl.tagline}) with 6 connected modules: **Dashboard**, **Work Orders** (List + drag-and-drop **Kanban** board, failure codes & Detail Drawer), **PM Schedules** (Table + **14-Day Calendar** & meter triggers), **Asset Registry** (**QR Asset Tag**, live meter logger & history drawer), **Spare Parts MRO Inventory** (auto-deduct on issue), and **Reports & Scaffolding** (MTTR/MTBF, CSV exports & downloadable **SQL schema**, **TypeScript types**, and **REST API spec**). Click **Expand Full Screen** in the preview toolbar for the full workspace view!`;
     }
     const bp = getEnterpriseSoftwareBlueprint(swType);
     return `I built a working **${bp.label}** application for **${intent.siteTitle}** with interactive multi-module navigation (${bp.modules.map((m) => m.label).join(', ')}), live KPI charts, search & status filters, create/remove workflows, CSV export, and browser \`localStorage\` persistence—validated for ${report.semanticAlignmentScore}% domain consistency. Open it in the preview pane to try it out!`;

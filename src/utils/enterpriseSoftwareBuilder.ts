@@ -1,4 +1,5 @@
 import { buildCmmsProHtml } from './cmmsProBuilder.ts';
+import { detectCmmsTemplateId } from './cmmsTemplates.ts';
 import type {
   DomainVisualIdentity,
   WebsiteArchitecturePlan,
@@ -501,7 +502,8 @@ export function buildEnterpriseSoftwareHtml(
   type: EnterpriseSoftwareType,
 ): string {
   if (type === 'cmms') {
-    return buildCmmsProHtml(title, v);
+    const templateId = detectCmmsTemplateId(intent.rawPrompt);
+    return buildCmmsProHtml(title, v, templateId);
   }
   const bp = getEnterpriseSoftwareBlueprint(type);
   const safeTitle = escapeHtml(title || bp.label);

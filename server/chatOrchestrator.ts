@@ -29,6 +29,10 @@ import {
 } from '../src/utils/knowledgeEngine.ts';
 import { detectEnterpriseSoftwareType } from '../src/utils/enterpriseSoftwareBuilder.ts';
 import {
+  detectCmmsTemplateId,
+  getCmmsTemplate,
+} from '../src/utils/cmmsTemplates.ts';
+import {
   analyzeWebsiteIntentAndDomain,
   filterDomainIsolatedHistory,
   runUniversalWebsitePipeline,
@@ -765,6 +769,7 @@ export async function executeKestrelChatTurn(input: {
     }
 
     if (detectEnterpriseSoftwareType(trimmed) === 'cmms') {
+      const tpl = getCmmsTemplate(detectCmmsTemplateId(trimmed));
       const cmmsResult = runUniversalWebsitePipeline({ prompt: trimmed });
       return finalizeTurn({
         startedAt,
@@ -776,7 +781,7 @@ export async function executeKestrelChatTurn(input: {
         route: 'website_builder',
         verificationStatus: 'website_artifact',
         providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-cmms-suite-v2',
+        modelUsed: 'kestrel-cmms-suite-v3',
         retrievedFromInternet: false,
         sources: [],
         memoryNotesUsedCount: 0,
@@ -784,8 +789,8 @@ export async function executeKestrelChatTurn(input: {
         extractedMemories: extractedMemories.map((m) => m.content),
         steps: [
           {
-            label: 'Industrial CMMS Architect',
-            detail: `Built 6-module CMMS Suite ("${cmmsResult.title}") with Kanban, PM Schedules, Detail Drawer, Checklists, MRO Stock Deduction & MTTR/MTBF Reports.`,
+            label: `${tpl.shortLabel} Architect`,
+            detail: `Scaffolded ${tpl.label} ("${cmmsResult.title}") with drag-and-drop Kanban, 14-day PM Calendar, QR Asset Tag & Meter Logger, MRO Stock Deduction, MTTR/MTBF Reports & SQL/TS/API exports.`,
             status: 'done',
           },
         ],
