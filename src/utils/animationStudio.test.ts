@@ -7,29 +7,56 @@ import {
   detectAnimatedVideoIntent,
   easeInOutQuad,
   easeOutCubic,
+  getExportDimensions,
   getTotalDurationSec,
   inferStyleFromPrompt,
   resolveFramePosition,
 } from './animationStudio';
+import { MUSIC_TRACKS, inferMusicTrackFromPrompt } from './videoMusic';
 
 test('animationStudio: infers visual theme style from English and Hindi prompts', () => {
   assert.equal(inferStyleFromPrompt('How black holes warp space and time'), 'cosmic');
   assert.equal(inferStyleFromPrompt('CMMS factory maintenance software walkthrough'), 'blueprint');
   assert.equal(inferStyleFromPrompt('AI neural network code pulse'), 'cyber');
   assert.equal(inferStyleFromPrompt('Solar horizon fitness launch story'), 'horizon');
+  assert.equal(inferStyleFromPrompt('DNA genetics and human health'), 'oceanic');
+  assert.equal(inferStyleFromPrompt('Finance wealth and investment strategy'), 'royal');
   assert.equal(inferStyleFromPrompt('अंतरिक्ष और ग्रहों की कहानी'), 'cosmic');
-  assert.equal(inferStyleFromPrompt('History of printing press'), 'editorial');
+  assert.equal(inferStyleFromPrompt('History of printing press'), 'royal');
+  assert.equal(Object.keys(ANIMATION_THEMES).length, 8);
 });
 
-test('animationStudio: builds multi-scene storyboard with valid durations and motifs', () => {
+test('animationStudio: exposes 720p and 1080p export dimensions across aspect ratios', () => {
+  assert.deepEqual(getExportDimensions('16:9', '720p'), { width: 1280, height: 720 });
+  assert.deepEqual(getExportDimensions('16:9', '1080p'), { width: 1920, height: 1080 });
+  assert.deepEqual(getExportDimensions('9:16', '720p'), { width: 720, height: 1280 });
+  assert.deepEqual(getExportDimensions('9:16', '1080p'), { width: 1080, height: 1920 });
+  assert.deepEqual(getExportDimensions('1:1', '720p'), { width: 960, height: 960 });
+  assert.deepEqual(getExportDimensions('1:1', '1080p'), { width: 1080, height: 1080 });
+});
+
+test('animationStudio: infers diverse music tracks and exposes 6 tracks', () => {
+  assert.equal(Object.keys(MUSIC_TRACKS).length, 6);
+  assert.equal(inferMusicTrackFromPrompt('Black holes in deep space'), 'cinematic');
+  assert.equal(inferMusicTrackFromPrompt('CMMS factory maintenance platform'), 'corporate');
+  assert.equal(inferMusicTrackFromPrompt('AI neural networks and coding'), 'tech');
+});
+
+test('animationStudio: builds multi-scene storyboard with valid durations, layouts and knowledge brief', () => {
   const project = buildDeterministicStoryboard('Build a CMMS equipment maintenance platform', {
     aspectRatio: '16:9',
+    resolution: '1080p',
     sceneCount: 4,
   });
   assert.equal(project.scenes.length, 4);
   assert.equal(project.styleId, 'blueprint');
+  assert.equal(project.resolution, '1080p');
   assert.ok(ANIMATION_THEMES[project.styleId]);
+  assert.ok(project.summary && project.summary.length > 20);
+  assert.ok(project.keyTakeaways && project.keyTakeaways.length >= 2);
   assert.ok(getTotalDurationSec(project.scenes) >= 12);
+  const layouts = new Set(project.scenes.map((s) => s.layout));
+  assert.ok(layouts.size >= 3, 'Expected diverse scene layouts');
   for (const scene of project.scenes) {
     assert.ok(scene.title.length > 0);
     assert.ok(scene.subtitle.length > 0);
@@ -79,12 +106,17 @@ test('animationStudio: detects English and Hindi animated video chat requests', 
   assert.equal(detectAnimatedVideoIntent('Build a CMMS software for my factory'), false);
 });
 
-test('animationStudio: builds self-contained auto-playing HTML5 video player', () => {
-  const project = buildDeterministicStoryboard('How CMMS reduces downtime');
+test('animationStudio: builds self-contained auto-playing HTML5 video player with valid script', () => {
+  const project = buildDeterministicStoryboard('How black holes warp spacetime', { sceneCount: 5 });
   const html = buildAnimatedVideoPlayerHtml(project);
   assert.ok(html.includes('data-kestrel-artifact="video"'));
-  assert.ok(html.includes('Export .webm'));
+  assert.ok(html.includes('Export MP4 / WebM'));
   assert.ok(html.includes('LIVE LOOP'));
   assert.ok(html.includes('requestAnimationFrame'));
+  assert.ok(html.includes('Topic Brief'));
+  assert.ok(html.includes('music-select'));
+  assert.ok(html.includes('theme-select'));
+  const match = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(match, 'Missing inline <script> in video player HTML');
+  assert.doesNotThrow(() => new Function(match[1]), 'Inline video player <script> has syntax error');
 });
-

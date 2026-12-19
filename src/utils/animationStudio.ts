@@ -1,11 +1,21 @@
+import {
+  MUSIC_TRACKS,
+  inferMusicTrackFromPrompt,
+  type MusicTrackId,
+} from './videoMusic.ts';
+
 export type AnimationStyleId =
   | 'cosmic'
   | 'cyber'
   | 'blueprint'
   | 'editorial'
-  | 'horizon';
+  | 'horizon'
+  | 'oceanic'
+  | 'royal'
+  | 'monochrome';
 
 export type AnimationAspectRatio = '16:9' | '9:16' | '1:1';
+export type AnimationResolution = '720p' | '1080p';
 
 export type AnimationVisualMotif =
   | 'orbit'
@@ -13,7 +23,15 @@ export type AnimationVisualMotif =
   | 'grid'
   | 'particles'
   | 'bars'
-  | 'burst';
+  | 'burst'
+  | 'helix';
+
+export type AnimationSceneLayout =
+  | 'hero_split'
+  | 'stat_spotlight'
+  | 'fact_cards'
+  | 'timeline_steps'
+  | 'quote_focus';
 
 export type AnimationTransitionType = 'fade' | 'slide' | 'zoom';
 
@@ -40,6 +58,10 @@ export interface AnimationScene {
   durationSec: number;
   motif: AnimationVisualMotif;
   transition: AnimationTransitionType;
+  layout?: AnimationSceneLayout;
+  statValue?: string;
+  statLabel?: string;
+  bulletFacts?: string[];
   accentOverride?: string;
 }
 
@@ -47,8 +69,14 @@ export interface AnimationProject {
   id: string;
   prompt: string;
   title: string;
+  category?: string;
+  summary?: string;
+  keyTakeaways?: string[];
   styleId: AnimationStyleId;
   aspectRatio: AnimationAspectRatio;
+  resolution?: AnimationResolution;
+  musicTrackId?: MusicTrackId;
+  musicVolume?: number;
   fps: number;
   audioEnabled: boolean;
   scenes: AnimationScene[];
@@ -69,7 +97,7 @@ export const ANIMATION_THEMES: Record<AnimationStyleId, AnimationTheme> = {
     id: 'cosmic',
     name: 'Cosmic Cinema',
     description: 'Deep obsidian sky with orbital cyan & amber light trails',
-    bgStart: '#060913',
+    bgStart: '#050814',
     bgEnd: '#0f172a',
     primary: '#38bdf8',
     secondary: '#a78bfa',
@@ -82,7 +110,7 @@ export const ANIMATION_THEMES: Record<AnimationStyleId, AnimationTheme> = {
   blueprint: {
     id: 'blueprint',
     name: 'Blueprint Tech',
-    description: 'Crisp engineering slate with teal grid & technical vectors',
+    description: 'Crisp engineering slate with teal grid & rotating gears',
     bgStart: '#07161b',
     bgEnd: '#0d262e',
     primary: '#2dd4bf',
@@ -135,16 +163,76 @@ export const ANIMATION_THEMES: Record<AnimationStyleId, AnimationTheme> = {
     gridColor: 'rgba(251, 113, 133, 0.09)',
     defaultMotif: 'burst',
   },
+  oceanic: {
+    id: 'oceanic',
+    name: 'Oceanic Science',
+    description: 'Abyssal marine navy with bioluminescent aqua & coral',
+    bgStart: '#041222',
+    bgEnd: '#092a3d',
+    primary: '#22d3ee',
+    secondary: '#3b82f6',
+    accent: '#fb923c',
+    text: '#f0f9ff',
+    muted: '#93c5fd',
+    gridColor: 'rgba(34, 211, 238, 0.09)',
+    defaultMotif: 'helix',
+  },
+  royal: {
+    id: 'royal',
+    name: 'Royal Keynote',
+    description: 'Luxury midnight plum with brushed gold & ivory typography',
+    bgStart: '#130c24',
+    bgEnd: '#25173d',
+    primary: '#facc15',
+    secondary: '#c084fc',
+    accent: '#fde047',
+    text: '#fefce8',
+    muted: '#d8b4fe',
+    gridColor: 'rgba(250, 204, 21, 0.07)',
+    defaultMotif: 'particles',
+  },
+  monochrome: {
+    id: 'monochrome',
+    name: 'Minimal Studio',
+    description: 'Sharp architectural alabaster with obsidian ink & cobalt',
+    bgStart: '#ffffff',
+    bgEnd: '#f1f5f9',
+    primary: '#0f172a',
+    secondary: '#2563eb',
+    accent: '#dc2626',
+    text: '#0f172a',
+    muted: '#475569',
+    gridColor: 'rgba(15, 23, 42, 0.06)',
+    defaultMotif: 'bars',
+  },
 };
 
 export const ASPECT_RATIO_DIMENSIONS: Record<
   AnimationAspectRatio,
-  { width: number; height: number; label: string; useCase: string }
+  { width: number; height: number; hdWidth: number; hdHeight: number; label: string; useCase: string }
 > = {
-  '16:9': { width: 1280, height: 720, label: '16:9 Landscape', useCase: 'YouTube, Docs & Demos' },
-  '9:16': { width: 720, height: 1280, label: '9:16 Vertical', useCase: 'Shorts, Reels & Stories' },
-  '1:1': { width: 960, height: 960, label: '1:1 Square', useCase: 'LinkedIn & Feeds' },
+  '16:9': { width: 1280, height: 720, hdWidth: 1920, hdHeight: 1080, label: '16:9 Landscape', useCase: 'YouTube, Docs & Demos' },
+  '9:16': { width: 720, height: 1280, hdWidth: 1080, hdHeight: 1920, label: '9:16 Vertical', useCase: 'Shorts, Reels & Stories' },
+  '1:1': { width: 960, height: 960, hdWidth: 1080, hdHeight: 1080, label: '1:1 Square', useCase: 'LinkedIn & Feeds' },
 };
+
+export function getExportDimensions(
+  ratio: AnimationAspectRatio,
+  resolution: AnimationResolution = '720p',
+): { width: number; height: number } {
+  const spec = ASPECT_RATIO_DIMENSIONS[ratio] || ASPECT_RATIO_DIMENSIONS['16:9'];
+  return resolution === '1080p'
+    ? { width: spec.hdWidth, height: spec.hdHeight }
+    : { width: spec.width, height: spec.height };
+}
+
+const LAYOUT_CYCLE: AnimationSceneLayout[] = [
+  'hero_split',
+  'stat_spotlight',
+  'fact_cards',
+  'timeline_steps',
+  'quote_focus',
+];
 
 const MOTIF_CYCLE: AnimationVisualMotif[] = [
   'orbit',
@@ -153,21 +241,31 @@ const MOTIF_CYCLE: AnimationVisualMotif[] = [
   'bars',
   'particles',
   'burst',
+  'helix',
 ];
 
 export function inferStyleFromPrompt(prompt: string): AnimationStyleId {
   const q = prompt.toLowerCase();
-  if (/\b(space|galaxy|star|black hole|planet|cosmos|universe|astronomy|nebula)\b|(अंतरिक्ष|ग्रह|तारे)/i.test(q)) {
+  if (/\b(space|galaxy|star|black hole|planet|cosmos|universe|astronomy|nebula|rocket|mars)\b|(अंतरिक्ष|ग्रह|तारे)/i.test(q)) {
     return 'cosmic';
   }
-  if (/\b(cmms|maintenance|factory|software|system|architecture|api|database|engineering|blueprint|saas|cloud|app)\b|(सिस्टम|सॉफ्टवेयर)/i.test(q)) {
+  if (/\b(cmms|maintenance|factory|software|system|architecture|api|database|engineering|blueprint|saas|cloud|app|devops)\b|(सिस्टम|सॉफ्टवेयर)/i.test(q)) {
     return 'blueprint';
   }
-  if (/\b(ai|neural|cyber|code|algorithm|data|crypto|speed|pulse)\b|(एआई|कोड)/i.test(q)) {
+  if (/\b(dna|biology|health|medicine|hospital|climate|ocean|water|science|physics|chemistry|nature)\b|(विज्ञान|स्वास्थ्य|जीव)/i.test(q)) {
+    return 'oceanic';
+  }
+  if (/\b(ai|neural|cyber|code|algorithm|data|crypto|speed|pulse|quantum|robot)\b|(एआई|कोड)/i.test(q)) {
     return 'cyber';
   }
-  if (/\b(sunset|sunrise|story|launch|brand|music|energy|warm|passion|fitness|fire)\b|(कहानी)/i.test(q)) {
+  if (/\b(luxury|finance|stock|investment|gold|wealth|keynote|economy|startup|pitch|empire|history)\b|(इतिहास|वित्त)/i.test(q)) {
+    return 'royal';
+  }
+  if (/\b(sunset|sunrise|story|launch|brand|music|energy|warm|passion|fitness|sport|fire|food|cooking)\b|(कहानी|खेल)/i.test(q)) {
     return 'horizon';
+  }
+  if (/\b(minimal|report|whitepaper|resume|portfolio|clean|design|architecture)\b/i.test(q)) {
+    return 'monochrome';
   }
   return 'editorial';
 }
@@ -176,7 +274,7 @@ export function detectAnimatedVideoIntent(query: string): boolean {
   const q = query.toLowerCase().trim();
   if (!q) return false;
   const hasVideoWord =
-    /\b(animated\s*video|animation\s*video|motion\s*graphic|motion\s*video|explainer\s*video|video\s*animation|animate\s*this|animated\s*clip|animated\s*explainer|short\s*animation|video\s*storyboard|create\s*video|make\s*video|generate\s*video|build\s*video|webm\s*video|cartoon\s*video)\b/i.test(
+    /\b(animated\s*video|animation\s*video|motion\s*graphic|motion\s*video|explainer\s*video|video\s*animation|animate\s*this|animated\s*clip|animated\s*explainer|short\s*animation|video\s*storyboard|create\s*video|make\s*video|generate\s*video|build\s*video|webm\s*video|mp4\s*video|gif\s*animation|cartoon\s*video)\b/i.test(
       q,
     ) ||
     /(एनिमेटेड\s*वीडियो|एनीमेशन\s*वीडियो|वीडियो\s*बनाओ|वीडियो\s*बनाइए|एनिमेशन\s*बनाओ)/.test(
@@ -188,7 +286,7 @@ export function detectAnimatedVideoIntent(query: string): boolean {
       q,
     );
   const hasAnimTarget =
-    /\b(video|animation|reel|short|clip|trailer|intro|promo|storyboard)\b|(वीडियो|एनीमेशन|एनिमेशन)/i.test(
+    /\b(video|animation|reel|short|clip|trailer|intro|promo|storyboard|gif)\b|(वीडियो|एनीमेशन|एनिमेशन)/i.test(
       q,
     );
   return hasVerb && hasAnimTarget;
@@ -250,7 +348,7 @@ export function extractKeywordsForStoryboard(prompt: string): string[] {
   const stop = new Set([
     'a', 'an', 'the', 'and', 'or', 'for', 'with', 'about', 'into', 'from', 'that', 'this',
     'make', 'create', 'generate', 'build', 'video', 'animation', 'animated', 'short',
-    'explain', 'show', 'how', 'why', 'what', 'to', 'of', 'in', 'on', 'by', 'is', 'are',
+    'explain', 'show', 'how', 'why', 'what', 'to', 'of', 'in', 'on', 'by', 'is', 'are', 'me', 'my',
   ]);
   const words = prompt
     .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
@@ -261,7 +359,7 @@ export function extractKeywordsForStoryboard(prompt: string): string[] {
 }
 
 function titleCase(text: string): string {
-  const acronyms = new Set(['AI', 'API', 'CMMS', 'ERP', 'CRM', 'HRMS', 'HMS', 'POS', 'RAG', 'SQL', 'LLM', 'DAG', 'UI', 'UX', 'CSV', 'SKU', 'KPI']);
+  const acronyms = new Set(['AI', 'API', 'CMMS', 'ERP', 'CRM', 'HRMS', 'HMS', 'POS', 'RAG', 'SQL', 'LLM', 'DNA', 'MRI', 'OEE', 'ROI', 'UI', 'UX', 'CSV', 'SKU', 'KPI', 'GIF', 'MP4', 'HD']);
   const smallWords = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'via', 'with']);
   return text
     .split(/\s+/)
@@ -276,131 +374,508 @@ function titleCase(text: string): string {
     .join(' ');
 }
 
+interface TopicBlueprint {
+  pattern: RegExp;
+  category: string;
+  summary: string;
+  keyTakeaways: string[];
+  scenes: Array<Omit<AnimationScene, 'id'>>;
+}
+
+const TOPIC_BLUEPRINTS: TopicBlueprint[] = [
+  {
+    pattern: /\b(cmms|maintenance|factory|downtime|asset|work order|mttr|mtbf|preventive)\b/i,
+    category: 'Industrial Engineering',
+    summary: 'How modern Computerized Maintenance Management Systems replace reactive firefighting with scheduled PMs, QR asset tracking, and reliable uptime.',
+    keyTakeaways: [
+      'Unplanned downtime costs manufacturers 10x more than preventive maintenance.',
+      'Meter-based PMs trigger service automatically by hours, cycles, or odometer.',
+      'Connecting spare parts to work orders cuts mean time to repair (MTTR) by 28–40%.',
+    ],
+    scenes: [
+      {
+        kicker: 'Chapter 01 · Industrial Ops',
+        title: 'From Reactive Fixes to Smart CMMS',
+        subtitle: 'Centralizing assets, work orders, and technicians in one live command center.',
+        durationSec: 3.8,
+        motif: 'grid',
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        kicker: 'Chapter 02 · Measurable ROI',
+        title: 'Preventive Maintenance Saves Millions',
+        subtitle: 'Proactive scheduling eliminates surprise line stoppages before parts fail.',
+        durationSec: 4.0,
+        motif: 'bars',
+        layout: 'stat_spotlight',
+        statValue: '-35%',
+        statLabel: 'Average reduction in unplanned downtime with CMMS',
+        transition: 'slide',
+      },
+      {
+        kicker: 'Chapter 03 · Field Workflow',
+        title: 'Four Core Reliability Pillars',
+        subtitle: 'Every maintenance site runs seamlessly on connected operational modules.',
+        durationSec: 4.4,
+        motif: 'particles',
+        layout: 'fact_cards',
+        bulletFacts: [
+          'QR Asset Tags & live meter reading triggers',
+          'Drag-and-drop Kanban work order boards',
+          '14-day PM calendar with auto-generated checklists',
+          'MRO spare parts deduction on ticket close',
+        ],
+        transition: 'zoom',
+      },
+      {
+        kicker: 'Chapter 04 · Key Insight',
+        title: 'Scale Across 100+ Plant Sites',
+        subtitle: 'Monitor MTTR, MTBF, and compliance location-by-location in real time.',
+        durationSec: 3.8,
+        motif: 'burst',
+        layout: 'quote_focus',
+        statValue: '99.2%',
+        statLabel: 'Target critical equipment availability',
+        transition: 'fade',
+      },
+    ],
+  },
+  {
+    pattern: /\b(black hole|space|galaxy|star|planet|universe|cosmos|astronomy|nebula|solar system|mars|rocket)\b/i,
+    category: 'Space & Astrophysics',
+    summary: 'Exploring the extreme physics of spacetime curvature, gravity, and stellar evolution across the observable universe.',
+    keyTakeaways: [
+      'A stellar black hole compresses several solar masses into a city-sized event horizon.',
+      'Time runs measurably slower near intense gravity wells (gravitational time dilation).',
+      'Supermassive black holes anchor the centers of most large galaxies including the Milky Way.',
+    ],
+    scenes: [
+      {
+        kicker: 'Chapter 01 · Deep Space',
+        title: 'Where Gravity Bends Space & Time',
+        subtitle: 'Inside the extraordinary physics of black holes and cosmic horizons.',
+        durationSec: 3.8,
+        motif: 'orbit',
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        kicker: 'Chapter 02 · Extreme Scale',
+        title: 'Light Cannot Escape the Horizon',
+        subtitle: 'Once matter crosses the Schwarzschild radius, escape velocity exceeds light speed.',
+        durationSec: 4.2,
+        motif: 'burst',
+        layout: 'stat_spotlight',
+        statValue: '299,792',
+        statLabel: 'km/s — speed of light trapped beyond the horizon',
+        transition: 'zoom',
+      },
+      {
+        kicker: 'Chapter 03 · Cosmic Anatomy',
+        title: 'How a Black Hole Forms',
+        subtitle: 'From collapsing giant star to luminous accretion disk in four phases.',
+        durationSec: 4.4,
+        motif: 'wave',
+        layout: 'timeline_steps',
+        bulletFacts: [
+          'Massive star exhausts nuclear fuel core',
+          'Core collapses under gravity in milliseconds',
+          'Supernova shockwave blasts outer layers outward',
+          'Event horizon locks around central singularity',
+        ],
+        transition: 'slide',
+      },
+      {
+        kicker: 'Chapter 04 · Perspective',
+        title: 'The Milky Way Has Sagittarius A*',
+        subtitle: '4.3 million solar masses quietly shaping the orbital dance of nearby stars.',
+        durationSec: 3.8,
+        motif: 'particles',
+        layout: 'quote_focus',
+        statValue: '4.3M×',
+        statLabel: 'Mass of our Sun inside Sagittarius A*',
+        transition: 'fade',
+      },
+    ],
+  },
+  {
+    pattern: /\b(ai|artificial intelligence|neural|llm|machine learning|rag|agent|multi-agent|deep learning|transformer)\b/i,
+    category: 'Artificial Intelligence',
+    summary: 'How modern AI models combine attention mechanisms, retrieval-augmented memory, and specialized agents to reason accurately.',
+    keyTakeaways: [
+      'Transformers process tokens in parallel using self-attention to grasp global context.',
+      'RAG grounds model answers with verified documents and live facts before replying.',
+      'Multi-agent orchestration splits complex tasks across planner, coder, and verifier roles.',
+    ],
+    scenes: [
+      {
+        kicker: 'Chapter 01 · AI Systems',
+        title: 'Inside Intelligent AI Workflows',
+        subtitle: 'Combining neural reasoning, live retrieval, and tool execution.',
+        durationSec: 3.8,
+        motif: 'particles',
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        kicker: 'Chapter 02 · Architecture',
+        title: 'How Self-Attention Connects Ideas',
+        subtitle: 'Every word dynamically weighs every other word across the entire prompt.',
+        durationSec: 4.2,
+        motif: 'wave',
+        layout: 'fact_cards',
+        bulletFacts: [
+          'Tokenization converts text into numeric vectors',
+          'Attention heads map context & relationships',
+          'RAG retrieves grounded verified knowledge',
+          'Tool calling runs code, search & API actions',
+        ],
+        transition: 'slide',
+      },
+      {
+        kicker: 'Chapter 03 · Accuracy Boost',
+        title: 'Grounded Memory Cuts Hallucinations',
+        subtitle: 'Verifying facts against indexed documents keeps responses trustworthy.',
+        durationSec: 4.0,
+        motif: 'bars',
+        layout: 'stat_spotlight',
+        statValue: '10×',
+        statLabel: 'Better factual precision with verified RAG context',
+        transition: 'zoom',
+      },
+      {
+        kicker: 'Chapter 04 · The Future',
+        title: 'Autonomous Teams of Specialists',
+        subtitle: 'One prompt orchestrates research, engineering, design, and testing together.',
+        durationSec: 3.8,
+        motif: 'orbit',
+        layout: 'quote_focus',
+        statValue: '24/7',
+        statLabel: 'Continuous learning & multi-step execution',
+        transition: 'fade',
+      },
+    ],
+  },
+  {
+    pattern: /\b(dna|health|heart|brain|biology|cell|immune|medicine|vaccine|fitness|nutrition|sleep)\b/i,
+    category: 'Health & Life Science',
+    summary: 'Visualizing the biological systems, cellular machinery, and daily habits that power human health and longevity.',
+    keyTakeaways: [
+      'Human DNA stores ~3 billion base pairs inside nearly every microscopic cell nucleus.',
+      'Consistent 7–8 hours of quality sleep repairs tissue and consolidates memory.',
+      'Aerobic movement boosts mitochondrial density and cardiovascular resilience.',
+    ],
+    scenes: [
+      {
+        kicker: 'Chapter 01 · Life Science',
+        title: 'The Blueprint of Living Systems',
+        subtitle: 'Understanding how microscopic cells coordinate energy, repair, and growth.',
+        durationSec: 3.8,
+        motif: 'helix',
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        kicker: 'Chapter 02 · Molecular Scale',
+        title: 'Three Billion Letters of Code',
+        subtitle: 'DNA encodes proteins that build organs, enzymes, and immune defenses.',
+        durationSec: 4.0,
+        motif: 'orbit',
+        layout: 'stat_spotlight',
+        statValue: '3.2B',
+        statLabel: 'Base pairs inside a single human genome',
+        transition: 'slide',
+      },
+      {
+        kicker: 'Chapter 03 · Core Habits',
+        title: 'Four Pillars of Peak Recovery',
+        subtitle: 'Evidence-backed signals that strengthen cellular vitality daily.',
+        durationSec: 4.4,
+        motif: 'wave',
+        layout: 'fact_cards',
+        bulletFacts: [
+          '7–8 hrs deep sleep restores neural pathways',
+          'Zone-2 cardio strengthens heart & mitochondria',
+          'Protein & micronutrients fuel tissue repair',
+          'Sunlight & breathwork regulate circadian rhythm',
+        ],
+        transition: 'zoom',
+      },
+      {
+        kicker: 'Chapter 04 · Takeaway',
+        title: 'Small Daily Signals Compound',
+        subtitle: 'Consistent habits reshape metabolism, focus, and long-term health span.',
+        durationSec: 3.6,
+        motif: 'burst',
+        layout: 'quote_focus',
+        statValue: '37T',
+        statLabel: 'Cells working in harmony inside your body',
+        transition: 'fade',
+      },
+    ],
+  },
+  {
+    pattern: /\b(finance|money|invest|compound|stock|wealth|economy|crypto|startup|business|marketing|sales)\b/i,
+    category: 'Finance & Strategy',
+    summary: 'How disciplined capital allocation, compounding returns, and unit economics build durable wealth and resilient businesses.',
+    keyTakeaways: [
+      'Compounding turns steady modest returns into exponential long-term growth.',
+      'High gross margin + recurring retention drive predictable business valuation.',
+      'Diversification lowers drawdown risk without sacrificing expected returns.',
+    ],
+    scenes: [
+      {
+        kicker: 'Chapter 01 · Capital Strategy',
+        title: 'How Compound Growth Builds Wealth',
+        subtitle: 'Time, consistency, and reinvested gains outpace short-term speculation.',
+        durationSec: 3.8,
+        motif: 'bars',
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        kicker: 'Chapter 02 · Rule of 72',
+        title: 'Doubling Money Through Time',
+        subtitle: 'At an 8% annual return, invested capital doubles roughly every 9 years.',
+        durationSec: 4.0,
+        motif: 'burst',
+        layout: 'stat_spotlight',
+        statValue: '72 ÷ r',
+        statLabel: 'Years required to double capital at rate r%',
+        transition: 'slide',
+      },
+      {
+        kicker: 'Chapter 03 · Smart Execution',
+        title: 'Four Durable Financial Principles',
+        subtitle: 'Proven levers used by top operators and long-horizon investors.',
+        durationSec: 4.4,
+        motif: 'grid',
+        layout: 'timeline_steps',
+        bulletFacts: [
+          'Build a 6-month liquid emergency reserve',
+          'Automate low-cost diversified contributions',
+          'Track cash flow, margin & burn discipline',
+          'Reinvest dividends & stay patient in dips',
+        ],
+        transition: 'zoom',
+      },
+      {
+        kicker: 'Chapter 04 · Perspective',
+        title: 'Time in the Market Wins',
+        subtitle: 'Consistent habits outperform emotional timing across every cycle.',
+        durationSec: 3.6,
+        motif: 'orbit',
+        layout: 'quote_focus',
+        statValue: '10×',
+        statLabel: 'Growth potential over 30 years at ~8% CAGR',
+        transition: 'fade',
+      },
+    ],
+  },
+];
+
 export function buildDeterministicStoryboard(
   prompt: string,
   options?: {
     styleId?: AnimationStyleId;
     aspectRatio?: AnimationAspectRatio;
+    resolution?: AnimationResolution;
+    musicTrackId?: MusicTrackId;
     sceneCount?: number;
   },
 ): AnimationProject {
   const cleanPrompt = prompt.trim() || 'How Autonomous AI Agents Collaborate';
   const styleId = options?.styleId ?? inferStyleFromPrompt(cleanPrompt);
   const aspectRatio = options?.aspectRatio ?? '16:9';
+  const resolution = options?.resolution ?? '720p';
+  const musicTrackId = options?.musicTrackId ?? inferMusicTrackFromPrompt(cleanPrompt);
   const desiredCount = Math.max(3, Math.min(6, options?.sceneCount ?? 4));
   const theme = ANIMATION_THEMES[styleId];
   const keywords = extractKeywordsForStoryboard(cleanPrompt);
   const shortTitle =
-    cleanPrompt.length <= 44
+    cleanPrompt.length <= 46
       ? titleCase(cleanPrompt)
-      : `${titleCase(cleanPrompt.split(/\s+/).slice(0, 6).join(' '))}`;
+      : titleCase(cleanPrompt.split(/\s+/).slice(0, 6).join(' '));
 
   const isHindi = /[\u0900-\u097F]/.test(cleanPrompt);
   const k1 = keywords[0] ? titleCase(keywords[0]) : 'Core Concept';
   const k2 = keywords[1] ? titleCase(keywords[1]) : 'Key System';
-  const k3 = keywords[2] ? titleCase(keywords[2]) : 'Workflow';
+  const k3 = keywords[2] ? titleCase(keywords[2]) : 'Real Impact';
 
-  const templateScenes: AnimationScene[] = isHindi
-    ? [
-        {
-          id: 'scene-1',
-          kicker: 'अध्याय 01 · परिचय',
-          title: cleanPrompt.slice(0, 56),
-          subtitle: 'मुख्य विचार और कहानी की शुरुआत एक स्पष्ट दृश्य के साथ।',
-          durationSec: 3.5,
-          motif: theme.defaultMotif,
-          transition: 'fade',
-        },
-        {
-          id: 'scene-2',
-          kicker: 'अध्याय 02 · संरचना',
-          title: `${k1} कैसे काम करता है`,
-          subtitle: `${k2} और वास्तविक प्रक्रिया के बीच मुख्य संबंध समझें।`,
-          durationSec: 4,
-          motif: 'grid',
-          transition: 'slide',
-        },
-        {
-          id: 'scene-3',
-          kicker: 'अध्याय 03 · गति और प्रभाव',
-          title: `${k3} के प्रमुख चरण`,
-          subtitle: 'डेटा, तर्क और क्रियाओं का सुचारू एनीमेशन प्रवाह।',
-          durationSec: 4,
-          motif: 'wave',
-          transition: 'zoom',
-        },
-        {
-          id: 'scene-4',
-          kicker: 'निष्कर्ष',
-          title: 'आगे कदम बढ़ाएं',
-          subtitle: 'केस्टरल स्टूडियो से तुरंत शेयर करने योग्य वीडियो तैयार।',
-          durationSec: 3.5,
-          motif: 'burst',
-          transition: 'fade',
-        },
-      ]
-    : [
-        {
-          id: 'scene-1',
-          kicker: 'Opening Hook',
-          title: shortTitle,
-          subtitle: `Visualizing ${cleanPrompt.toLowerCase().slice(0, 72)} in motion.`,
-          durationSec: 3.5,
-          motif: theme.defaultMotif,
-          transition: 'fade',
-        },
-        {
-          id: 'scene-2',
-          kicker: 'Core Architecture',
-          title: `Inside ${k1}`,
-          subtitle: `How ${k1.toLowerCase()} connects with ${k2.toLowerCase()} to drive measurable outcomes.`,
-          durationSec: 4,
-          motif: MOTIF_CYCLE[(MOTIF_CYCLE.indexOf(theme.defaultMotif) + 2) % MOTIF_CYCLE.length],
-          transition: 'slide',
-        },
-        {
-          id: 'scene-3',
-          kicker: 'Key Motion',
-          title: `${k2} & ${k3} in Action`,
-          subtitle: `Real-time signals move cleanly across each phase of the system.`,
-          durationSec: 4,
-          motif: MOTIF_CYCLE[(MOTIF_CYCLE.indexOf(theme.defaultMotif) + 1) % MOTIF_CYCLE.length],
-          transition: 'zoom',
-        },
-        {
-          id: 'scene-4',
-          kicker: 'Data & Impact',
-          title: 'Clarity at Scale',
-          subtitle: `Turning complex ideas into clear, shareable visual storytelling.`,
-          durationSec: 3.5,
-          motif: 'bars',
-          transition: 'slide',
-        },
-        {
-          id: 'scene-5',
-          kicker: 'Next Step',
-          title: 'Built with Kestrel Studio',
-          subtitle: `Export in HD WebM and share everywhere — zero external lock-in.`,
-          durationSec: 3.5,
-          motif: 'burst',
-          transition: 'fade',
-        },
-      ];
+  const matched = !isHindi
+    ? TOPIC_BLUEPRINTS.find((bp) => bp.pattern.test(cleanPrompt))
+    : undefined;
 
-  const scenes = templateScenes.slice(0, desiredCount).map((s, idx) => ({
-    ...s,
-    id: `scene-${idx + 1}`,
-  }));
+  let scenes: AnimationScene[];
+  let category = 'Custom Explainer';
+  let summary = `A multi-layout animated explainer breaking down ${cleanPrompt} with clear visuals, metrics, and actionable takeaways.`;
+  let keyTakeaways = [
+    `Understand the core foundation behind ${k1}.`,
+    `See how ${k2} connects step-by-step to produce reliable outcomes.`,
+    `Apply ${k3} ideas directly with exportable HD video & GIF visuals.`,
+  ];
+
+  if (matched) {
+    category = matched.category;
+    summary = matched.summary;
+    keyTakeaways = matched.keyTakeaways;
+    scenes = matched.scenes.slice(0, desiredCount).map((s, idx) => ({
+      ...s,
+      id: `scene-${idx + 1}`,
+      title: idx === 0 && cleanPrompt.length > 6 ? shortTitle : s.title,
+    }));
+  } else if (isHindi) {
+    category = 'हिंदी एक्सप्लेनर';
+    summary = `${cleanPrompt} विषय पर तथ्यों, आंकड़ों और चरणों के साथ तैयार मल्टी-स्टाइल एनिमेटेड वीडियो।`;
+    keyTakeaways = [
+      `${k1} की मूल संरचना और महत्व को सरल रूप में समझें।`,
+      `${k2} के व्यावहारिक उपयोग और प्रमुख परिणाम।`,
+      'MP4, GIF और WebM में संगीत के साथ तुरंत डाउनलोड करें।',
+    ];
+    scenes = [
+      {
+        id: 'scene-1',
+        kicker: 'अध्याय 01 · परिचय',
+        title: cleanPrompt.slice(0, 52),
+        subtitle: 'मुख्य विचार, पृष्ठभूमि और कहानी की स्पष्ट शुरुआत।',
+        durationSec: 3.8,
+        motif: theme.defaultMotif,
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        id: 'scene-2',
+        kicker: 'अध्याय 02 · मुख्य तथ्य',
+        title: `${k1} क्यों महत्वपूर्ण है`,
+        subtitle: `${k2} और वास्तविक प्रक्रिया के बीच मुख्य संबंध देखें।`,
+        durationSec: 4.2,
+        motif: 'bars',
+        layout: 'stat_spotlight',
+        statValue: '100%',
+        statLabel: `${k1} को स्पष्ट दृश्य ज्ञान में बदला गया`,
+        transition: 'slide',
+      },
+      {
+        id: 'scene-3',
+        kicker: 'अध्याय 03 · प्रमुख चरण',
+        title: 'चार महत्वपूर्ण बातें',
+        subtitle: 'हर चरण को क्रमानुसार और आसानी से समझें।',
+        durationSec: 4.4,
+        motif: 'helix',
+        layout: 'fact_cards',
+        bulletFacts: [
+          `${k1} की मजबूत बुनियाद और सिद्धांत`,
+          `${k2} के साथ तेज़ और सटीक प्रक्रिया`,
+          `${k3} का मापने योग्य व्यावहारिक प्रभाव`,
+          'लगातार सुधार और बेहतर परिणाम',
+        ],
+        transition: 'zoom',
+      },
+      {
+        id: 'scene-4',
+        kicker: 'निष्कर्ष',
+        title: 'तुरंत डाउनलोड और शेयर करें',
+        subtitle: 'HD MP4, GIF और संगीत के साथ तैयार वीडियो।',
+        durationSec: 3.6,
+        motif: 'burst',
+        layout: 'quote_focus',
+        statValue: 'HD',
+        statLabel: 'MP4 · GIF · WebM निर्यात तैयार',
+        transition: 'fade',
+      },
+    ];
+  } else {
+    const fallbackScenes: AnimationScene[] = [
+      {
+        id: 'scene-1',
+        kicker: 'Chapter 01 · Overview',
+        title: shortTitle,
+        subtitle: `An animated visual guide exploring ${cleanPrompt.toLowerCase().slice(0, 74)}.`,
+        durationSec: 3.8,
+        motif: theme.defaultMotif,
+        layout: 'hero_split',
+        transition: 'fade',
+      },
+      {
+        id: 'scene-2',
+        kicker: 'Chapter 02 · Key Insight',
+        title: `Why ${k1} Matters`,
+        subtitle: `Connecting ${k1.toLowerCase()} with ${k2.toLowerCase()} unlocks stronger performance and clarity.`,
+        durationSec: 4.0,
+        motif: MOTIF_CYCLE[(MOTIF_CYCLE.indexOf(theme.defaultMotif) + 1) % MOTIF_CYCLE.length],
+        layout: 'stat_spotlight',
+        statValue: '3×',
+        statLabel: `Faster understanding with visual ${k1.toLowerCase()} storytelling`,
+        transition: 'slide',
+      },
+      {
+        id: 'scene-3',
+        kicker: 'Chapter 03 · Core Breakdown',
+        title: `Essential Facts on ${k2}`,
+        subtitle: `Four high-signal concepts behind ${shortTitle.toLowerCase()}.`,
+        durationSec: 4.4,
+        motif: MOTIF_CYCLE[(MOTIF_CYCLE.indexOf(theme.defaultMotif) + 3) % MOTIF_CYCLE.length],
+        layout: 'fact_cards',
+        bulletFacts: [
+          `Foundation: defining ${k1.toLowerCase()} clearly`,
+          `Mechanics: how ${k2.toLowerCase()} operates in practice`,
+          `Scale: measuring ${k3.toLowerCase()} outcomes reliably`,
+          `Action: applying insights step by step`,
+        ],
+        transition: 'zoom',
+      },
+      {
+        id: 'scene-4',
+        kicker: 'Chapter 04 · Process Flow',
+        title: 'Putting It Into Motion',
+        subtitle: 'Follow the structured sequence from concept to measurable result.',
+        durationSec: 4.0,
+        motif: 'helix',
+        layout: 'timeline_steps',
+        bulletFacts: [
+          `Assess current ${k1.toLowerCase()} baseline`,
+          `Design repeatable ${k2.toLowerCase()} workflow`,
+          `Track metrics & eliminate bottlenecks`,
+          `Iterate and share results across teams`,
+        ],
+        transition: 'slide',
+      },
+      {
+        id: 'scene-5',
+        kicker: 'Key Takeaway',
+        title: `Master ${k1} With Clarity`,
+        subtitle: 'Export in HD MP4, animated GIF, or WebM with synchronized music.',
+        durationSec: 3.6,
+        motif: 'burst',
+        layout: 'quote_focus',
+        statValue: 'HD',
+        statLabel: `${MUSIC_TRACKS[musicTrackId].name} soundtrack ready`,
+        transition: 'fade',
+      },
+    ];
+    scenes = fallbackScenes.slice(0, desiredCount);
+  }
 
   return {
     id: `proj-${Date.now().toString(36)}`,
     prompt: cleanPrompt,
     title: shortTitle,
+    category,
+    summary,
+    keyTakeaways,
     styleId,
     aspectRatio,
+    resolution,
+    musicTrackId,
+    musicVolume: 0.55,
     fps: 30,
-    audioEnabled: true,
-    scenes,
+    audioEnabled: musicTrackId !== 'off',
+    scenes: scenes.map((s, idx) => ({
+      ...s,
+      id: `scene-${idx + 1}`,
+      layout: s.layout || LAYOUT_CYCLE[idx % LAYOUT_CYCLE.length],
+    })),
     createdAt: new Date().toISOString(),
   };
 }
@@ -481,11 +956,6 @@ function drawGear(
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fill();
   ctx.stroke();
-
-  ctx.beginPath();
-  ctx.arc(0, 0, outerR * 0.14, 0, Math.PI * 2);
-  ctx.fillStyle = stroke;
-  ctx.fill();
   ctx.restore();
 }
 
@@ -493,193 +963,148 @@ function drawMotif(
   ctx: CanvasRenderingContext2D,
   motif: AnimationVisualMotif,
   theme: AnimationTheme,
+  cx: number,
+  cy: number,
+  radius: number,
   width: number,
   height: number,
   t: number,
   localProgress: number,
 ): void {
   const minDim = Math.min(width, height);
-  const isPortrait = height > width;
-  const cx = isPortrait ? width * 0.5 : width * 0.73;
-  const cy = isPortrait ? height * 0.29 : height * 0.5;
-  const radius = minDim * (isPortrait ? 0.24 : 0.29);
-
   ctx.save();
 
   if (motif === 'orbit') {
-    // Twinkling starfield around orbital core
-    for (let s = 0; s < 26; s++) {
+    for (let s = 0; s < 24; s++) {
       const ang = s * 2.39996 + t * 0.06;
       const dist = radius * (0.55 + ((s * 29) % 100) / 110);
       const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(t * 2.5 + s));
-      ctx.globalAlpha = twinkle * 0.8;
+      ctx.globalAlpha = twinkle * 0.78;
       ctx.fillStyle = s % 4 === 0 ? theme.accent : theme.text;
       ctx.beginPath();
       ctx.arc(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist * 0.72, (s % 3) + 1.2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-
     for (let ring = 1; ring <= 4; ring++) {
-      const r = radius * (ring * 0.26 + 0.16);
-      const tilt = Math.sin(t * 0.35) * 0.16 + ring * 0.24;
+      const r = radius * (ring * 0.25 + 0.16);
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(tilt);
+      ctx.rotate(Math.sin(t * 0.35) * 0.14 + ring * 0.24);
       ctx.beginPath();
       ctx.strokeStyle = ring % 2 === 0 ? `${theme.primary}66` : `${theme.secondary}4d`;
       ctx.lineWidth = ring === 3 ? 2.4 : 1.5;
       ctx.ellipse(0, 0, r, r * 0.56, 0, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Glowing trailing arc
       const angle = t * (1.25 / Math.sqrt(ring)) + ring * 1.4;
       ctx.beginPath();
       ctx.strokeStyle = ring === 2 ? theme.accent : theme.primary;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 3;
       ctx.ellipse(0, 0, r, r * 0.56, 0, angle - 0.9, angle);
       ctx.stroke();
 
       const px = Math.cos(angle) * r;
       const py = Math.sin(angle) * r * 0.56;
-      const planetGlow = ctx.createRadialGradient(px, py, 1, px, py, 18);
-      planetGlow.addColorStop(0, ring === 2 ? theme.accent : theme.primary);
-      planetGlow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = planetGlow;
       ctx.beginPath();
-      ctx.arc(px, py, 18, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.fillStyle = ring === 2 ? theme.accent : '#ffffff';
+      ctx.fillStyle = ring === 2 ? theme.accent : theme.text;
       ctx.arc(px, py, ring === 2 ? 7 : 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
-
-    const corePulse = 1 + Math.sin(t * 3.2) * 0.08;
-    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius * 0.45 * corePulse);
+    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, radius * 0.42);
     coreGrad.addColorStop(0, '#ffffff');
-    coreGrad.addColorStop(0.22, `${theme.accent}ee`);
-    coreGrad.addColorStop(0.55, `${theme.primary}88`);
+    coreGrad.addColorStop(0.25, `${theme.accent}dd`);
+    coreGrad.addColorStop(0.6, `${theme.primary}66`);
     coreGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = coreGrad;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.45 * corePulse, 0, Math.PI * 2);
+    ctx.arc(cx, cy, radius * 0.42, 0, Math.PI * 2);
     ctx.fill();
+  } else if (motif === 'helix') {
+    const strands = 14;
+    const hSpan = radius * 1.9;
+    const wSpan = radius * 0.72;
+    for (let i = 0; i < strands; i++) {
+      const norm = i / (strands - 1);
+      const y = cy - hSpan / 2 + norm * hSpan;
+      const phase = norm * Math.PI * 2.8 + t * 2.4;
+      const x1 = cx + Math.sin(phase) * wSpan;
+      const x2 = cx + Math.sin(phase + Math.PI) * wSpan;
+      ctx.strokeStyle = `${theme.primary}55`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x1, y);
+      ctx.lineTo(x2, y);
+      ctx.stroke();
+
+      ctx.fillStyle = theme.primary;
+      ctx.beginPath();
+      ctx.arc(x1, y, 5 + (Math.cos(phase) + 1) * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = theme.accent;
+      ctx.beginPath();
+      ctx.arc(x2, y, 5 + (Math.cos(phase + Math.PI) + 1) * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (motif === 'wave') {
     for (let w = 0; w < 5; w++) {
       ctx.beginPath();
-      ctx.strokeStyle =
-        w === 0 ? theme.primary : w === 1 ? theme.secondary : `${theme.accent}88`;
-      ctx.lineWidth = w === 0 ? 3.8 : 2;
-      ctx.globalAlpha = 0.95 - w * 0.14;
+      ctx.strokeStyle = w === 0 ? theme.primary : w === 1 ? theme.secondary : `${theme.accent}88`;
+      ctx.lineWidth = w === 0 ? 3.5 : 2;
+      ctx.globalAlpha = 0.9 - w * 0.14;
       const span = width * 0.92;
       const startX = width * 0.04;
-      const baseY = isPortrait ? height * 0.31 : height * 0.56;
-      for (let x = 0; x <= span; x += 10) {
+      for (let x = 0; x <= span; x += 12) {
         const norm = x / span;
         const env = Math.sin(norm * Math.PI);
         const y =
-          baseY +
-          Math.sin(norm * 9 + t * (3.1 + w * 0.45) + w * 0.85) *
-            (minDim * 0.12) *
-            env +
-          Math.cos(norm * 18 - t * 2.1 + w) * (minDim * 0.025) * env +
-          (w - 2) * 18;
+          cy +
+          Math.sin(norm * 9 + t * (3 + w * 0.45) + w * 0.85) * (minDim * 0.11) * env +
+          (w - 2) * 16;
         if (x === 0) ctx.moveTo(startX + x, y);
         else ctx.lineTo(startX + x, y);
       }
       ctx.stroke();
     }
-    // Travelling signal dot along primary wave
-    ctx.globalAlpha = 1;
-    for (let d = 0; d < 3; d++) {
-      const norm = ((t * 0.34 + d * 0.33) % 1);
-      const sx = width * 0.04 + norm * width * 0.92;
-      const env = Math.sin(norm * Math.PI);
-      const sy =
-        (isPortrait ? height * 0.31 : height * 0.56) +
-        Math.sin(norm * 9 + t * 3.1) * (minDim * 0.12) * env -
-        36;
-      ctx.beginPath();
-      ctx.fillStyle = theme.accent;
-      ctx.arc(sx, sy, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
   } else if (motif === 'grid') {
-    // Interlocking rotating mechanical gears + live sensor sweep ring
-    const g1r = radius * 0.56;
-    const g2r = radius * 0.38;
-    const g3r = radius * 0.28;
-    const g1x = cx - radius * 0.22;
+    const g1r = radius * 0.54;
+    const g2r = radius * 0.36;
+    const g3r = radius * 0.26;
+    const g1x = cx - radius * 0.2;
     const g1y = cy + radius * 0.08;
     const g2x = g1x + g1r + g2r - 6;
     const g2y = g1y - g2r * 0.72;
     const g3x = g1x + g1r * 0.75;
-    const g3y = g1y + g1r * 0.85;
+    const g3y = g1y + g1r * 0.84;
 
-    // Radar sweep ring
     const pulseR = radius * (0.45 + ((t * 0.55) % 1) * 0.85);
-    const pulseAlpha = Math.max(0, 1 - ((t * 0.55) % 1));
     ctx.beginPath();
     ctx.strokeStyle = theme.primary;
-    ctx.globalAlpha = pulseAlpha * 0.45;
-    ctx.lineWidth = 2.2;
+    ctx.globalAlpha = Math.max(0, 1 - ((t * 0.55) % 1)) * 0.45;
+    ctx.lineWidth = 2;
     ctx.arc(cx, cy, pulseR, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
 
     drawGear(ctx, g1x, g1y, g1r, 12, t * 0.85, theme.primary, `${theme.primary}26`);
-    drawGear(ctx, g2x, g2y, g2r, 8, -t * (0.85 * 1.5) + 0.3, theme.accent, `${theme.accent}2a`);
-    drawGear(ctx, g3x, g3y, g3r, 7, -t * (0.85 * 1.7) + 0.5, theme.secondary, `${theme.secondary}26`);
-
-    // Live floating status chips positioned cleanly outside gear teeth
-    const chips = [
-      { label: 'MTBF', val: `${Math.round(310 + Math.sin(t * 1.4) * 14)}h`, x: cx - radius * 1.02, y: cy - radius * 0.94 },
-      { label: 'UPTIME', val: `${(98.2 + Math.cos(t * 1.1) * 0.6).toFixed(1)}%`, x: cx + radius * 0.34, y: cy + radius * 0.86 },
-    ];
-    for (const chip of chips) {
-      ctx.fillStyle = 'rgba(0,0,0,0.52)';
-      ctx.strokeStyle = `${theme.primary}88`;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.roundRect(chip.x, chip.y, 122, 42, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = theme.muted;
-      ctx.font = `700 10px "JetBrains Mono", monospace`;
-      ctx.textBaseline = 'top';
-      ctx.fillText(chip.label, chip.x + 12, chip.y + 8);
-      ctx.fillStyle = theme.accent;
-      ctx.font = `800 14px "JetBrains Mono", monospace`;
-      ctx.fillText(chip.val, chip.x + 12, chip.y + 22);
-    }
+    drawGear(ctx, g2x, g2y, g2r, 8, -t * 1.28 + 0.3, theme.accent, `${theme.accent}2a`);
+    drawGear(ctx, g3x, g3y, g3r, 7, -t * 1.45 + 0.5, theme.secondary, `${theme.secondary}26`);
   } else if (motif === 'bars') {
     const barCount = 8;
     const barGap = minDim * 0.022;
-    const totalW = minDim * (isPortrait ? 0.72 : 0.46);
+    const totalW = Math.min(radius * 2.1, width * 0.42);
     const barW = (totalW - barGap * (barCount - 1)) / barCount;
-    const baseY = cy + radius * 0.66;
+    const baseY = cy + radius * 0.65;
     const startX = cx - totalW / 2;
     const growth = easeOutCubic(Math.min(1, localProgress * 2.4));
-
-    // Horizontal reference lines
-    ctx.strokeStyle = `${theme.text}22`;
-    ctx.lineWidth = 1;
-    for (let l = 0; l < 4; l++) {
-      const ly = baseY - (radius * 1.25 * l) / 3;
-      ctx.beginPath();
-      ctx.moveTo(startX - 10, ly);
-      ctx.lineTo(startX + totalW + 10, ly);
-      ctx.stroke();
-    }
 
     for (let i = 0; i < barCount; i++) {
       const seed = Math.sin(i * 1.7 + 0.5) * 0.5 + 0.5;
       const pulse = Math.sin(t * 2.8 + i * 0.65) * 0.14;
-      const ratio = Math.max(0.18, Math.min(1, (0.32 + seed * 0.56 + pulse) * growth));
-      const h = radius * 1.28 * ratio;
+      const ratio = Math.max(0.18, Math.min(1, (0.34 + seed * 0.56 + pulse) * growth));
+      const h = radius * 1.25 * ratio;
       const x = startX + i * (barW + barGap);
       const grad = ctx.createLinearGradient(x, baseY - h, x, baseY);
       grad.addColorStop(0, i === barCount - 2 ? theme.accent : theme.primary);
@@ -688,85 +1113,52 @@ function drawMotif(
       ctx.beginPath();
       ctx.roundRect(x, baseY - h, barW, h, 8);
       ctx.fill();
-
-      // Animated live numeric readout on top of bar
-      ctx.fillStyle = theme.text;
-      ctx.font = `700 11px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`${Math.round(ratio * 100)}`, x + barW / 2, baseY - h - 6);
     }
-    ctx.textAlign = 'left';
   } else if (motif === 'burst') {
-    // Expanding shockwaves
     for (let ring = 0; ring < 3; ring++) {
-      const phase = ((t * 0.65 + ring * 0.33) % 1);
+      const phase = ((t * 0.6 + ring * 0.33) % 1);
       ctx.beginPath();
       ctx.strokeStyle = ring === 0 ? theme.accent : theme.primary;
-      ctx.globalAlpha = (1 - phase) * 0.7;
+      ctx.globalAlpha = (1 - phase) * 0.62;
       ctx.lineWidth = 3;
-      ctx.arc(cx, cy, radius * (0.22 + phase * 1.05), 0, Math.PI * 2);
+      ctx.arc(cx, cy, radius * (0.2 + phase * 1.05), 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-
-    const rays = 28;
-    const expand = 0.55 + easeOutCubic(Math.min(1, localProgress * 1.8)) * 0.65;
-    for (let i = 0; i < rays; i++) {
-      const angle = (i / rays) * Math.PI * 2 + t * 0.55;
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2 + t * 0.5;
       const inner = radius * 0.2;
-      const outer = radius * (0.72 + Math.sin(t * 3.1 + i * 1.9) * 0.26) * expand;
+      const outer = radius * (0.68 + Math.sin(t * 3 + i * 1.9) * 0.24);
       ctx.beginPath();
-      ctx.strokeStyle =
-        i % 4 === 0 ? theme.accent : i % 2 === 0 ? theme.primary : theme.secondary;
-      ctx.lineWidth = i % 4 === 0 ? 4.2 : 2.2;
-      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = i % 4 === 0 ? theme.accent : i % 2 === 0 ? theme.primary : theme.secondary;
+      ctx.lineWidth = i % 4 === 0 ? 4 : 2;
       ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
       ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
       ctx.stroke();
     }
-    ctx.globalAlpha = 1;
-    ctx.beginPath();
-    ctx.fillStyle = theme.accent;
-    ctx.arc(cx, cy, minDim * 0.052, 0, Math.PI * 2);
-    ctx.fill();
   } else {
-    // Neural constellation with glowing firing data packets
     const pts: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + t * (0.28 + (i % 3) * 0.1);
+    for (let i = 0; i < 15; i++) {
+      const a = (i / 15) * Math.PI * 2 + t * (0.25 + (i % 3) * 0.09);
       const dist = radius * (0.34 + ((i * 37) % 100) / 145);
       pts.push({
         x: cx + Math.cos(a) * dist,
-        y: cy + Math.sin(a * 1.15 + i) * dist * 0.86,
+        y: cy + Math.sin(a * 1.15 + i) * dist * 0.85,
       });
     }
-    ctx.strokeStyle = `${theme.primary}55`;
-    ctx.lineWidth = 1.6;
-    const edges: Array<[number, number]> = [];
+    ctx.strokeStyle = `${theme.primary}52`;
+    ctx.lineWidth = 1.5;
     for (let i = 0; i < pts.length; i++) {
       for (let j = i + 1; j < pts.length; j++) {
         const dx = pts[i].x - pts[j].x;
         const dy = pts[i].y - pts[j].y;
-        if (dx * dx + dy * dy < (radius * 0.68) ** 2) {
-          edges.push([i, j]);
+        if (dx * dx + dy * dy < (radius * 0.72) ** 2) {
           ctx.beginPath();
           ctx.moveTo(pts[i].x, pts[i].y);
           ctx.lineTo(pts[j].x, pts[j].y);
           ctx.stroke();
         }
       }
-    }
-    // Data packets firing along edges
-    for (let k = 0; k < Math.min(edges.length, 10); k++) {
-      const [aIdx, bIdx] = edges[k];
-      const u = (t * 0.9 + k * 0.27) % 1;
-      const px = pts[aIdx].x + (pts[bIdx].x - pts[aIdx].x) * u;
-      const py = pts[aIdx].y + (pts[bIdx].y - pts[aIdx].y) * u;
-      ctx.beginPath();
-      ctx.fillStyle = theme.accent;
-      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
-      ctx.fill();
     }
     for (let i = 0; i < pts.length; i++) {
       ctx.beginPath();
@@ -789,179 +1181,333 @@ export function renderAnimationFrame(
   const theme = ANIMATION_THEMES[project.styleId] || ANIMATION_THEMES.cosmic;
   const pos = resolveFramePosition(project.scenes, timeSec);
   const { scene, localProgress, sceneIndex } = pos;
+  const layout: AnimationSceneLayout = scene.layout || LAYOUT_CYCLE[sceneIndex % LAYOUT_CYCLE.length];
   const minDim = Math.min(width, height);
   const isPortrait = height > width;
+  const isLightTheme = project.styleId === 'editorial' || project.styleId === 'monochrome';
 
-  // 1. Background gradient with subtle animated sheen
+  // 1. Background gradient
   const bg = ctx.createLinearGradient(0, 0, width, height);
   bg.addColorStop(0, theme.bgStart);
   bg.addColorStop(1, theme.bgEnd);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
-  // Sweeping cinematic light beam
+  // Sweeping light sheen
   const beamX = ((timeSec * 140) % (width + 420)) - 210;
   const beamGrad = ctx.createLinearGradient(beamX - 180, 0, beamX + 180, height);
   beamGrad.addColorStop(0, 'rgba(255,255,255,0)');
-  beamGrad.addColorStop(0.5, `${theme.primary}14`);
+  beamGrad.addColorStop(0.5, `${theme.primary}15`);
   beamGrad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = beamGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // 2. Drifting architectural grid background
+  // 2. Drifting architectural grid
   ctx.save();
   ctx.strokeStyle = theme.gridColor;
   ctx.lineWidth = 1;
   const step = Math.max(44, Math.round(minDim / 14));
-  const driftX = (timeSec * 22) % step;
-  const driftY = (timeSec * 12) % step;
+  const driftX = (timeSec * 20) % step;
+  const driftY = (timeSec * 11) % step;
   for (let x = -step; x < width + step; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x + driftX, 0);
-    ctx.lineTo(x + driftX, height);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + driftX, 0); ctx.lineTo(x + driftX, height); ctx.stroke();
   }
   for (let y = -step; y < height + step; y += step) {
-    ctx.beginPath();
-    ctx.moveTo(0, y + driftY);
-    ctx.lineTo(width, y + driftY);
-    ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, y + driftY); ctx.lineTo(width, y + driftY); ctx.stroke();
   }
   ctx.restore();
 
-  // 3. Ambient floating bokeh dust particles (continuous life on every frame)
+  // 3. Ambient bokeh dust particles
   ctx.save();
-  for (let p = 0; p < 28; p++) {
-    const px = ((p * 173.3 + timeSec * (24 + (p % 5) * 9)) % (width + 40)) - 20;
-    const py = ((p * 97.7 + Math.sin(timeSec * 1.4 + p) * 28 + height) % height);
-    const pr = 1.6 + (p % 4) * 1.1;
-    ctx.globalAlpha = 0.22 + (p % 3) * 0.14;
+  for (let p = 0; p < 24; p++) {
+    const px = ((p * 173.3 + timeSec * (22 + (p % 5) * 8)) % (width + 40)) - 20;
+    const py = ((p * 97.7 + Math.sin(timeSec * 1.4 + p) * 26 + height) % height);
+    ctx.globalAlpha = isLightTheme ? 0.14 : 0.2 + (p % 3) * 0.12;
     ctx.fillStyle = p % 3 === 0 ? theme.accent : theme.primary;
-    ctx.beginPath();
-    ctx.arc(px, py, pr, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.beginPath(); ctx.arc(px, py, 1.8 + (p % 4), 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
 
-  // 4. Soft ambient radial halo following gentle breathing motion
-  const haloX = width * (isPortrait ? 0.5 : 0.72) + Math.sin(timeSec * 0.9) * 18;
-  const haloY = height * (isPortrait ? 0.28 : 0.5) + Math.cos(timeSec * 0.7) * 14;
-  const glow = ctx.createRadialGradient(haloX, haloY, 10, haloX, haloY, minDim * 0.68);
-  glow.addColorStop(0, `${theme.primary}34`);
-  glow.addColorStop(0.55, `${theme.secondary}16`);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, width, height);
-
-  // 5. Transition envelope + Ken Burns subtle drift
+  // Transition envelope
   const enter = easeOutCubic(Math.min(1, localProgress / 0.16));
-  const exit = easeOutCubic(Math.min(1, (1 - localProgress) / 0.11));
+  const exit = easeOutCubic(Math.min(1, (1 - localProgress) / 0.1));
   const opacity = Math.min(enter, exit);
-  const shiftX = scene.transition === 'slide' ? (1 - enter) * 56 - (1 - exit) * 32 : 0;
-  const kenBurns = 1 + localProgress * 0.035;
-  const scale = scene.transition === 'zoom' ? (0.93 + enter * 0.07) * kenBurns : kenBurns;
+  const shiftX = scene.transition === 'slide' ? (1 - enter) * 48 - (1 - exit) * 28 : 0;
+  const padX = Math.round(width * 0.072);
+  const cardBg = isLightTheme ? 'rgba(255,255,255,0.78)' : 'rgba(15,23,42,0.52)';
+  const cardStroke = isLightTheme ? 'rgba(15,23,42,0.12)' : `${theme.primary}55`;
 
-  // 6. Procedural visual motif
+  // 4. Layout-specific choreography
+  const motifCx =
+    layout === 'fact_cards' || layout === 'timeline_steps'
+      ? width * (isPortrait ? 0.5 : 0.84)
+      : layout === 'quote_focus'
+        ? width * 0.5
+        : isPortrait
+          ? width * 0.5
+          : width * 0.74;
+  const motifCy = isPortrait ? height * 0.26 : height * 0.5;
+  const motifRadius = minDim * (layout === 'quote_focus' ? 0.36 : layout === 'fact_cards' || layout === 'timeline_steps' ? 0.21 : isPortrait ? 0.22 : 0.28);
+
   ctx.save();
-  ctx.globalAlpha = Math.max(0.18, opacity);
-  drawMotif(ctx, scene.motif, theme, width, height, timeSec, localProgress);
+  ctx.globalAlpha = Math.max(0.08, opacity * (layout === 'quote_focus' || layout === 'fact_cards' ? 0.26 : 0.95));
+  drawMotif(ctx, scene.motif, theme, motifCx, motifCy, motifRadius, width, height, timeSec, localProgress);
   ctx.restore();
 
-  // 7. Kinetic Typography panel
   ctx.save();
   ctx.globalAlpha = opacity;
   ctx.translate(shiftX, 0);
-  ctx.translate(width * 0.35, height * 0.5);
-  ctx.scale(scale, scale);
-  ctx.translate(-width * 0.35, -height * 0.5);
 
-  const padX = Math.round(width * 0.075);
-  const textMaxW = isPortrait ? width - padX * 2 : width * 0.49;
-  const anchorY = isPortrait ? height * 0.56 : height * 0.34;
+  const kickerSize = Math.max(14, Math.round(minDim * 0.022));
+  const titleSize = Math.max(28, Math.round(minDim * (isPortrait ? 0.068 : 0.068)));
+  const subSize = Math.max(17, Math.round(minDim * (isPortrait ? 0.032 : 0.028)));
 
-  // Kicker line with pulsing dot
-  const kickerSize = Math.max(15, Math.round(minDim * 0.024));
-  ctx.font = `700 ${kickerSize}px "JetBrains Mono", ui-monospace, monospace`;
-  ctx.fillStyle = scene.accentOverride || theme.primary;
-  ctx.textBaseline = 'top';
-  const dotPulse = 0.65 + 0.35 * Math.sin(timeSec * 6);
-  ctx.globalAlpha = opacity * dotPulse;
-  ctx.beginPath();
-  ctx.arc(padX + 5, anchorY + kickerSize * 0.45, 5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = opacity;
-  ctx.fillText(scene.kicker.toUpperCase(), padX + 18, anchorY);
+  if (layout === 'stat_spotlight' && scene.statValue) {
+    // Centered left-to-right data spotlight
+    const textMaxW = isPortrait ? width - padX * 2 : width * 0.48;
+    const anchorY = isPortrait ? height * 0.48 : height * 0.26;
+    ctx.font = `700 ${kickerSize}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillStyle = theme.primary;
+    ctx.textBaseline = 'top';
+    ctx.fillText(scene.kicker.toUpperCase(), padX, anchorY);
 
-  // Animated accent bar sweep
-  const barY = anchorY + kickerSize + 12;
-  ctx.fillStyle = theme.accent;
-  ctx.fillRect(padX, barY, Math.max(36, Math.round(minDim * 0.13 * enter)), 4);
+    ctx.fillStyle = theme.accent;
+    ctx.fillRect(padX, anchorY + kickerSize + 10, Math.round(minDim * 0.14 * enter), 4);
 
-  // Kinetic word-by-word title entrance
-  const titleSize = Math.max(30, Math.round(minDim * (isPortrait ? 0.072 : 0.074)));
-  ctx.font = `800 ${titleSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
-  ctx.fillStyle = theme.text;
-  const titleLines = wrapCanvasText(ctx, scene.title, textMaxW, 3);
-  const lineHeight = titleSize * 1.14;
-  let y = barY + 26;
-  const totalWords = titleLines.join(' ').split(/\s+/).filter(Boolean).length || 1;
-  let wordCounter = 0;
+    // Big hero stat card
+    const statY = anchorY + kickerSize + 34;
+    const bigSize = Math.round(minDim * (isPortrait ? 0.15 : 0.165));
+    ctx.font = `900 ${bigSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.accent;
+    ctx.fillText(scene.statValue, padX, statY);
 
-  for (const line of titleLines) {
-    const words = line.split(/\s+/).filter(Boolean);
-    let cursorX = padX;
-    for (const w of words) {
-      const revealStart = (wordCounter / Math.max(1, totalWords)) * 0.18;
-      const wProg = easeOutCubic(Math.min(1, Math.max(0, (localProgress - revealStart) / 0.16)));
-      ctx.save();
-      ctx.globalAlpha = opacity * wProg;
-      ctx.translate(0, (1 - wProg) * 18);
-      ctx.fillText(w, cursorX, y);
-      ctx.restore();
-      cursorX += ctx.measureText(w + ' ').width;
-      wordCounter++;
+    const labelY = statY + bigSize + 8;
+    ctx.font = `700 ${Math.round(subSize * 1.1)}px "DM Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.text;
+    let ly = labelY;
+    for (const ln of wrapCanvasText(ctx, scene.statLabel || scene.title, textMaxW, 2)) {
+      ctx.fillText(ln, padX, ly);
+      ly += subSize * 1.4;
     }
-    y += lineHeight;
-  }
+    ctx.font = `500 ${subSize}px "DM Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.muted;
+    ly += 10;
+    for (const ln of wrapCanvasText(ctx, scene.subtitle, textMaxW, 2)) {
+      ctx.fillText(ln, padX, ly);
+      ly += subSize * 1.35;
+    }
+  } else if (layout === 'fact_cards' || layout === 'timeline_steps') {
+    const topY = isPortrait ? height * 0.18 : height * 0.16;
+    ctx.font = `700 ${kickerSize}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillStyle = theme.primary;
+    ctx.textBaseline = 'top';
+    ctx.fillText(scene.kicker.toUpperCase(), padX, topY);
 
-  // Subtitle staggered fade-up
-  const subProg = easeOutCubic(Math.min(1, Math.max(0, (localProgress - 0.14) / 0.22)));
-  const subSize = Math.max(18, Math.round(minDim * (isPortrait ? 0.036 : 0.031)));
-  ctx.font = `500 ${subSize}px "DM Sans", -apple-system, sans-serif`;
-  ctx.fillStyle = theme.muted;
-  const subLines = wrapCanvasText(ctx, scene.subtitle, textMaxW, 3);
-  y += 14 + (1 - subProg) * 14;
-  ctx.globalAlpha = opacity * subProg;
-  for (const line of subLines) {
-    ctx.fillText(line, padX, y);
-    y += subSize * 1.38;
+    const hSize = Math.round(titleSize * 0.8);
+    ctx.font = `800 ${hSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.text;
+    ctx.fillText(wrapCanvasText(ctx, scene.title, width - padX * 2, 1)[0] || scene.title, padX, topY + kickerSize + 10);
+
+    const facts = (scene.bulletFacts && scene.bulletFacts.length > 0
+      ? scene.bulletFacts
+      : [scene.subtitle, 'Key principle in practice', 'Measurable performance gain', 'Clear takeaway for teams']).slice(0, 4);
+
+    const areaTop = topY + kickerSize + hSize + 36;
+    const availW = width - padX * 2;
+    if (layout === 'fact_cards') {
+      const cols = isPortrait ? 1 : 2;
+      const gap = Math.round(minDim * 0.025);
+      const cardW = (availW - gap * (cols - 1)) / cols;
+      const cardH = isPortrait ? Math.round(height * 0.11) : Math.round(height * 0.21);
+      facts.forEach((fact, idx) => {
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+        const cx = padX + col * (cardW + gap);
+        const cy = areaTop + row * (cardH + gap);
+        const reveal = easeOutCubic(Math.min(1, Math.max(0, (localProgress - idx * 0.08) / 0.18)));
+        ctx.save();
+        ctx.globalAlpha = opacity * reveal;
+        ctx.translate(0, (1 - reveal) * 16);
+        ctx.fillStyle = cardBg;
+        ctx.strokeStyle = cardStroke;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, cardW, cardH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = theme.accent;
+        ctx.font = `800 ${Math.round(minDim * 0.032)}px "JetBrains Mono", monospace`;
+        ctx.fillText(String(idx + 1).padStart(2, '0'), cx + 18, cy + 16);
+
+        ctx.fillStyle = theme.text;
+        const fSize = Math.max(15, Math.round(minDim * (isPortrait ? 0.028 : 0.027)));
+        ctx.font = `600 ${fSize}px "DM Sans", -apple-system, sans-serif`;
+        let fy = cy + 18 + Math.round(minDim * 0.044);
+        for (const ln of wrapCanvasText(ctx, fact, cardW - 36, 2)) {
+          ctx.fillText(ln, cx + 18, fy);
+          fy += fSize * 1.32;
+        }
+        ctx.restore();
+      });
+    } else {
+      // timeline_steps horizontal or vertical stepped flow
+      const gap = Math.round(minDim * 0.02);
+      const stepCount = facts.length;
+      if (!isPortrait) {
+        const cardW = (availW - gap * (stepCount - 1)) / stepCount;
+        const lineY = areaTop + 26;
+        ctx.strokeStyle = `${theme.primary}66`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(padX + cardW * 0.5, lineY);
+        ctx.lineTo(padX + availW - cardW * 0.5, lineY);
+        ctx.stroke();
+        facts.forEach((fact, idx) => {
+          const reveal = easeOutCubic(Math.min(1, Math.max(0, (localProgress - idx * 0.1) / 0.18)));
+          const sx = padX + idx * (cardW + gap);
+          ctx.save();
+          ctx.globalAlpha = opacity * reveal;
+          ctx.fillStyle = idx % 2 === 0 ? theme.primary : theme.accent;
+          ctx.beginPath();
+          ctx.arc(sx + cardW * 0.5, lineY, 16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = isLightTheme ? '#fff' : '#09090b';
+          ctx.font = `800 14px "JetBrains Mono", monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(idx + 1), sx + cardW * 0.5, lineY);
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+
+          ctx.fillStyle = cardBg;
+          ctx.strokeStyle = cardStroke;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.roundRect(sx, lineY + 34, cardW, Math.round(height * 0.3), 12);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = theme.text;
+          const fs = Math.max(15, Math.round(minDim * 0.025));
+          ctx.font = `600 ${fs}px "DM Sans", -apple-system, sans-serif`;
+          let fy = lineY + 54;
+          for (const ln of wrapCanvasText(ctx, fact, cardW - 28, 4)) {
+            ctx.fillText(ln, sx + 14, fy);
+            fy += fs * 1.35;
+          }
+          ctx.restore();
+        });
+      } else {
+        facts.forEach((fact, idx) => {
+          const ry = areaTop + idx * Math.round(height * 0.125);
+          ctx.fillStyle = theme.accent;
+          ctx.beginPath(); ctx.arc(padX + 14, ry + 18, 12, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#09090b'; ctx.font = `800 12px monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(String(idx + 1), padX + 14, ry + 18); ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+          ctx.fillStyle = theme.text; ctx.font = `600 ${Math.round(subSize * 0.96)}px "DM Sans", sans-serif`;
+          let fy = ry + 6;
+          for (const ln of wrapCanvasText(ctx, fact, availW - 46, 2)) {
+            ctx.fillText(ln, padX + 40, fy); fy += subSize * 1.3;
+          }
+        });
+      }
+    }
+  } else if (layout === 'quote_focus') {
+    const centerX = width / 2;
+    const midY = height * 0.44;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${kickerSize}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillStyle = theme.accent;
+    ctx.fillText(scene.kicker.toUpperCase(), centerX, midY - titleSize * 1.9);
+
+    ctx.font = `800 ${Math.round(titleSize * 1.05)}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.text;
+    let qy = midY - titleSize * 0.65;
+    for (const ln of wrapCanvasText(ctx, scene.title, width * 0.78, 2)) {
+      ctx.fillText(ln, centerX, qy);
+      qy += titleSize * 1.15;
+    }
+
+    ctx.font = `500 ${Math.round(subSize * 1.05)}px "DM Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.muted;
+    qy += 18;
+    for (const ln of wrapCanvasText(ctx, scene.subtitle, width * 0.7, 2)) {
+      ctx.fillText(ln, centerX, qy);
+      qy += subSize * 1.4;
+    }
+
+    if (scene.statValue) {
+      ctx.fillStyle = theme.primary;
+      ctx.font = `800 ${Math.round(minDim * 0.044)}px "JetBrains Mono", monospace`;
+      ctx.fillText(`${scene.statValue}  ·  ${scene.statLabel || ''}`.trim(), centerX, qy + 38);
+    }
+    ctx.textAlign = 'left';
+  } else {
+    // Classic hero_split with kinetic word-by-word title
+    const textMaxW = isPortrait ? width - padX * 2 : width * 0.5;
+    const anchorY = isPortrait ? height * 0.52 : height * 0.31;
+    ctx.font = `700 ${kickerSize}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillStyle = scene.accentOverride || theme.primary;
+    ctx.textBaseline = 'top';
+    ctx.fillText(scene.kicker.toUpperCase(), padX, anchorY);
+
+    const barY = anchorY + kickerSize + 12;
+    ctx.fillStyle = theme.accent;
+    ctx.fillRect(padX, barY, Math.max(36, Math.round(minDim * 0.13 * enter)), 4);
+
+    ctx.font = `800 ${titleSize}px "Plus Jakarta Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.text;
+    const titleLines = wrapCanvasText(ctx, scene.title, textMaxW, 3);
+    let y = barY + 26;
+    const totalWords = titleLines.join(' ').split(/\s+/).filter(Boolean).length || 1;
+    let wc = 0;
+    for (const line of titleLines) {
+      const words = line.split(/\s+/).filter(Boolean);
+      let cursorX = padX;
+      for (const w of words) {
+        const wProg = easeOutCubic(Math.min(1, Math.max(0, (localProgress - (wc / totalWords) * 0.16) / 0.16)));
+        ctx.save();
+        ctx.globalAlpha = opacity * wProg;
+        ctx.translate(0, (1 - wProg) * 16);
+        ctx.fillText(w, cursorX, y);
+        ctx.restore();
+        cursorX += ctx.measureText(w + ' ').width;
+        wc++;
+      }
+      y += titleSize * 1.14;
+    }
+
+    ctx.font = `500 ${subSize}px "DM Sans", -apple-system, sans-serif`;
+    ctx.fillStyle = theme.muted;
+    y += 14;
+    for (const ln of wrapCanvasText(ctx, scene.subtitle, textMaxW, 3)) {
+      ctx.fillText(ln, padX, y);
+      y += subSize * 1.38;
+    }
   }
   ctx.restore();
 
-  // 8. Brand watermark, scene counter & segmented chapter progress rail
+  // 5. Top bar metadata & segmented timeline rail
   const topY = Math.round(height * 0.055);
-  const footY = height - Math.round(height * 0.065);
+  const footY = height - Math.round(height * 0.06);
   ctx.save();
-  ctx.font = `700 ${Math.max(13, Math.round(minDim * 0.02))}px "JetBrains Mono", ui-monospace, monospace`;
+  ctx.font = `700 ${Math.max(12, Math.round(minDim * 0.019))}px "JetBrains Mono", ui-monospace, monospace`;
   ctx.fillStyle = `${theme.text}cc`;
   ctx.textBaseline = 'middle';
-  ctx.fillText('KESTREL MOTION STUDIO', padX, topY);
+  ctx.fillText((project.category || 'KESTREL MOTION STUDIO').toUpperCase(), padX, topY);
 
   const counterText = `${String(sceneIndex + 1).padStart(2, '0')} / ${String(project.scenes.length).padStart(2, '0')}`;
-  const counterW = ctx.measureText(counterText).width;
   ctx.fillStyle = theme.muted;
-  ctx.fillText(counterText, width - padX - counterW, topY);
+  ctx.fillText(counterText, width - padX - ctx.measureText(counterText).width, topY);
 
-  // Segmented timeline bar (one bar per scene)
   const railW = width - padX * 2;
   const segGap = 6;
   const totalDur = getTotalDurationSec(project.scenes);
   let segX = padX;
   for (let i = 0; i < project.scenes.length; i++) {
-    const segW = Math.max(
-      10,
-      (project.scenes[i].durationSec / totalDur) * railW - segGap,
-    );
+    const segW = Math.max(10, (project.scenes[i].durationSec / totalDur) * railW - segGap);
     ctx.fillStyle = `${theme.text}28`;
     ctx.fillRect(segX, footY, segW, 5);
     const fillRatio = i < sceneIndex ? 1 : i === sceneIndex ? localProgress : 0;
@@ -982,8 +1528,14 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+  const dims = getExportDimensions(project.aspectRatio, project.resolution);
   const serializedProject = JSON.stringify(project).replace(/</g, '\\u003c');
   const serializedThemes = JSON.stringify(ANIMATION_THEMES).replace(/</g, '\\u003c');
+  const serializedMusic = JSON.stringify(MUSIC_TRACKS).replace(/</g, '\\u003c');
+  const takeawaysHtml = (project.keyTakeaways || [])
+    .slice(0, 3)
+    .map((t) => `<li>${t.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</li>`)
+    .join('');
 
   return `<!DOCTYPE html>
 <html lang="en" data-kestrel-artifact="video">
@@ -1008,27 +1560,31 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
     h1 { font-size: 14px; font-weight: 700; }
     .stage-wrap {
-      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
       padding: 14px; gap: 12px;
     }
     canvas {
-      width: 100%; max-width: 920px; aspect-ratio: 16 / 9;
+      width: 100%; max-width: ${project.aspectRatio === '9:16' ? '360px' : project.aspectRatio === '1:1' ? '520px' : '920px'};
+      aspect-ratio: ${project.aspectRatio === '9:16' ? '9 / 16' : project.aspectRatio === '1:1' ? '1 / 1' : '16 / 9'};
       border-radius: 12px; background: #000; box-shadow: 0 24px 60px rgba(0,0,0,0.55);
       border: 1px solid #27272a;
     }
-    .controls {
+    .controls, .info-card {
       width: 100%; max-width: 920px; background: #18181b; border: 1px solid #27272a;
       border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
     }
+    .info-card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #2dd4bf; }
+    .info-card p { font-size: 12.5px; color: #d4d4d8; line-height: 1.45; }
+    .info-card ul { padding-left: 18px; font-size: 12px; color: #a1a1aa; display: flex; flex-direction: column; gap: 4px; }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .btn {
       border: 1px solid #3f3f46; background: #27272a; color: #f4f4f5;
-      padding: 7px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+      padding: 7px 11px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     .btn:hover { background: #3f3f46; }
     .btn-primary { background: #0f766e; border-color: #0f766e; color: #fff; }
     .btn-primary:hover { background: #115e59; }
-    .mono { font-family: ui-monospace, monospace; font-size: 12px; color: #a1a1aa; }
+    .mono { font-family: ui-monospace, monospace; font-size: 11.5px; color: #a1a1aa; }
     input[type="range"] { width: 100%; accent-color: #14b8a6; }
     .scene-strip { display: flex; gap: 6px; flex-wrap: wrap; }
     .scene-btn {
@@ -1049,56 +1605,102 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
       <span class="live-dot" id="live-dot"></span>
       <h1>${safeTitle}</h1>
     </div>
-    <nav style="display:flex;gap:8px;align-items:center;">
+    <nav style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
       <select id="theme-select" aria-label="Visual Theme"></select>
-      <button type="button" class="btn btn-primary" id="export-btn">Export .webm</button>
+      <select id="music-select" aria-label="Background Music"></select>
+      <button type="button" class="btn btn-primary" id="export-btn">Export MP4 / WebM</button>
     </nav>
   </header>
 
   <main class="stage-wrap">
-    <canvas id="stage" width="1280" height="720"></canvas>
+    <canvas id="stage" width="${dims.width}" height="${dims.height}"></canvas>
     <div class="controls">
       <div class="row">
         <div style="display:flex;gap:6px;align-items:center;">
           <button type="button" class="btn btn-primary" id="play-btn">Pause</button>
           <button type="button" class="btn" id="restart-btn">Restart</button>
+          <button type="button" class="btn" id="music-btn">Play Music</button>
         </div>
-        <span class="mono" id="time-readout">0.0s / 0.0s · LIVE</span>
+        <span class="mono" id="time-readout">0.0s / 0.0s · LIVE LOOP</span>
       </div>
-      <input type="range" id="scrubber" min="0" max="15" step="0.05" value="0" aria-label="Timeline scrubber" />
+      <input type="range" id="scrubber" min="0" max="16" step="0.05" value="0" aria-label="Timeline scrubber" />
       <div class="scene-strip" id="scene-strip"></div>
       <div class="mono" id="export-status" style="color:#2dd4bf;"></div>
     </div>
+    ${project.summary ? `<section class="info-card"><h2>Topic Brief &amp; Takeaways</h2><p>${project.summary.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>${takeawaysHtml ? `<ul>${takeawaysHtml}</ul>` : ''}</section>` : ''}
   </main>
 
   <script>
     (function() {
       var PROJECT = ${serializedProject};
       var THEMES = ${serializedThemes};
+      var TRACKS = ${serializedMusic};
       var canvas = document.getElementById('stage');
       var ctx = canvas.getContext('2d');
       var playBtn = document.getElementById('play-btn');
       var restartBtn = document.getElementById('restart-btn');
+      var musicBtn = document.getElementById('music-btn');
       var scrubber = document.getElementById('scrubber');
       var timeReadout = document.getElementById('time-readout');
       var sceneStrip = document.getElementById('scene-strip');
       var themeSelect = document.getElementById('theme-select');
+      var musicSelect = document.getElementById('music-select');
       var exportBtn = document.getElementById('export-btn');
       var exportStatus = document.getElementById('export-status');
 
       Object.keys(THEMES).forEach(function(id) {
-        var opt = document.createElement('option');
-        opt.value = id;
-        opt.textContent = THEMES[id].name;
+        var opt = document.createElement('option'); opt.value = id; opt.textContent = THEMES[id].name;
         if (id === PROJECT.styleId) opt.selected = true;
         themeSelect.appendChild(opt);
       });
-      themeSelect.addEventListener('change', function() { PROJECT.styleId = themeSelect.value; });
+      themeSelect.addEventListener('change', function() { PROJECT.styleId = themeSelect.value; draw(time); });
+
+      Object.keys(TRACKS).forEach(function(id) {
+        var opt = document.createElement('option'); opt.value = id; opt.textContent = TRACKS[id].name;
+        if (id === (PROJECT.musicTrackId || 'ambient')) opt.selected = true;
+        musicSelect.appendChild(opt);
+      });
+      var audioStop = null;
+      function stopAudio() { if (audioStop) { audioStop(); audioStop = null; } musicBtn.textContent = 'Play Music'; }
+      function startAudio(forExport) {
+        stopAudio();
+        var tr = TRACKS[musicSelect.value];
+        if (!tr || !tr.chords || !tr.chords.length) return null;
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          var ac = new AC(), dest = ac.createMediaStreamDestination(), master = ac.createGain();
+          master.gain.value = 0.14; master.connect(dest); if (!forExport) master.connect(ac.destination);
+          var step = 0, beatMs = Math.round((60 / tr.bpm) * 1000);
+          var timer = setInterval(function() {
+            if (ac.state === 'suspended') ac.resume().catch(function(){});
+            var now = ac.currentTime, bar = Math.floor(step / 4) % tr.chords.length, b = step % 4;
+            if (b === 0) {
+              tr.chords[bar].forEach(function(f) {
+                var o = ac.createOscillator(), g = ac.createGain();
+                o.type = tr.padType || 'sine'; o.frequency.value = f;
+                g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.08, now + 0.12); g.gain.exponentialRampToValueAtTime(0.001, now + beatMs * 0.004);
+                o.connect(g); g.connect(master); o.start(now); o.stop(now + beatMs * 0.0041);
+              });
+            }
+            var ao = ac.createOscillator(), ag = ac.createGain();
+            ao.type = 'triangle'; ao.frequency.value = tr.chords[bar][b % tr.chords[bar].length] * 2;
+            ag.gain.setValueAtTime(0.001, now); ag.gain.linearRampToValueAtTime(0.06, now + 0.02); ag.gain.exponentialRampToValueAtTime(0.001, now + beatMs * 0.0009);
+            ao.connect(ag); ag.connect(master); ao.start(now); ao.stop(now + beatMs * 0.001);
+            step++;
+          }, beatMs);
+          audioStop = function() { clearInterval(timer); ac.close().catch(function(){}); };
+          if (!forExport) musicBtn.textContent = 'Mute Music';
+          return dest.stream;
+        } catch (e) { return null; }
+      }
+      musicBtn.addEventListener('click', function() { if (audioStop) stopAudio(); else startAudio(false); });
+      musicSelect.addEventListener('change', function() { if (audioStop) startAudio(false); });
 
       function totalDur() {
         return Math.max(1, PROJECT.scenes.reduce(function(a, s) { return a + Math.max(1, s.durationSec || 3); }, 0));
       }
-      function easeOutCubic(x) { x = Math.max(0, Math.min(1, x)); return 1 - Math.pow(1 - x, 3); }
+      function ease(x) { x = Math.max(0, Math.min(1, x)); return 1 - Math.pow(1 - x, 3); }
       function wrap(text, maxW, maxL) {
         var words = String(text || '').split(/\\s+/).filter(Boolean), lines = [], cur = '';
         for (var i = 0; i < words.length; i++) {
@@ -1118,136 +1720,71 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
         }
         return { i: 0, s: PROJECT.scenes[0], p: 0, tot: tot };
       }
-      function drawGear(cx, cy, r, teeth, ang, stroke, fill) {
-        ctx.save(); ctx.translate(cx, cy); ctx.rotate(ang); ctx.beginPath();
-        var ir = r * 0.78, step = Math.PI * 2 / teeth;
-        for (var i = 0; i < teeth; i++) {
-          var a = i * step;
-          if (i === 0) ctx.moveTo(Math.cos(a) * ir, Math.sin(a) * ir);
-          else ctx.lineTo(Math.cos(a) * ir, Math.sin(a) * ir);
-          ctx.lineTo(Math.cos(a + step * 0.25) * r, Math.sin(a + step * 0.25) * r);
-          ctx.lineTo(Math.cos(a + step * 0.5) * r, Math.sin(a + step * 0.5) * r);
-          ctx.lineTo(Math.cos(a + step * 0.75) * ir, Math.sin(a + step * 0.75) * ir);
-        }
-        ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = stroke; ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fill(); ctx.stroke();
-        ctx.restore();
-      }
       function draw(t) {
-        var W = canvas.width, H = canvas.height, pos = resolvePos(t);
+        var W = canvas.width, H = canvas.height, pos = resolvePos(t), minD = Math.min(W, H), padX = Math.round(W * 0.07);
         var th = THEMES[PROJECT.styleId] || THEMES.cosmic;
-        var bg = ctx.createLinearGradient(0, 0, W, H);
-        bg.addColorStop(0, th.bgStart); bg.addColorStop(1, th.bgEnd);
+        var bg = ctx.createLinearGradient(0, 0, W, H); bg.addColorStop(0, th.bgStart); bg.addColorStop(1, th.bgEnd);
         ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
 
-        // Ambient light beam & drifting grid
-        var bx = ((t * 150) % (W + 400)) - 200;
-        var bGrad = ctx.createLinearGradient(bx - 160, 0, bx + 160, H);
-        bGrad.addColorStop(0, 'rgba(255,255,255,0)'); bGrad.addColorStop(0.5, th.primary + '1a'); bGrad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = bGrad; ctx.fillRect(0, 0, W, H);
-
         ctx.strokeStyle = th.gridColor; ctx.lineWidth = 1;
-        var st = 52, dx = (t * 24) % st, dy = (t * 12) % st;
+        var st = 52, dx = (t * 22) % st;
         for (var x = -st; x < W + st; x += st) { ctx.beginPath(); ctx.moveTo(x + dx, 0); ctx.lineTo(x + dx, H); ctx.stroke(); }
-        for (var y = -st; y < H + st; y += st) { ctx.beginPath(); ctx.moveTo(0, y + dy); ctx.lineTo(W, y + dy); ctx.stroke(); }
 
-        for (var p = 0; p < 24; p++) {
-          var px = ((p * 173 + t * (26 + (p % 5) * 9)) % (W + 40)) - 20;
-          var py = ((p * 97 + Math.sin(t * 1.4 + p) * 28 + H) % H);
-          ctx.globalAlpha = 0.25 + (p % 3) * 0.14;
-          ctx.fillStyle = p % 3 === 0 ? th.accent : th.primary;
-          ctx.beginPath(); ctx.arc(px, py, 2 + (p % 3), 0, Math.PI * 2); ctx.fill();
-        }
-        ctx.globalAlpha = 1;
-
-        var enter = easeOutCubic(Math.min(1, pos.p / 0.16));
-        var exit = easeOutCubic(Math.min(1, (1 - pos.p) / 0.11));
-        var op = Math.min(enter, exit);
-        var cx = W * 0.73, cy = H * 0.5, R = 210;
-
-        ctx.save(); ctx.globalAlpha = Math.max(0.2, op);
-        if (pos.s.motif === 'grid') {
-          drawGear(cx - 46, cy + 16, 118, 12, t * 0.9, th.primary, th.primary + '26');
-          drawGear(cx + 124, cy - 38, 78, 8, -t * 1.35, th.accent, th.accent + '2a');
-          drawGear(cx + 40, cy + 132, 58, 7, -t * 1.55, th.secondary, th.secondary + '26');
-        } else if (pos.s.motif === 'wave') {
-          for (var w = 0; w < 5; w++) {
-            ctx.beginPath(); ctx.strokeStyle = w === 0 ? th.primary : w === 1 ? th.secondary : th.accent;
-            ctx.lineWidth = w === 0 ? 4 : 2; ctx.globalAlpha = 0.9 - w * 0.14;
-            for (var wx = 0; wx <= W * 0.92; wx += 12) {
-              var n = wx / (W * 0.92), env = Math.sin(n * Math.PI);
-              var wy = H * 0.54 + Math.sin(n * 9 + t * (3.2 + w * 0.4) + w) * 90 * env + (w - 2) * 18;
-              if (wx === 0) ctx.moveTo(W * 0.04 + wx, wy); else ctx.lineTo(W * 0.04 + wx, wy);
-            }
-            ctx.stroke();
-          }
-        } else if (pos.s.motif === 'bars') {
-          for (var b = 0; b < 8; b++) {
-            var bh = 40 + (Math.sin(b * 1.7) * 0.5 + 0.5) * 170 * (0.85 + Math.sin(t * 2.8 + b) * 0.18) * enter;
-            var bx2 = cx - 180 + b * 46;
-            ctx.fillStyle = b === 6 ? th.accent : th.primary;
-            ctx.beginPath(); ctx.roundRect(bx2, cy + 140 - bh, 34, bh, 6); ctx.fill();
-          }
-        } else if (pos.s.motif === 'burst') {
-          for (var r = 0; r < 24; r++) {
-            var a = (r / 24) * Math.PI * 2 + t * 0.6;
-            var out = R * (0.65 + Math.sin(t * 3 + r * 1.9) * 0.28);
-            ctx.beginPath(); ctx.strokeStyle = r % 3 === 0 ? th.accent : th.primary; ctx.lineWidth = 3;
-            ctx.moveTo(cx + Math.cos(a) * 40, cy + Math.sin(a) * 40);
-            ctx.lineTo(cx + Math.cos(a) * out, cy + Math.sin(a) * out); ctx.stroke();
-          }
-        } else {
-          for (var ring = 1; ring <= 4; ring++) {
-            var rr = ring * 52;
-            ctx.beginPath(); ctx.strokeStyle = ring % 2 === 0 ? th.primary + '77' : th.secondary + '55';
-            ctx.lineWidth = 2; ctx.ellipse(cx, cy, rr, rr * 0.56, 0.25 * ring, 0, Math.PI * 2); ctx.stroke();
-            var ang = t * (1.4 / Math.sqrt(ring)) + ring;
-            ctx.beginPath(); ctx.fillStyle = ring === 2 ? th.accent : th.primary;
-            ctx.arc(cx + Math.cos(ang) * rr, cy + Math.sin(ang) * rr * 0.56, 7, 0, Math.PI * 2); ctx.fill();
-          }
-        }
-        ctx.restore();
-
-        // Typography
+        var enter = ease(Math.min(1, pos.p / 0.16)), exit = ease(Math.min(1, (1 - pos.p) / 0.1)), op = Math.min(enter, exit);
+        var lay = pos.s.layout || 'hero_split';
         ctx.save(); ctx.globalAlpha = op;
-        var padX = 96;
-        ctx.fillStyle = th.primary; ctx.font = '700 18px ui-monospace, monospace'; ctx.textBaseline = 'top';
-        ctx.fillText(String(pos.s.kicker || '').toUpperCase(), padX, 240);
-        ctx.fillStyle = th.accent; ctx.fillRect(padX, 270, 96 * enter, 4);
-        ctx.fillStyle = th.text; ctx.font = '800 54px -apple-system, sans-serif';
-        var lines = wrap(pos.s.title, 620, 3), yy = 294;
-        lines.forEach(function(ln) { ctx.fillText(ln, padX, yy); yy += 62; });
-        ctx.fillStyle = th.muted; ctx.font = '500 22px -apple-system, sans-serif';
-        wrap(pos.s.subtitle, 600, 3).forEach(function(ln) { ctx.fillText(ln, padX, yy + 10); yy += 32; });
+        if (lay === 'stat_spotlight' && pos.s.statValue) {
+          ctx.fillStyle = th.primary; ctx.font = '700 18px monospace'; ctx.fillText(String(pos.s.kicker || '').toUpperCase(), padX, H * 0.25);
+          ctx.fillStyle = th.accent; ctx.font = '900 ' + Math.round(minD * 0.16) + 'px sans-serif'; ctx.fillText(pos.s.statValue, padX, H * 0.34);
+          ctx.fillStyle = th.text; ctx.font = '700 26px sans-serif';
+          wrap(pos.s.statLabel || pos.s.title, W * 0.72, 2).forEach(function(ln, idx) { ctx.fillText(ln, padX, H * 0.56 + idx * 34); });
+        } else if ((lay === 'fact_cards' || lay === 'timeline_steps') && pos.s.bulletFacts) {
+          ctx.fillStyle = th.primary; ctx.font = '700 18px monospace'; ctx.fillText(String(pos.s.kicker || '').toUpperCase(), padX, H * 0.14);
+          ctx.fillStyle = th.text; ctx.font = '800 38px sans-serif'; ctx.fillText(pos.s.title, padX, H * 0.2);
+          var facts = pos.s.bulletFacts.slice(0, 4), cw = (W - padX * 2 - 20) / 2, ch = H * 0.21;
+          facts.forEach(function(f, idx) {
+            var cx = padX + (idx % 2) * (cw + 20), cy = H * 0.32 + Math.floor(idx / 2) * (ch + 18);
+            ctx.fillStyle = 'rgba(15,23,42,0.52)'; ctx.strokeStyle = th.primary + '55'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.roundRect(cx, cy, cw, ch, 12); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = th.accent; ctx.font = '800 20px monospace'; ctx.fillText('0' + (idx + 1), cx + 16, cy + 28);
+            ctx.fillStyle = th.text; ctx.font = '600 19px sans-serif';
+            wrap(f, cw - 32, 2).forEach(function(ln, li) { ctx.fillText(ln, cx + 16, cy + 60 + li * 26); });
+          });
+        } else {
+          ctx.fillStyle = th.primary; ctx.font = '700 18px monospace'; ctx.fillText(String(pos.s.kicker || '').toUpperCase(), padX, H * 0.3);
+          ctx.fillStyle = th.accent; ctx.fillRect(padX, H * 0.35, 96 * enter, 4);
+          ctx.fillStyle = th.text; ctx.font = '800 ' + Math.round(minD * 0.07) + 'px sans-serif';
+          var yy = H * 0.4; wrap(pos.s.title, W * 0.56, 3).forEach(function(ln) { ctx.fillText(ln, padX, yy); yy += minD * 0.08; });
+          ctx.fillStyle = th.muted; ctx.font = '500 22px sans-serif';
+          wrap(pos.s.subtitle, W * 0.56, 3).forEach(function(ln) { ctx.fillText(ln, padX, yy + 12); yy += 30; });
+          var rx = W * 0.78, ry = H * 0.5, rr = minD * 0.22;
+          for (var ring = 1; ring <= 3; ring++) {
+            ctx.beginPath(); ctx.strokeStyle = ring === 2 ? th.accent : th.primary; ctx.lineWidth = 2;
+            ctx.ellipse(rx, ry, ring * rr * 0.36, ring * rr * 0.2, 0.25 * ring + t * 0.3, 0, Math.PI * 2); ctx.stroke();
+          }
+        }
         ctx.restore();
 
-        // Segmented chapter rail
-        var railW = W - 192, sx = 96;
+        var railW = W - padX * 2, sx = padX;
         PROJECT.scenes.forEach(function(sc, idx) {
           var sw = Math.max(12, ((sc.durationSec || 3) / pos.tot) * railW - 6);
-          ctx.fillStyle = th.text + '26'; ctx.fillRect(sx, H - 44, sw, 5);
+          ctx.fillStyle = th.text + '26'; ctx.fillRect(sx, H - 36, sw, 5);
           var fr = idx < pos.i ? 1 : idx === pos.i ? pos.p : 0;
-          if (fr > 0) { ctx.fillStyle = idx === pos.i ? th.accent : th.primary; ctx.fillRect(sx, H - 44, sw * fr, 5); }
+          if (fr > 0) { ctx.fillStyle = idx === pos.i ? th.accent : th.primary; ctx.fillRect(sx, H - 36, sw * fr, 5); }
           sx += sw + 6;
         });
-
-        scrubber.max = String(pos.tot);
-        scrubber.value = String(t.toFixed(2));
+        scrubber.max = String(pos.tot); scrubber.value = String(t.toFixed(2));
         timeReadout.textContent = t.toFixed(1) + 's / ' + pos.tot.toFixed(1) + 's · ' + (playing ? 'LIVE LOOP' : 'PAUSED');
-        Array.prototype.forEach.call(sceneStrip.children, function(btn, idx) {
-          btn.classList.toggle('active', idx === pos.i);
-        });
+        Array.prototype.forEach.call(sceneStrip.children, function(btn, idx) { btn.classList.toggle('active', idx === pos.i); });
       }
 
       var curStart = 0;
       PROJECT.scenes.forEach(function(sc, idx) {
-        var b = document.createElement('button');
-        b.type = 'button'; b.className = 'scene-btn';
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'scene-btn';
         var jump = curStart;
         b.innerHTML = '<strong>' + String(idx + 1).padStart(2, '0') + '</strong> · ' + String(sc.title || '').slice(0, 22);
         b.addEventListener('click', function() { time = jump + 0.1; draw(time); });
-        sceneStrip.appendChild(b);
-        curStart += Math.max(1, sc.durationSec || 3);
+        sceneStrip.appendChild(b); curStart += Math.max(1, sc.durationSec || 3);
       });
 
       var playing = true, exporting = false, time = 0.2, last = null, rafId = null;
@@ -1262,59 +1799,51 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
         if (last === null) { last = now; draw(time); }
         var elapsedMs = now - last;
         if (elapsedMs >= 32) {
-          var dt = Math.min(0.1, elapsedMs / 1000); last = now;
-          time += dt;
+          last = now; time += Math.min(0.1, elapsedMs / 1000);
           if (time >= totalDur()) time = 0;
           draw(time);
         }
         rafId = requestAnimationFrame(loop);
       }
-      function startLoop() {
-        if (rafId !== null) return;
-        last = null;
-        rafId = requestAnimationFrame(loop);
-      }
+      function startLoop() { if (rafId !== null) return; last = null; rafId = requestAnimationFrame(loop); }
       playBtn.addEventListener('click', function() {
-        playing = !playing;
-        playBtn.textContent = playing ? 'Pause' : 'Play';
-        updateDot();
-        if (playing) startLoop();
-        else { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } draw(time); }
+        playing = !playing; playBtn.textContent = playing ? 'Pause' : 'Play'; updateDot();
+        if (playing) startLoop(); else { if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; } draw(time); }
       });
-      restartBtn.addEventListener('click', function() {
-        time = 0; playing = true; playBtn.textContent = 'Pause'; updateDot(); startLoop();
-      });
+      restartBtn.addEventListener('click', function() { time = 0; playing = true; playBtn.textContent = 'Pause'; updateDot(); startLoop(); });
       scrubber.addEventListener('input', function() {
         playing = false; playBtn.textContent = 'Play'; updateDot();
         if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
         time = Number(scrubber.value); draw(time);
       });
-      updateDot();
-      startLoop();
+      updateDot(); startLoop();
 
       exportBtn.addEventListener('click', function() {
         if (exporting || typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
-          exportStatus.textContent = 'WebM export requires Chrome, Edge, or Firefox.';
+          exportStatus.textContent = 'Open in Video Studio for full HD MP4 & GIF exports.';
           return;
         }
         exporting = true; playing = false; exportBtn.disabled = true;
-        var stream = canvas.captureStream(30), chunks = [];
-        var rec = new MediaRecorder(stream, { mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm' });
+        var aStream = startAudio(true);
+        var vStream = canvas.captureStream(30);
+        var tracks = vStream.getVideoTracks().concat(aStream ? aStream.getAudioTracks() : []);
+        var stream = new MediaStream(tracks);
+        var mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm'].find(function(m) { return MediaRecorder.isTypeSupported(m); }) || 'video/webm';
+        var ext = mime.indexOf('mp4') !== -1 ? 'mp4' : 'webm';
+        var rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4000000 }), chunks = [];
         rec.ondataavailable = function(e) { if (e.data && e.data.size) chunks.push(e.data); };
         rec.onstop = function() {
-          var blob = new Blob(chunks, { type: 'video/webm' });
-          var url = URL.createObjectURL(blob);
-          var a = document.createElement('a'); a.href = url; a.download = 'kestrel-animated-video.webm'; a.click();
+          stopAudio(); vStream.getTracks().forEach(function(t) { t.stop(); });
+          var blob = new Blob(chunks, { type: mime }), url = URL.createObjectURL(blob);
+          var a = document.createElement('a'); a.href = url; a.download = 'kestrel-video.' + ext; a.click();
           setTimeout(function() { URL.revokeObjectURL(url); }, 4000);
-          exportStatus.textContent = 'Downloaded ' + (blob.size / 1048576).toFixed(2) + ' MB WebM video!';
+          exportStatus.textContent = 'Downloaded ' + (blob.size / 1048576).toFixed(2) + ' MB .' + ext.toUpperCase() + ' video!';
           exporting = false; playing = true; exportBtn.disabled = false; updateDot(); startLoop();
         };
-        var tot = totalDur(), start = performance.now();
-        draw(0); rec.start(100);
+        var tot = totalDur(), start = performance.now(); draw(0); rec.start(120);
         function step() {
-          var e = (performance.now() - start) / 1000;
-          time = Math.min(tot, e); draw(time);
-          exportStatus.textContent = 'Rendering ' + Math.round((time / tot) * 100) + '%...';
+          var e = (performance.now() - start) / 1000; time = Math.min(tot, e); draw(time);
+          exportStatus.textContent = 'Rendering .' + ext.toUpperCase() + ' ' + Math.round((time / tot) * 100) + '%...';
           if (e >= tot) rec.stop(); else requestAnimationFrame(step);
         }
         requestAnimationFrame(step);
@@ -1324,4 +1853,3 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
 </body>
 </html>`;
 }
-

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Film,
+  ImagePlay,
+  Music,
   Pause,
   Play,
   Plus,
@@ -15,15 +17,30 @@ import {
   ANIMATION_THEMES,
   ASPECT_RATIO_DIMENSIONS,
   buildDeterministicStoryboard,
+  getExportDimensions,
   getTotalDurationSec,
   renderAnimationFrame,
   type AnimationAspectRatio,
   type AnimationProject,
+  type AnimationResolution,
   type AnimationScene,
+  type AnimationSceneLayout,
   type AnimationStyleId,
   type AnimationTransitionType,
   type AnimationVisualMotif,
 } from '../utils/animationStudio';
+import {
+  exportAnimationGif,
+  exportAnimationViaRecorder,
+  triggerBlobDownload,
+  type ExportFormat,
+} from '../utils/videoExporter';
+import {
+  MUSIC_TRACKS,
+  startMusicSession,
+  type MusicSession,
+  type MusicTrackId,
+} from '../utils/videoMusic';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
 
 interface VideoStudioViewProps {
@@ -33,17 +50,28 @@ interface VideoStudioViewProps {
 const EXAMPLE_PROMPTS = [
   'How a CMMS automates factory preventive maintenance and reduces downtime',
   'How black holes warp space, light, and time across the universe',
-  'Inside Kestrel multi-agent AI orchestration and RAG memory',
+  'Inside multi-agent AI orchestration and grounded RAG memory',
+  'How compound growth and the Rule of 72 build long-term wealth',
+  'How human DNA, sleep, and exercise drive cellular health',
   'अंतरिक्ष में तारों का जन्म और सौरमंडल की कहानी',
 ];
 
 const MOTIF_OPTIONS: Array<{ id: AnimationVisualMotif; label: string }> = [
   { id: 'orbit', label: 'Orbital Rings' },
-  { id: 'grid', label: 'Tech Grid' },
-  { id: 'wave', label: 'Signal Wave' },
-  { id: 'bars', label: 'Data Bars' },
-  { id: 'particles', label: 'Constellation' },
+  { id: 'grid', label: 'Mechanical Gears' },
+  { id: 'wave', label: 'Signal Waves' },
+  { id: 'bars', label: 'Animated Bars' },
+  { id: 'particles', label: 'Neural Network' },
   { id: 'burst', label: 'Radial Burst' },
+  { id: 'helix', label: 'DNA Helix' },
+];
+
+const LAYOUT_OPTIONS: Array<{ id: AnimationSceneLayout; label: string }> = [
+  { id: 'hero_split', label: 'Hero Split' },
+  { id: 'stat_spotlight', label: 'Stat Spotlight' },
+  { id: 'fact_cards', label: '4 Fact Cards' },
+  { id: 'timeline_steps', label: 'Timeline Steps' },
+  { id: 'quote_focus', label: 'Quote / Takeaway' },
 ];
 
 const TRANSITION_OPTIONS: Array<{ id: AnimationTransitionType; label: string }> = [
@@ -52,49 +80,15 @@ const TRANSITION_OPTIONS: Array<{ id: AnimationTransitionType; label: string }> 
   { id: 'zoom', label: 'Zoom' },
 ];
 
-function createAmbientAudioStream(durationSec: number): {
-  stream: MediaStream;
-  cleanup: () => void;
-} | null {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    const ctx = new AudioCtx();
-    const dest = ctx.createMediaStreamDestination();
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.001, ctx.currentTime);
-    master.gain.exponentialRampToValueAtTime(0.11, ctx.currentTime + 0.6);
-    master.gain.setValueAtTime(0.11, ctx.currentTime + Math.max(0.8, durationSec - 0.8));
-    master.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationSec);
-    master.connect(dest);
-
-    const freqs = [174.61, 220, 261.63, 329.63];
-    const oscs = freqs.map((f, idx) => {
-      const osc = ctx.createOscillator();
-      osc.type = idx % 2 === 0 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(f, ctx.currentTime);
-      const g = ctx.createGain();
-      g.gain.value = idx === 0 ? 0.45 : 0.2;
-      osc.connect(g);
-      g.connect(master);
-      osc.start();
-      return osc;
-    });
-
-    return {
-      stream: dest.stream,
-      cleanup: () => {
-        try {
-          oscs.forEach((o) => o.stop());
-          void ctx.close();
-        } catch {
-          // ignore close errors
-        }
-      },
-    };
-  } catch {
-    return null;
-  }
+interface ExportArtifact {
+  url: string;
+  ext: 'mp4' | 'gif' | 'webm';
+  sizeMb: string;
+  width: number;
+  height: number;
+  durationSec: number;
+  blob: Blob;
+  note?: string;
 }
 
 export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
@@ -103,16 +97,19 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
     buildDeterministicStoryboard(EXAMPLE_PROMPTS[0], {
       styleId: 'blueprint',
       aspectRatio: '16:9',
+      resolution: '720p',
+      musicTrackId: 'corporate',
       sceneCount: 4,
     }),
   );
   const [selectedSceneId, setSelectedSceneId] = useState<string>('scene-1');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
+  const [musicPreviewActive, setMusicPreviewActive] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0.4);
-  const [isExporting, setIsExporting] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
-  const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [exportedArtifact, setExportedArtifact] = useState<ExportArtifact | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
@@ -121,16 +118,82 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   const lastFrameTsRef = useRef<number | null>(null);
   const lastUiSyncRef = useRef<number>(0);
   const timeRef = useRef<number>(currentTimeSec);
+  const musicSessionRef = useRef<MusicSession | null>(null);
   const projectRef = useRef<AnimationProject>(project);
   projectRef.current = project;
+
+  const resolution: AnimationResolution = project.resolution || '720p';
+  const musicTrackId: MusicTrackId = project.musicTrackId || 'ambient';
+  const musicVolume = project.musicVolume ?? 0.55;
 
   const totalDurationSec = useMemo(
     () => getTotalDurationSec(project.scenes),
     [project.scenes],
   );
-  const dims = ASPECT_RATIO_DIMENSIONS[project.aspectRatio];
+  const stageDims = ASPECT_RATIO_DIMENSIONS[project.aspectRatio];
+  const exportDims = getExportDimensions(project.aspectRatio, resolution);
   const selectedScene =
     project.scenes.find((s) => s.id === selectedSceneId) ?? project.scenes[0];
+
+  const stopPreviewMusic = useCallback(() => {
+    if (musicSessionRef.current) {
+      musicSessionRef.current.stop();
+      musicSessionRef.current = null;
+    }
+    setMusicPreviewActive(false);
+  }, []);
+
+  const togglePreviewMusic = useCallback(() => {
+    if (musicSessionRef.current) {
+      stopPreviewMusic();
+      return;
+    }
+    if (musicTrackId === 'off') {
+      setErrorNotice('Select a music track first to preview audio.');
+      return;
+    }
+    setErrorNotice(null);
+    const sess = startMusicSession(musicTrackId, {
+      volume: musicVolume,
+      connectSpeakers: true,
+    });
+    if (sess) {
+      musicSessionRef.current = sess;
+      setMusicPreviewActive(true);
+    } else {
+      setErrorNotice('Audio playback requires user interaction or Web Audio support.');
+    }
+  }, [musicTrackId, musicVolume, stopPreviewMusic]);
+
+  useEffect(() => {
+    if (musicSessionRef.current) {
+      musicSessionRef.current.setVolume(musicVolume);
+    }
+  }, [musicVolume]);
+
+  useEffect(() => {
+    // Restart music live if track changes while previewing
+    if (musicPreviewActive) {
+      stopPreviewMusic();
+      if (musicTrackId !== 'off') {
+        const sess = startMusicSession(musicTrackId, {
+          volume: musicVolume,
+          connectSpeakers: true,
+        });
+        if (sess) {
+          musicSessionRef.current = sess;
+          setMusicPreviewActive(true);
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [musicTrackId]);
+
+  useEffect(() => {
+    return () => {
+      musicSessionRef.current?.stop();
+    };
+  }, []);
 
   const drawAtTime = useCallback((t: number) => {
     const canvas = canvasRef.current;
@@ -147,14 +210,12 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   }, []);
 
   useEffect(() => {
-    if (!isPlaying) {
-      timeRef.current = currentTimeSec;
-    }
+    if (!isPlaying) timeRef.current = currentTimeSec;
     drawAtTime(timeRef.current);
   }, [currentTimeSec, project, isPlaying, drawAtTime]);
 
   useEffect(() => {
-    if (!isPlaying || isExporting) {
+    if (!isPlaying || exportingFormat) {
       if (playRafRef.current) cancelAnimationFrame(playRafRef.current);
       playRafRef.current = null;
       lastFrameTsRef.current = null;
@@ -169,9 +230,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
         lastFrameTsRef.current = now;
         const total = getTotalDurationSec(projectRef.current.scenes);
         let next = timeRef.current + dt;
-        if (next >= total) {
-          next = 0;
-        }
+        if (next >= total) next = 0;
         timeRef.current = next;
         drawAtTime(next);
         if (now - lastUiSyncRef.current >= 200) {
@@ -188,18 +247,18 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
       playRafRef.current = null;
       lastFrameTsRef.current = null;
     };
-  }, [isPlaying, isExporting, drawAtTime]);
+  }, [isPlaying, exportingFormat, drawAtTime]);
 
   useEffect(() => {
     return () => {
-      if (exportedVideoUrl) URL.revokeObjectURL(exportedVideoUrl);
+      if (exportedArtifact?.url) URL.revokeObjectURL(exportedArtifact.url);
     };
-  }, [exportedVideoUrl]);
+  }, [exportedArtifact]);
 
-  const handleGenerateStoryboard = async () => {
-    const clean = prompt.trim();
+  const handleGenerateStoryboard = async (overridePrompt?: string) => {
+    const clean = (overridePrompt ?? prompt).trim();
     if (!clean) {
-      setErrorNotice('Enter a topic or script prompt to generate an animated storyboard.');
+      setErrorNotice('Enter any topic or script prompt to generate an animated video.');
       return;
     }
     setErrorNotice(null);
@@ -214,8 +273,8 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: clean,
-            styleId: project.styleId,
             aspectRatio: project.aspectRatio,
+            resolution,
           }),
         });
         if (res.ok) {
@@ -226,46 +285,99 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
           if (data.project?.scenes?.length) {
             setProject({
               ...data.project,
-              audioEnabled: project.audioEnabled,
+              resolution,
+              musicVolume,
             });
             setSelectedSceneId(data.project.scenes[0].id);
-            timeRef.current = 0.2;
-            setCurrentTimeSec(0.2);
+            timeRef.current = 0.25;
+            setCurrentTimeSec(0.25);
             setIsPlaying(true);
             setStatusNotice(
-              data.mode === 'ai'
-                ? `Generated ${data.project.scenes.length} AI-directed animated scenes — playing live now.`
-                : `Generated ${data.project.scenes.length} animated scenes — playing live now.`,
+              `Generated ${data.project.scenes.length} multi-layout scenes (${data.mode === 'ai' ? 'AI-directed' : 'Kestrel Knowledge Director'}) with ${MUSIC_TRACKS[data.project.musicTrackId || 'ambient'].name} music.`,
             );
             return;
           }
         }
       }
-      const fallback = buildDeterministicStoryboard(clean, {
-        styleId: project.styleId,
+      const next = buildDeterministicStoryboard(clean, {
         aspectRatio: project.aspectRatio,
+        resolution,
         sceneCount: 4,
       });
-      setProject({ ...fallback, audioEnabled: project.audioEnabled });
-      setSelectedSceneId(fallback.scenes[0].id);
-      timeRef.current = 0.2;
-      setCurrentTimeSec(0.2);
+      setProject({ ...next, musicVolume });
+      setSelectedSceneId(next.scenes[0].id);
+      timeRef.current = 0.25;
+      setCurrentTimeSec(0.25);
       setIsPlaying(true);
-      setStatusNotice(`Generated ${fallback.scenes.length} animated scenes — playing live now.`);
+      setStatusNotice(
+        `Generated ${next.scenes.length} multi-layout scenes (${next.category}) with ${ANIMATION_THEMES[next.styleId].name} theme & ${MUSIC_TRACKS[next.musicTrackId || 'ambient'].name} music.`,
+      );
     } catch {
-      const fallback = buildDeterministicStoryboard(clean, {
-        styleId: project.styleId,
+      const next = buildDeterministicStoryboard(clean, {
         aspectRatio: project.aspectRatio,
+        resolution,
         sceneCount: 4,
       });
-      setProject({ ...fallback, audioEnabled: project.audioEnabled });
-      setSelectedSceneId(fallback.scenes[0].id);
-      timeRef.current = 0.2;
-      setCurrentTimeSec(0.2);
+      setProject({ ...next, musicVolume });
+      setSelectedSceneId(next.scenes[0].id);
+      timeRef.current = 0.25;
+      setCurrentTimeSec(0.25);
       setIsPlaying(true);
-      setStatusNotice(`Generated ${fallback.scenes.length} animated scenes — playing live now.`);
+      setStatusNotice(`Generated ${next.scenes.length} multi-layout animated scenes.`);
     } finally {
       setIsGenerating(false);
+    }
+  };
+
+  const handleExport = async (format: ExportFormat) => {
+    setErrorNotice(null);
+    setStatusNotice(null);
+    stopPreviewMusic();
+    setIsPlaying(false);
+    setExportingFormat(format);
+    setExportProgress(0);
+
+    try {
+      const res =
+        format === 'gif'
+          ? await exportAnimationGif(project, (pct, t) => {
+              setExportProgress(pct);
+              timeRef.current = t;
+              setCurrentTimeSec(t);
+            })
+          : await exportAnimationViaRecorder(project, format, resolution, (pct, t) => {
+              setExportProgress(pct);
+              timeRef.current = t;
+              setCurrentTimeSec(t);
+            });
+
+      if (exportedArtifact?.url) URL.revokeObjectURL(exportedArtifact.url);
+      const url = URL.createObjectURL(res.blob);
+      const sizeMb = (res.blob.size / (1024 * 1024)).toFixed(2);
+      setExportedArtifact({
+        url,
+        ext: res.ext,
+        sizeMb,
+        width: res.width,
+        height: res.height,
+        durationSec: res.durationSec,
+        blob: res.blob,
+        note: res.note,
+      });
+      // Instant download!
+      triggerBlobDownload(res.blob, project.title, res.ext);
+      setExportProgress(100);
+      setStatusNotice(
+        `Downloaded ${res.ext.toUpperCase()} (${sizeMb} MB · ${res.width}×${res.height} · ${res.durationSec.toFixed(1)}s).${res.note ? ` ${res.note}` : ''}`,
+      );
+    } catch (err) {
+      setErrorNotice(
+        err instanceof Error
+          ? err.message
+          : `Unable to export ${format.toUpperCase()} in this browser.`,
+      );
+    } finally {
+      setExportingFormat(null);
     }
   };
 
@@ -278,14 +390,19 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
 
   const handleAddScene = () => {
     const newId = `scene-${Date.now().toString(36)}`;
+    const layouts: AnimationSceneLayout[] = ['fact_cards', 'stat_spotlight', 'timeline_steps', 'quote_focus', 'hero_split'];
     const newScene: AnimationScene = {
       id: newId,
       kicker: `Chapter ${String(project.scenes.length + 1).padStart(2, '0')}`,
       title: 'New Key Insight',
-      subtitle: 'Describe what happens next in your animated video.',
-      durationSec: 3.5,
-      motif: 'particles',
+      subtitle: 'Add rich factual context for this animated chapter.',
+      durationSec: 4,
+      motif: 'helix',
+      layout: layouts[project.scenes.length % layouts.length],
       transition: 'slide',
+      statValue: '99%',
+      statLabel: 'Key benchmark metric',
+      bulletFacts: ['First core fact', 'Second supporting insight', 'Third practical step', 'Fourth outcome'],
     };
     setProject((prev) => ({ ...prev, scenes: [...prev.scenes, newScene] }));
     setSelectedSceneId(newId);
@@ -302,141 +419,61 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
     });
   };
 
-  const handleExportVideo = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    if (typeof MediaRecorder === 'undefined' || !canvas.captureStream) {
-      setErrorNotice('Your browser does not support direct WebM canvas recording. Try Chrome, Edge, or Firefox.');
-      return;
-    }
-
-    setErrorNotice(null);
-    setStatusNotice(null);
-    setIsPlaying(false);
-    setIsExporting(true);
-    setExportProgress(0);
-
-    const total = getTotalDurationSec(project.scenes);
-    const fps = project.fps || 30;
-    const canvasStream = canvas.captureStream(fps);
-    const audioBundle = project.audioEnabled ? createAmbientAudioStream(total) : null;
-    const combinedTracks = [
-      ...canvasStream.getVideoTracks(),
-      ...(audioBundle ? audioBundle.stream.getAudioTracks() : []),
-    ];
-    const stream = new MediaStream(combinedTracks);
-
-    const preferredMime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-      .find((m) => MediaRecorder.isTypeSupported(m));
-
-    const chunks: BlobPart[] = [];
-    let recorder: MediaRecorder;
-    try {
-      recorder = new MediaRecorder(
-        stream,
-        preferredMime ? { mimeType: preferredMime, videoBitsPerSecond: 3_000_000 } : undefined,
-      );
-    } catch {
-      audioBundle?.cleanup();
-      setIsExporting(false);
-      setErrorNotice('Unable to initialize WebM video encoder in this browser.');
-      return;
-    }
-
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-    };
-
-    const donePromise = new Promise<Blob>((resolve) => {
-      recorder.onstop = () => resolve(new Blob(chunks, { type: preferredMime || 'video/webm' }));
-    });
-
-    drawAtTime(0);
-    recorder.start(120);
-
-    const startWall = performance.now();
-    await new Promise<void>((resolve) => {
-      const renderStep = () => {
-        const elapsed = (performance.now() - startWall) / 1000;
-        const clamped = Math.min(total, elapsed);
-        drawAtTime(clamped);
-        setCurrentTimeSec(clamped);
-        setExportProgress(Math.round((clamped / total) * 100));
-        if (elapsed >= total) {
-          resolve();
-        } else {
-          requestAnimationFrame(renderStep);
-        }
-      };
-      requestAnimationFrame(renderStep);
-    });
-
-    recorder.stop();
-    const blob = await donePromise;
-    audioBundle?.cleanup();
-    canvasStream.getTracks().forEach((t) => t.stop());
-
-    if (exportedVideoUrl) URL.revokeObjectURL(exportedVideoUrl);
-    const url = URL.createObjectURL(blob);
-    setExportedVideoUrl(url);
-    setExportProgress(100);
-    setIsExporting(false);
-    setStatusNotice(
-      `Video rendered (${(blob.size / (1024 * 1024)).toFixed(2)} MB WebM, ${total.toFixed(1)}s). Click Download Video below to save it.`,
-    );
-  };
-
-  const handleDownloadExport = () => {
-    if (!exportedVideoUrl) return;
-    const a = document.createElement('a');
-    const slug = project.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-    a.href = exportedVideoUrl;
-    a.download = `${slug || 'kestrel-animation'}.webm`;
-    a.click();
-  };
+  const activeTrack = MUSIC_TRACKS[musicTrackId] || MUSIC_TRACKS.ambient;
+  const activeTheme = ANIMATION_THEMES[project.styleId] || ANIMATION_THEMES.cosmic;
 
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-zinc-50 dark:bg-zinc-950">
-      <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-6">
-        {/* Header */}
-        <div className="flex flex-col gap-3 border-b border-zinc-200 pb-5 sm:flex-row sm:items-end sm:justify-between dark:border-zinc-800">
+      <div className="mx-auto w-full max-w-7xl space-y-5 p-4 sm:p-6">
+        {/* Header + Instant Export Buttons */}
+        <div className="flex flex-col gap-3 border-b border-zinc-200 pb-4 lg:flex-row lg:items-end lg:justify-between dark:border-zinc-800">
           <div className="space-y-1">
             <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
-              Motion Graphics &amp; WebM Export
+              Multi-Style Motion Studio · HD MP4, GIF &amp; WebM
             </p>
             <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
               Animated Video Generator
             </h1>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
-              Turn any English or Hindi prompt into a multi-scene animated video, customize timing &amp; visuals, and export HD WebM directly in your browser.
+              Generate rich, multi-layout explainer videos on any topic with built-in background music and instant MP4, GIF, or WebM downloads.
             </p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isExporting}
-              onClick={() =>
-                setProject((prev) => ({ ...prev, audioEnabled: !prev.audioEnabled }))
-              }
-              aria-label={project.audioEnabled ? 'Mute ambient audio' : 'Enable ambient audio'}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+              disabled={!!exportingFormat}
+              onClick={() => void handleExport('mp4')}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50"
             >
-              {project.audioEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
-              <span>{project.audioEnabled ? 'Ambient Audio On' : 'Audio Muted'}</span>
+              <Film className="h-3.5 w-3.5" />
+              <span>
+                {exportingFormat === 'mp4' ? `MP4 ${exportProgress}%` : `Export HD MP4`}
+              </span>
             </button>
 
             <button
               type="button"
-              disabled={isExporting}
-              onClick={handleExportVideo}
-              className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50"
+              disabled={!!exportingFormat}
+              onClick={() => void handleExport('gif')}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-3.5 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:hover:bg-zinc-800"
             >
-              <Film className="h-3.5 w-3.5" />
-              <span>{isExporting ? `Rendering ${exportProgress}%` : 'Export WebM Video'}</span>
+              <ImagePlay className="h-3.5 w-3.5" />
+              <span>
+                {exportingFormat === 'gif' ? `GIF ${exportProgress}%` : 'Export GIF'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!!exportingFormat}
+              onClick={() => void handleExport('webm')}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                {exportingFormat === 'webm' ? `WebM ${exportProgress}%` : 'WebM'}
+              </span>
             </button>
           </div>
         </div>
@@ -447,7 +484,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
             htmlFor="video-prompt"
             className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200"
           >
-            Describe the animated video you want to create
+            Enter any topic (English or Hindi) — science, coding, history, finance, health, CMMS &amp; more
           </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
@@ -458,30 +495,33 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !isGenerating) void handleGenerateStoryboard();
               }}
-              placeholder="e.g. Explain how preventive maintenance in CMMS reduces downtime"
+              placeholder="e.g. How solar panels convert sunlight into electricity"
               className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-600 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
             <button
               type="button"
-              disabled={isGenerating || isExporting}
+              disabled={isGenerating || !!exportingFormat}
               onClick={() => void handleGenerateStoryboard()}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
             >
               <Sparkles className="h-4 w-4" />
-              <span>{isGenerating ? 'Directing…' : 'Generate Storyboard'}</span>
+              <span>{isGenerating ? 'Directing…' : 'Generate Video'}</span>
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Try:</span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="font-medium">Topics:</span>
             {EXAMPLE_PROMPTS.map((ex, i) => (
               <button
                 key={i}
                 type="button"
-                onClick={() => setPrompt(ex)}
+                onClick={() => {
+                  setPrompt(ex);
+                  void handleGenerateStoryboard(ex);
+                }}
                 className="text-left underline decoration-zinc-300 underline-offset-2 hover:text-teal-700 dark:decoration-zinc-700 dark:hover:text-teal-400"
               >
-                {ex.slice(0, 34)}…
+                {ex.slice(0, 26)}…
               </button>
             ))}
           </div>
@@ -500,16 +540,16 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
 
         {/* Main Studio Grid */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left 8 cols: Live Canvas Stage & Playback */}
+          {/* Left 8 cols: Live Canvas Stage + Playback + Music + Theme Gallery */}
           <div className="space-y-4 lg:col-span-8">
             <div className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 p-3 dark:border-zinc-800">
               <div className="flex items-center justify-center">
                 <canvas
                   ref={canvasRef}
-                  width={dims.width}
-                  height={dims.height}
+                  width={stageDims.width}
+                  height={stageDims.height}
                   data-testid="video-studio-canvas"
-                  className={`max-h-[460px] w-auto max-w-full rounded-lg shadow-lg ${
+                  className={`max-h-[450px] w-auto max-w-full rounded-lg shadow-lg ${
                     project.aspectRatio === '9:16'
                       ? 'aspect-[9/16]'
                       : project.aspectRatio === '1:1'
@@ -520,48 +560,59 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               </div>
             </div>
 
-            {/* Playback & Scrubber Controls */}
+            {/* Playback, Timeline & Music Controls */}
             <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={isExporting}
+                    disabled={!!exportingFormat}
                     onClick={() => {
-                      if (currentTimeSec >= totalDurationSec - 0.05) {
-                        setCurrentTimeSec(0);
-                      }
+                      if (currentTimeSec >= totalDurationSec - 0.05) setCurrentTimeSec(0);
                       setIsPlaying((p) => !p);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
                   >
                     {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                    <span>{isPlaying ? 'Pause' : 'Play Preview'}</span>
+                    <span>{isPlaying ? 'Pause' : 'Play'}</span>
                   </button>
                   <button
                     type="button"
-                    disabled={isExporting}
+                    disabled={!!exportingFormat}
                     onClick={() => {
-                      setIsPlaying(false);
+                      setIsPlaying(true);
+                      timeRef.current = 0;
                       setCurrentTimeSec(0);
                     }}
-                    aria-label="Restart preview"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>Restart</span>
                   </button>
+                  <button
+                    type="button"
+                    disabled={!!exportingFormat}
+                    onClick={togglePreviewMusic}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      musicPreviewActive
+                        ? 'border-teal-600 bg-teal-50 text-teal-800 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-200'
+                        : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    {musicPreviewActive ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+                    <span>{musicPreviewActive ? 'Music Playing' : 'Preview Music'}</span>
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-2 font-mono text-xs text-zinc-600 tabular-nums dark:text-zinc-400">
+                <div className="flex items-center gap-2 font-mono text-xs tabular-nums text-zinc-600 dark:text-zinc-400">
                   {isPlaying && (
                     <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
                       LIVE
                     </span>
                   )}
                   <span>
-                    {currentTimeSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s · {dims.width}×{dims.height} · {project.fps}fps
+                    {currentTimeSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s · {exportDims.width}×{exportDims.height}
                   </span>
                 </div>
               </div>
@@ -573,7 +624,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                 max={totalDurationSec}
                 step={0.05}
                 value={currentTimeSec}
-                disabled={isExporting}
+                disabled={!!exportingFormat}
                 onChange={(e) => {
                   setIsPlaying(false);
                   setCurrentTimeSec(Number(e.target.value));
@@ -595,18 +646,18 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                       type="button"
                       onClick={() => {
                         setSelectedSceneId(sc.id);
-                        timeRef.current = startSec + 0.25;
-                        setCurrentTimeSec(startSec + 0.25);
+                        timeRef.current = startSec + 0.35;
+                        setCurrentTimeSec(startSec + 0.35);
                         setIsPlaying(true);
                       }}
-                      className={`flex-1 min-w-[110px] rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                      className={`min-w-[115px] flex-1 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
                         isActiveAtTime
                           ? 'border-teal-600 bg-teal-50/70 text-teal-900 dark:border-teal-500 dark:bg-teal-950/50 dark:text-teal-200'
                           : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
                       }`}
                     >
                       <div className="font-mono text-[10px] opacity-75">
-                        {String(idx + 1).padStart(2, '0')} · {sc.durationSec.toFixed(1)}s
+                        {String(idx + 1).padStart(2, '0')} · {sc.layout || 'hero'} · {sc.durationSec.toFixed(1)}s
                       </div>
                       <div className="truncate text-[11px] font-medium">{sc.title}</div>
                     </button>
@@ -614,11 +665,11 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                 })}
               </div>
 
-              {/* Aspect ratio + Style controls */}
-              <div className="grid grid-cols-1 gap-4 border-t border-zinc-200 pt-3 sm:grid-cols-2 dark:border-zinc-800">
+              {/* Format, Resolution & Music Grid */}
+              <div className="grid grid-cols-1 gap-4 border-t border-zinc-200 pt-3 md:grid-cols-3 dark:border-zinc-800">
                 <div className="space-y-1.5">
                   <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                    Aspect Ratio
+                    Format / Aspect Ratio
                   </div>
                   <div className="flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800">
                     {(['16:9', '9:16', '1:1'] as AnimationAspectRatio[]).map((ratio) => (
@@ -626,7 +677,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                         key={ratio}
                         type="button"
                         onClick={() => setProject((prev) => ({ ...prev, aspectRatio: ratio }))}
-                        className={`flex-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                        className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
                           project.aspectRatio === ratio
                             ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-900 dark:text-zinc-50'
                             : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
@@ -639,59 +690,179 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="style-preset"
-                    className="block text-xs font-medium text-zinc-600 dark:text-zinc-400"
-                  >
-                    Visual Theme
+                  <div className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Export Resolution
+                  </div>
+                  <div className="flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800">
+                    {(['720p', '1080p'] as AnimationResolution[]).map((res) => (
+                      <button
+                        key={res}
+                        type="button"
+                        onClick={() => setProject((prev) => ({ ...prev, resolution: res }))}
+                        className={`flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors ${
+                          resolution === res
+                            ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-900 dark:text-zinc-50'
+                            : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                        }`}
+                      >
+                        {res === '1080p' ? '1080p FHD' : '720p HD'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="music-track-select" className="flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    <Music className="h-3.5 w-3.5" />
+                    <span>Background Music</span>
                   </label>
                   <select
-                    id="style-preset"
-                    value={project.styleId}
-                    onChange={(e) =>
+                    id="music-track-select"
+                    value={musicTrackId}
+                    onChange={(e) => {
+                      const nextId = e.target.value as MusicTrackId;
                       setProject((prev) => ({
                         ...prev,
-                        styleId: e.target.value as AnimationStyleId,
-                      }))
-                    }
-                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                        musicTrackId: nextId,
+                        audioEnabled: nextId !== 'off',
+                      }));
+                    }}
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                   >
-                    {Object.values(ANIMATION_THEMES).map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} — {t.description}
+                    {Object.values(MUSIC_TRACKS).map((tr) => (
+                      <option key={tr.id} value={tr.id}>
+                        {tr.name} {tr.bpm ? `(${tr.bpm} BPM)` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
+
+              {musicTrackId !== 'off' && (
+                <div className="flex items-center justify-between gap-3 rounded-lg bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-950">
+                  <span className="text-zinc-600 dark:text-zinc-400">
+                    <strong className="text-zinc-900 dark:text-zinc-100">{activeTrack.name}</strong> · {activeTrack.description}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-[11px] text-zinc-500">Vol</span>
+                    <input
+                      type="range"
+                      aria-label="Music volume"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={musicVolume}
+                      onChange={(e) =>
+                        setProject((prev) => ({ ...prev, musicVolume: Number(e.target.value) }))
+                      }
+                      className="w-20 accent-teal-700"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Visual Theme Swatch Selector (8 Styles) */}
+              <div className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-zinc-600 dark:text-zinc-400">
+                    Visual Style ({Object.keys(ANIMATION_THEMES).length} themes)
+                  </span>
+                  <span className="text-zinc-500 dark:text-zinc-400">{activeTheme.description}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {Object.values(ANIMATION_THEMES).map((t) => {
+                    const active = project.styleId === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setProject((prev) => ({ ...prev, styleId: t.id }))}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                          active
+                            ? 'border-teal-600 bg-teal-50/70 font-semibold text-teal-900 dark:border-teal-500 dark:bg-teal-950/50 dark:text-teal-100'
+                            : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300'
+                        }`}
+                      >
+                        <span
+                          className="h-4 w-4 shrink-0 rounded-md border border-black/15"
+                          style={{ background: `linear-gradient(135deg, ${t.bgStart} 0%, ${t.primary} 60%, ${t.accent} 100%)` }}
+                        />
+                        <span className="truncate">{t.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
-            {/* Exported Video Result */}
-            {exportedVideoUrl && (
+            {/* Exported File Result */}
+            {exportedArtifact && (
               <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-50/70 p-4 dark:border-emerald-500/30 dark:bg-emerald-950/30">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
-                    Rendered WebM Video Ready
+                    Export Ready · .{exportedArtifact.ext.toUpperCase()} ({exportedArtifact.sizeMb} MB · {exportedArtifact.width}×{exportedArtifact.height})
                   </span>
                   <button
                     type="button"
-                    onClick={handleDownloadExport}
+                    onClick={() => triggerBlobDownload(exportedArtifact.blob, project.title, exportedArtifact.ext)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Download .webm</span>
+                    <span>Save .{exportedArtifact.ext} Again</span>
                   </button>
                 </div>
-                <video
-                  src={exportedVideoUrl}
-                  controls
-                  className="max-h-64 w-full rounded-lg bg-black"
-                />
+                {exportedArtifact.ext === 'gif' ? (
+                  <img
+                    src={exportedArtifact.url}
+                    alt={project.title}
+                    className="max-h-64 w-auto rounded-lg border border-black/10"
+                  />
+                ) : (
+                  <video
+                    src={exportedArtifact.url}
+                    controls
+                    className="max-h-64 w-full rounded-lg bg-black"
+                  />
+                )}
               </div>
             )}
+
+            {/* Topic Knowledge Brief Card */}
+            <section className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                    {project.category || 'Video Brief & Knowledge'}
+                  </div>
+                  <h2 className="font-display text-sm font-bold text-zinc-950 dark:text-zinc-50">
+                    {project.title}
+                  </h2>
+                </div>
+                <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                  {project.scenes.length} scenes · {totalDurationSec.toFixed(1)}s · {activeTrack.name}
+                </div>
+              </div>
+              {project.summary && (
+                <p className="text-xs leading-relaxed text-zinc-700 dark:text-zinc-300">
+                  {project.summary}
+                </p>
+              )}
+              {project.keyTakeaways && project.keyTakeaways.length > 0 && (
+                <ul className="space-y-1 border-t border-zinc-100 pt-2.5 text-xs text-zinc-600 dark:border-zinc-800 dark:text-zinc-400">
+                  {project.keyTakeaways.map((item, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="font-mono font-bold text-teal-700 dark:text-teal-400">
+                        {String(i + 1).padStart(2, '0')}
+                      </span>
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
 
-          {/* Right 4 cols: Storyboard Scene Timeline & Editor */}
+          {/* Right 4 cols: Storyboard Scene List & Detailed Editor */}
           <div className="space-y-4 lg:col-span-4">
             <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
               <div className="mb-3 flex items-center justify-between">
@@ -727,12 +898,13 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                           const startOffset = project.scenes
                             .slice(0, idx)
                             .reduce((a, b) => a + b.durationSec, 0);
+                          timeRef.current = startOffset + 0.8;
                           setCurrentTimeSec(startOffset + 0.8);
                         }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                          {String(idx + 1).padStart(2, '0')} · {scene.durationSec.toFixed(1)}s · {scene.motif}
+                        <div className="font-mono text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                          {String(idx + 1).padStart(2, '0')} · {scene.layout || 'hero_split'} · {scene.durationSec.toFixed(1)}s
                         </div>
                         <div className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
                           {scene.title}
@@ -759,6 +931,28 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                 <h3 className="font-display text-sm font-bold text-zinc-950 dark:text-zinc-50">
                   Edit Selected Scene
                 </h3>
+
+                <div className="space-y-1">
+                  <label htmlFor="scene-layout" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Scene Layout Format
+                  </label>
+                  <select
+                    id="scene-layout"
+                    value={selectedScene.layout || 'hero_split'}
+                    onChange={(e) =>
+                      handleUpdateScene(selectedScene.id, {
+                        layout: e.target.value as AnimationSceneLayout,
+                      })
+                    }
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  >
+                    {LAYOUT_OPTIONS.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 <div className="space-y-1">
                   <label htmlFor="scene-kicker" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
@@ -788,16 +982,66 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
 
                 <div className="space-y-1">
                   <label htmlFor="scene-subtitle" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                    Caption / Narration
+                    Caption / Knowledge Line
                   </label>
                   <textarea
                     id="scene-subtitle"
-                    rows={3}
+                    rows={2}
                     value={selectedScene.subtitle}
                     onChange={(e) => handleUpdateScene(selectedScene.id, { subtitle: e.target.value })}
                     className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                   />
                 </div>
+
+                {(selectedScene.layout === 'stat_spotlight' || selectedScene.layout === 'quote_focus') && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label htmlFor="scene-stat" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                        Stat Metric
+                      </label>
+                      <input
+                        id="scene-stat"
+                        type="text"
+                        value={selectedScene.statValue || ''}
+                        onChange={(e) => handleUpdateScene(selectedScene.id, { statValue: e.target.value })}
+                        placeholder="e.g. -35%"
+                        className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="scene-stat-label" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                        Stat Label
+                      </label>
+                      <input
+                        id="scene-stat-label"
+                        type="text"
+                        value={selectedScene.statLabel || ''}
+                        onChange={(e) => handleUpdateScene(selectedScene.id, { statLabel: e.target.value })}
+                        placeholder="Metric context"
+                        className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {(selectedScene.layout === 'fact_cards' || selectedScene.layout === 'timeline_steps') && (
+                  <div className="space-y-1">
+                    <label htmlFor="scene-facts" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                      Key Facts / Steps (one per line, up to 4)
+                    </label>
+                    <textarea
+                      id="scene-facts"
+                      rows={4}
+                      value={(selectedScene.bulletFacts || []).join('\n')}
+                      onChange={(e) =>
+                        handleUpdateScene(selectedScene.id, {
+                          bulletFacts: e.target.value.split('\n').slice(0, 4),
+                        })
+                      }
+                      className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">

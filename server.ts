@@ -266,7 +266,7 @@ async function createApp() {
   });
 
   app.post('/api/studio/storyboard', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const { prompt, styleId, aspectRatio } = req.body ?? {};
+    const { prompt, styleId, aspectRatio, resolution, musicTrackId } = req.body ?? {};
     if (typeof prompt !== 'string' || !prompt.trim()) {
       res.status(400).json({ error: 'A video prompt is required.' });
       return;
@@ -275,6 +275,8 @@ async function createApp() {
       prompt: prompt.trim().slice(0, 800),
       styleId: typeof styleId === 'string' ? (styleId as Parameters<typeof generateStoryboardProject>[0]['styleId']) : undefined,
       aspectRatio: typeof aspectRatio === 'string' ? (aspectRatio as Parameters<typeof generateStoryboardProject>[0]['aspectRatio']) : undefined,
+      resolution: resolution === '1080p' ? '1080p' : '720p',
+      musicTrackId: typeof musicTrackId === 'string' ? (musicTrackId as Parameters<typeof generateStoryboardProject>[0]['musicTrackId']) : undefined,
     });
     res.json(result);
   });

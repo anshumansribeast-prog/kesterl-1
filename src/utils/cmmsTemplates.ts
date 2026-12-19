@@ -537,9 +537,21 @@ export function generateCmmsFullStackScaffold(
   const tpl = getCmmsTemplate(templateId);
   const safeName = (appTitle || tpl.label).replace(/[^\w\s-]/g, '').trim();
 
-  const sqlSchema = `-- ${safeName} (${tpl.label}) — Relational Database Schema
+  const sqlSchema = `-- ${safeName} (${tpl.label}) — Multi-Site Relational Database Schema
+CREATE TABLE sites (
+  id VARCHAR(40) PRIMARY KEY,
+  code VARCHAR(24) UNIQUE NOT NULL,
+  name VARCHAR(160) NOT NULL,
+  region VARCHAR(80),
+  city VARCHAR(80),
+  manager VARCHAR(80),
+  labor_rate_usd NUMERIC(8,2) DEFAULT ${tpl.laborRate},
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE TABLE assets (
   id VARCHAR(40) PRIMARY KEY,
+  site_id VARCHAR(40) REFERENCES sites(id) ON DELETE CASCADE,
   name VARCHAR(160) NOT NULL,
   location VARCHAR(120) NOT NULL,
   manufacturer VARCHAR(120),
@@ -556,6 +568,7 @@ CREATE TABLE assets (
 
 CREATE TABLE pm_schedules (
   id VARCHAR(40) PRIMARY KEY,
+  site_id VARCHAR(40) REFERENCES sites(id) ON DELETE CASCADE,
   name VARCHAR(160) NOT NULL,
   asset_id VARCHAR(40) REFERENCES assets(id) ON DELETE CASCADE,
   frequency VARCHAR(24) CHECK (frequency IN ('Weekly','Monthly','Quarterly','Meter-Based')),

@@ -46,6 +46,7 @@ test('cmmsTemplates: detects the correct industry template from user prompt', ()
 test('cmmsTemplates: full-stack scaffold outputs SQL tables, TS types, and REST API spec', () => {
   const scaffold = generateCmmsFullStackScaffold('healthcare', 'Metro Biomed CMMS');
   for (const tbl of [
+    'CREATE TABLE sites',
     'CREATE TABLE assets',
     'CREATE TABLE pm_schedules',
     'CREATE TABLE work_orders',
@@ -56,6 +57,7 @@ test('cmmsTemplates: full-stack scaffold outputs SQL tables, TS types, and REST 
   ]) {
     assert.ok(scaffold.sqlSchema.includes(tbl), `Missing SQL table: ${tbl}`);
   }
+  assert.ok(scaffold.sqlSchema.includes('site_id'), 'Missing site_id FK column');
   assert.ok(scaffold.tsTypes.includes('export interface CmmsAsset'));
   assert.ok(scaffold.tsTypes.includes('export interface CmmsPmSchedule'));
   assert.ok(scaffold.tsTypes.includes('export interface CmmsWorkOrder'));
@@ -106,6 +108,12 @@ test('websiteEngine: scaffolds distinct valid CMMS HTML apps for healthcare, fle
     assert.ok(res.html.includes('cmms-schema.sql'), 'Missing SQL scaffold download');
     assert.ok(res.html.includes('cmms-types.ts'), 'Missing TypeScript scaffold download');
     assert.ok(res.html.includes('cmms-api-spec.json'), 'Missing API spec scaffold download');
+    assert.ok(res.html.includes('global-site-select'), 'Missing global site selector');
+    assert.ok(res.html.includes('Load 100 Sites Network'), 'Missing 100-site loader button');
+    assert.ok(res.html.includes('Import &amp; Update CMMS Data'), 'Missing CSV/JSON data import modal');
+    assert.ok(res.html.includes('parseCsv'), 'Missing CSV parser');
+    assert.ok(res.html.includes('Edit Asset Details'), 'Missing inline asset editor');
+    assert.ok(res.html.includes('Edit Work Order'), 'Missing inline work order editor');
 
     // Verify inline script parses cleanly with zero syntax errors
     const match = res.html.match(/<script>([\s\S]*?)<\/script>/);
