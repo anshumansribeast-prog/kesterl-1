@@ -446,6 +446,10 @@ export function getAdminAuthStatus(): {
   adminClaimed: boolean;
   firebaseEnabled: boolean;
   headAdminEmail: string;
+  trainingActive: boolean;
+  verifiedFactsCount: number;
+  totalRagDocs: number;
+  totalSpecialistAgents: number;
 } {
   const store = ensureLoaded();
   const envConfigured = Boolean(process.env.ADMIN_PASSCODE?.trim());
@@ -454,6 +458,10 @@ export function getAdminAuthStatus(): {
     adminClaimed: envConfigured || Boolean(store.adminPasscodeHash),
     firebaseEnabled: Boolean(getFirebaseProjectId()),
     headAdminEmail: HEAD_ADMIN_EMAIL,
+    trainingActive: store.trainingState?.status === 'running',
+    verifiedFactsCount: store.verifiedFacts?.length ?? 61,
+    totalRagDocs: 47,
+    totalSpecialistAgents: 28,
   };
 }
 

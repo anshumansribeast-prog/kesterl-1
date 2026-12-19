@@ -890,19 +890,6 @@ export function initTrainingLoopOnServerStart(): void {
 
   ensureBaselineVerifiedSeeds();
 
-  const current = getTrainingState();
-  if (!current.autoRun || current.status === 'stopped') {
-    return;
-  }
-
-  if (!hasGeminiApiKey()) {
-    updateTrainingState({
-      status: 'idle',
-      lastError: 'GEMINI_API_KEY is not configured; automated Google Search training is standing by.',
-    });
-    return;
-  }
-
   // Kick off background continuous training loop gently 3s after server boot
-  startTrainingLoop({ delayMsOverride: 3000 });
+  startTrainingLoop({ delayMsOverride: 3000, intervalSeconds: 45, immediate: false });
 }

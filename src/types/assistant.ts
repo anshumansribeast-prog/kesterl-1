@@ -536,6 +536,10 @@ export interface AuthStatusResponse {
   adminClaimed: boolean;
   firebaseEnabled?: boolean;
   headAdminEmail?: string;
+  trainingActive?: boolean;
+  verifiedFactsCount?: number;
+  totalRagDocs?: number;
+  totalSpecialistAgents?: number;
 }
 
 export interface Conversation {
