@@ -17,6 +17,7 @@ import {
   hasGeminiApiKey,
   synthesizeBilingualIndianSpeech,
 } from './server/gemini.ts';
+import { generateStoryboardProject } from './server/animationDirector.ts';
 import { executeKestrelChatTurn } from './server/chatOrchestrator.ts';
 import { HEAD_ADMIN_EMAIL } from './server/adminAccess.ts';
 import {
@@ -262,6 +263,20 @@ async function createApp() {
 
   app.get('/api/auth/status', (_req, res) => {
     res.json(getAdminAuthStatus());
+  });
+
+  app.post('/api/studio/storyboard', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const { prompt, styleId, aspectRatio } = req.body ?? {};
+    if (typeof prompt !== 'string' || !prompt.trim()) {
+      res.status(400).json({ error: 'A video prompt is required.' });
+      return;
+    }
+    const result = await generateStoryboardProject({
+      prompt: prompt.trim().slice(0, 800),
+      styleId: typeof styleId === 'string' ? (styleId as Parameters<typeof generateStoryboardProject>[0]['styleId']) : undefined,
+      aspectRatio: typeof aspectRatio === 'string' ? (aspectRatio as Parameters<typeof generateStoryboardProject>[0]['aspectRatio']) : undefined,
+    });
+    res.json(result);
   });
 
   app.post('/api/auth/register', (req, res) => {
@@ -2174,6 +2189,13 @@ export class ErrorOverlay extends HTMLElement {}
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Kestrel server listening on http://0.0.0.0:${PORT}`);
+    (globalThis as unknown as { __kestrelRagDocCount?: () => number }).__kestrelRagDocCount = () => {
+      try {
+        return listKnowledgeDocuments('admin-owner', undefined, 500).length;
+      } catch {
+        return 0;
+      }
+    };
     initTrainingLoopOnServerStart();
   });
 }

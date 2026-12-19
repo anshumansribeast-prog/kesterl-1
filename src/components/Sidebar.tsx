@@ -5,6 +5,7 @@ import {
   Brain,
   Cpu,
   CreditCard,
+  Film,
   FolderGit2,
   Globe,
   KeyRound,
@@ -107,6 +108,7 @@ export function Sidebar({
     runningDot?: boolean;
   }[] = [
     { id: 'chat', label: 'Assistant Chat', icon: MessageSquare },
+    { id: 'studio', label: 'Video Studio', icon: Film },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

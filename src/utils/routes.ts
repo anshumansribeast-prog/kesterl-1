@@ -11,6 +11,7 @@ export const VIEW_PATHS: Record<WorkspaceView, string> = {
   memory: '/memory',
   audits: '/audits',
   greetings: '/greetings',
+  studio: '/studio',
   settings: '/settings',
 };
 
@@ -39,6 +40,7 @@ export function resolveViewFromPathname(
   if (normalized === '/activity') return 'activity';
   if (normalized === '/memory') return 'memory';
   if (normalized === '/settings') return 'settings';
+  if (normalized === '/studio' || normalized === '/video') return 'studio';
   if (normalized === '/audits') return isAdmin ? 'audits' : 'chat';
   if (normalized === '/greetings') return isAdmin ? 'greetings' : 'chat';
   return 'chat';

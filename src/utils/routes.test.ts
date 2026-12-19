@@ -14,12 +14,15 @@ test('pathForView maps workspace views and encodes conversation ids cleanly', ()
   assert.equal(pathForView('memory'), '/memory');
   assert.equal(pathForView('audits'), '/audits');
   assert.equal(pathForView('greetings'), '/greetings');
+  assert.equal(pathForView('studio'), '/studio');
 });
 
 test('resolveViewFromPathname enforces admin gating on admin routes', () => {
   assert.equal(resolveViewFromPathname('/chat', false), 'chat');
   assert.equal(resolveViewFromPathname('/chat/conv-abc', false), 'chat');
   assert.equal(resolveViewFromPathname('/memory/', false), 'memory');
+  assert.equal(resolveViewFromPathname('/studio', false), 'studio');
+  assert.equal(resolveViewFromPathname('/video', false), 'studio');
   assert.equal(resolveViewFromPathname('/audits', false), 'chat');
   assert.equal(resolveViewFromPathname('/audits', true), 'audits');
   assert.equal(resolveViewFromPathname('/greetings', false), 'chat');

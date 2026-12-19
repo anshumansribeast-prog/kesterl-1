@@ -35,6 +35,7 @@ export function TopBar({
     memory: 'Memory Notes',
     audits: 'Website Audits',
     greetings: 'Training & Facts',
+    studio: 'Animated Video Studio',
     settings: 'Settings',
   };
 

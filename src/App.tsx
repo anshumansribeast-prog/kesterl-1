@@ -23,6 +23,7 @@ import { SettingsView } from './components/SettingsView';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import { TaskCentreView } from './components/TaskCentreView';
 import { TopBar } from './components/TopBar';
+import { VideoStudioView } from './components/VideoStudioView';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
 import {
   isNavigatorOffline,
@@ -1549,6 +1550,10 @@ export default function App() {
               }
             />
             <Route path="/memory" element={memoryViewElement} />
+            <Route
+              path="/studio"
+              element={<VideoStudioView authFetch={authFetch} />}
+            />
             <Route
               path="/settings"
               element={

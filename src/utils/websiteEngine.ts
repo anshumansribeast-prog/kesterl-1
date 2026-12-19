@@ -5,6 +5,11 @@ import {
   buildSaasWebsite,
   buildFitnessWebsite,
 } from './specializedWebsites.ts';
+import {
+  buildEnterpriseSoftwareHtml,
+  detectEnterpriseSoftwareType,
+  getEnterpriseSoftwareBlueprint,
+} from './enterpriseSoftwareBuilder.ts';
 
 export type WebsiteDomainId =
   | 'astronomy'
@@ -17,6 +22,7 @@ export type WebsiteDomainId =
   | 'portfolio'
   | 'saas'
   | 'fitness'
+  | 'enterprise_software'
   | 'interactive_game'
   | 'math_game'
   | 'custom_domain';
@@ -32,6 +38,7 @@ export type WebsitePrimaryPurpose =
   | 'developer_portfolio'
   | 'saas_product_landing'
   | 'fitness_wellness_portal'
+  | 'enterprise_software_app'
   | 'culinary_hospitality'
   | 'domain_knowledge_hub';
 
@@ -636,6 +643,49 @@ const DOMAIN_DEFINITIONS: Record<Exclude<WebsiteDomainId, 'custom_domain' | 'mat
       monoFont: '"JetBrains Mono", Menlo, monospace',
     },
   },
+  enterprise_software: {
+    id: 'enterprise_software',
+    label: 'Enterprise Operations Software',
+    keywords:
+      /\b(cmms|computerized maintenance|maintenance management|work orders?|preventive maintenance|asset registry|spare parts|erp|inventory management|warehouse management|purchase orders?|crm|sales pipeline|hrms|payroll|employee management|kanban|issue tracker|ticketing system|helpdesk software|pos|billing software|invoicing software|hospital management|hms|clinic management|management software|management system)\b/i,
+    defaultPurpose: 'enterprise_software_app',
+    defaultAudience: 'Operations teams, plant managers, technicians, and business administrators',
+    defaultTheme: 'light',
+    coreConcepts: [
+      'overview',
+      'records',
+      'status',
+      'priority',
+      'export csv',
+      'localstorage',
+      'workflow',
+      'inventory',
+      'work orders',
+      'assets',
+    ],
+    irrelevantDriftTerms: [
+      'black hole',
+      'espresso pour over',
+      'space shooter laser',
+      'fashion runway',
+    ],
+    identity: {
+      themeMode: 'light',
+      bg: '#f4f6f7',
+      surface: '#ffffff',
+      surfaceAlt: '#f8fafb',
+      border: '#e2e8ea',
+      textMain: '#0f172a',
+      textMuted: '#475569',
+      accent: '#0f766e',
+      accentHover: '#115e59',
+      accentSoft: 'rgba(15, 118, 110, 0.12)',
+      accentContrast: '#ffffff',
+      displayFont: '"Plus Jakarta Sans", "Segoe UI", sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
 };
 
 const STOP_WORDS = new Set([
@@ -671,7 +721,14 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
     .trim();
 
   if (clean.length >= 4 && !/[\u0900-\u097F]/.test(clean)) {
-    const titleCased = clean.slice(0, 52).replace(/\b\w/g, (c) => c.toUpperCase());
+    const words = clean.split(' ');
+    let shortened = '';
+    for (const w of words) {
+      if ((shortened ? shortened.length + 1 : 0) + w.length > 48) break;
+      shortened = shortened ? `${shortened} ${w}` : w;
+    }
+    const base = shortened || clean.slice(0, 48);
+    const titleCased = base.replace(/\b\w/g, (c) => c.toUpperCase());
     if (titleCased.split(/\s+/).length >= 2) {
       return titleCased;
     }
@@ -755,10 +812,14 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
   }
   domainScores.sort((a, b) => b.hits - a.hits);
 
+  const softwareSubtype = detectEnterpriseSoftwareType(trimmed);
+
   let primaryDomainId: WebsiteDomainId = 'custom_domain';
   const secondaryDomainIds: WebsiteDomainId[] = [];
   if (isMathGame) {
     primaryDomainId = 'math_game';
+  } else if (softwareSubtype) {
+    primaryDomainId = 'enterprise_software';
   } else if (domainScores.length > 0) {
     primaryDomainId = domainScores[0].id;
     for (let i = 1; i < domainScores.length; i++) {
@@ -798,6 +859,15 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
 
   // Extract interactive features implied or requested
   const requestedFeatures: string[] = [];
+  if (primaryDomainId === 'enterprise_software' && softwareSubtype) {
+    requestedFeatures.push(
+      `${softwareSubtype}_module_workspace`,
+      'crud_records_modal',
+      'local_storage_persistence',
+      'csv_export',
+      'status_kpi_analytics',
+    );
+  }
   if (primaryDomainId === 'interactive_game' || primaryDomainId === 'math_game' || isGameRequest) {
     requestedFeatures.push('playable_game_canvas', 'procedural_audio_synthesizer', 'score_and_lives_hud', 'keyboard_and_touch_controls');
   }
@@ -953,6 +1023,13 @@ function getDomainNavLinks(domainId: WebsiteDomainId): { label: string; href: st
         { label: 'Calorie Lab', href: '#calculator' },
         { label: 'Class Schedule', href: '#schedule' },
         { label: 'Free Pass', href: '#contact' },
+      ];
+    case 'enterprise_software':
+      return [
+        { label: 'Overview', href: '#overview' },
+        { label: 'Operations', href: '#records' },
+        { label: 'Registry', href: '#secondary' },
+        { label: 'Inventory', href: '#tertiary' },
       ];
     case 'interactive_game':
     case 'math_game':
@@ -1765,6 +1842,10 @@ function renderDomainWebsiteHtml(
   }
   if (intent.domainId === 'fitness') {
     return buildFitnessWebsite(title, navHtml, v, plan, intent);
+  }
+  if (intent.domainId === 'enterprise_software') {
+    const swType = detectEnterpriseSoftwareType(intent.rawPrompt) || 'cmms';
+    return buildEnterpriseSoftwareHtml(title, navHtml, v, plan, intent, swType);
   }
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
     return buildPlayableGameWebsite(title, navHtml, v, plan, intent);
@@ -3422,6 +3503,11 @@ function buildWebsiteSummaryReply(
   intent: WebsiteIntentAnalysis,
   report: DomainConsistencyReport,
 ): string {
+  if (intent.domainId === 'enterprise_software') {
+    const swType = detectEnterpriseSoftwareType(intent.rawPrompt) || 'cmms';
+    const bp = getEnterpriseSoftwareBlueprint(swType);
+    return `I built a working **${bp.label}** application for **${intent.siteTitle}** with interactive multi-module navigation (${bp.modules.map((m) => m.label).join(', ')}), live KPI charts, search & status filters, create/remove workflows, CSV export, and browser \`localStorage\` persistence—validated for ${report.semanticAlignmentScore}% domain consistency. Open it in the preview pane to try it out!`;
+  }
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
     return `I built a fully playable interactive HTML5 game for **${intent.siteTitle}** (${intent.domainLabel}) with a 60 FPS canvas loop, procedural audio synthesis, score tracking, and keyboard/touch controls—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the live preview pane. Have fun playing!`;
   }

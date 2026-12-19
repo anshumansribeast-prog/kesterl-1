@@ -9,6 +9,7 @@ export type WorkspaceView =
   | 'memory'
   | 'audits'
   | 'greetings'
+  | 'studio'
   | 'settings';
 
 export type ChatProviderUsed =
@@ -685,6 +686,10 @@ export interface TrainingLoopState {
   nextCycleAt?: string;
   lastError?: string | null;
   recentLogs: TrainingLogEntry[];
+  overnightMode?: boolean;
+  overnightCheckpoints?: number;
+  overnightStartedAt?: string;
+  lastPipelineBenchmarkScore?: number;
 }
 
 export type KnowledgeDocumentSourceType =

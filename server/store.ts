@@ -453,14 +453,24 @@ export function getAdminAuthStatus(): {
 } {
   const store = ensureLoaded();
   const envConfigured = Boolean(process.env.ADMIN_PASSCODE?.trim());
+  let liveRagDocs = 0;
+  try {
+    // Dynamic import avoids circular dependency during test bootstrap
+    const sqlite = (globalThis as unknown as { __kestrelRagDocCount?: () => number }).__kestrelRagDocCount;
+    if (typeof sqlite === 'function') {
+      liveRagDocs = sqlite();
+    }
+  } catch {
+    liveRagDocs = 0;
+  }
   return {
     adminConfiguredViaEnv: envConfigured,
     adminClaimed: envConfigured || Boolean(store.adminPasscodeHash),
     firebaseEnabled: Boolean(getFirebaseProjectId()),
     headAdminEmail: HEAD_ADMIN_EMAIL,
     trainingActive: store.trainingState?.status === 'running',
-    verifiedFactsCount: store.verifiedFacts?.length ?? 61,
-    totalRagDocs: 47,
+    verifiedFactsCount: store.verifiedFacts?.length ?? 0,
+    totalRagDocs: liveRagDocs,
     totalSpecialistAgents: 28,
   };
 }

@@ -83,7 +83,7 @@ export function detectWebsiteIntent(query: string): boolean {
       q,
     );
   const hasWebTarget =
-    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|online platform|web platform|marketplace|storefront|online store|online shop|web portal|portal)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम)/i.test(
+    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|app|application|software|system|platform|tool|dashboard|tracker|cmms|erp|crm|hrms|hms|pos|wms|lms|kanban|helpdesk|ticketing|billing|invoicing|inventory|maintenance|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|online platform|web platform|marketplace|storefront|online store|online shop|web portal|portal)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम|सॉफ्टवेयर|सिस्टम|ऐप)/i.test(
       q,
     );
   return hasBuildVerb && hasWebTarget;
