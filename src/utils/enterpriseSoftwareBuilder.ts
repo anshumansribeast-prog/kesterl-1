@@ -503,7 +503,7 @@ export function buildEnterpriseSoftwareHtml(
 ): string {
   if (type === 'cmms') {
     const templateId = detectCmmsTemplateId(intent.rawPrompt);
-    return buildCmmsProHtml(title, v, templateId);
+    return buildCmmsProHtml(title, v, templateId, intent.rawPrompt);
   }
   const bp = getEnterpriseSoftwareBlueprint(type);
   const safeTitle = escapeHtml(title || bp.label);

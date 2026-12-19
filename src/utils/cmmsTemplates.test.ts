@@ -114,6 +114,14 @@ test('websiteEngine: scaffolds distinct valid CMMS HTML apps for healthcare, fle
     assert.ok(res.html.includes('parseCsv'), 'Missing CSV parser');
     assert.ok(res.html.includes('Edit Asset Details'), 'Missing inline asset editor');
     assert.ok(res.html.includes('Edit Work Order'), 'Missing inline work order editor');
+    assert.ok(res.html.includes('data-cmms-style='), 'Missing data-cmms-style attribute');
+    assert.ok(res.html.includes('cmms-style-select'), 'Missing live CMMS style switcher');
+    assert.ok(res.html.includes('assets-dropzone'), 'Missing Assets drag-and-drop dropzone');
+    assert.ok(res.html.includes('parts-dropzone'), 'Missing Inventory/Parts drag-and-drop dropzone');
+    assert.ok(res.html.includes('parseXlsxWorkbook'), 'Missing offline Excel .xlsx parser');
+    assert.ok(res.html.includes('autoMapColumns'), 'Missing smart column auto-mapper');
+    assert.ok(res.html.includes('Live Row Validation'), 'Missing live row validation step');
+    assert.ok(res.html.includes('Download Error Report CSV'), 'Missing error report CSV export');
 
     // Verify inline script parses cleanly with zero syntax errors
     const match = res.html.match(/<script>([\s\S]*?)<\/script>/);
