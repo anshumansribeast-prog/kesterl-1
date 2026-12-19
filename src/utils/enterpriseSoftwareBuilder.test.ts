@@ -34,9 +34,16 @@ test('websiteEngine pipeline: builds full interactive CMMS software cleanly', ()
   });
   assert.equal(result.intent.domainId, 'enterprise_software');
   assert.ok(result.html.includes('<!DOCTYPE html>'));
+  assert.ok(result.html.includes('data-kestrel-artifact="cmms-pro"'));
   assert.ok(result.html.includes('Work Orders'));
+  assert.ok(result.html.includes('Kanban'));
+  assert.ok(result.html.includes('PM Schedules'));
   assert.ok(result.html.includes('Asset Registry'));
   assert.ok(result.html.includes('Spare Parts'));
+  assert.ok(result.html.includes('MTTR'));
+  assert.ok(result.html.includes('MTBF'));
+  assert.ok(result.html.includes('Issue Part'));
+  assert.ok(result.html.includes('Report Breakdown'));
   assert.ok(result.html.includes('Export CSV'));
   assert.ok(result.html.includes('localStorage'));
   assert.equal(result.consistencyReport.passed, true);

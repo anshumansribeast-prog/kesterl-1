@@ -1,3 +1,4 @@
+import { buildCmmsProHtml } from './cmmsProBuilder.ts';
 import type {
   DomainVisualIdentity,
   WebsiteArchitecturePlan,
@@ -499,6 +500,9 @@ export function buildEnterpriseSoftwareHtml(
   intent: WebsiteIntentAnalysis,
   type: EnterpriseSoftwareType,
 ): string {
+  if (type === 'cmms') {
+    return buildCmmsProHtml(title, v);
+  }
   const bp = getEnterpriseSoftwareBlueprint(type);
   const safeTitle = escapeHtml(title || bp.label);
   const storageKey = `kestrel_app_${bp.storageKeySuffix}_${(title || bp.type)

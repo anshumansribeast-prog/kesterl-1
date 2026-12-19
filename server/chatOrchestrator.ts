@@ -27,6 +27,7 @@ import {
   detectNewsOrTimeSensitiveIntent,
   detectWebsiteIntent,
 } from '../src/utils/knowledgeEngine.ts';
+import { detectEnterpriseSoftwareType } from '../src/utils/enterpriseSoftwareBuilder.ts';
 import {
   analyzeWebsiteIntentAndDomain,
   filterDomainIsolatedHistory,
@@ -45,6 +46,12 @@ import {
   generateWebsiteHtmlWithGemini,
   hasGeminiApiKey,
 } from './gemini.ts';
+import {
+  buildAnimatedVideoPlayerHtml,
+  buildDeterministicStoryboard,
+  detectAnimatedVideoIntent,
+} from '../src/utils/animationStudio.ts';
+import { generateStoryboardProject } from './animationDirector.ts';
 import { runKestrelNativeEngine } from './kestrelNativeEngine.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 import {
@@ -679,6 +686,52 @@ export async function executeKestrelChatTurn(input: {
     saveAllMemoryNotesForOwner(input.authUser.id, updatedOwnerMemories);
   }
 
+  // 3.9 Route Animated Video requests to live auto-playing Motion Studio player artifact
+  if (detectAnimatedVideoIntent(trimmed)) {
+    let project = buildDeterministicStoryboard(trimmed, { sceneCount: 4 });
+    let mode: 'ai' | 'built-in' = 'built-in';
+    try {
+      const directed = await generateStoryboardProject({
+        prompt: trimmed,
+      });
+      project = directed.project;
+      mode = directed.mode === 'ai' ? 'ai' : 'built-in';
+    } catch {
+      // Keep deterministic storyboard fallback
+    }
+    const videoHtml = buildAnimatedVideoPlayerHtml(project);
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: `I generated a live, auto-playing animated video for **${project.title}** (${project.scenes.length} animated scenes, ${mode === 'ai' ? 'AI-directed' : 'Kestrel Motion Director'}) and opened it in the preview pane! Use the controls to jump scenes, switch themes, export **.webm**, or open **Video Studio** in the sidebar to edit every scene.`,
+      route: 'website_builder',
+      verificationStatus: 'website_artifact',
+      providerUsed: mode === 'ai' ? 'gemini' : 'kestrel-native',
+      modelUsed: 'kestrel-motion-studio-v1',
+      retrievedFromInternet: false,
+      sources: [],
+      memoryNotesUsedCount: 0,
+      contextChunksUsed: [],
+      extractedMemories: extractedMemories.map((m) => m.content),
+      steps: [
+        {
+          label: 'Animated Video Director',
+          detail: `Built ${project.scenes.length} animated motion scenes for "${project.title}" (${project.styleId} theme).`,
+          status: 'done',
+        },
+      ],
+      artifact: {
+        id: `video-${Date.now()}`,
+        title: `${project.title} (Animated Video)`,
+        html: videoHtml,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  }
+
   // 4. Route Website Builder through Universal Domain-Aware Website Engine + Isolated Context
   const wantsWebsiteBuilder =
     input.forceRoute === 'website_builder' || detectWebsiteIntent(trimmed);
@@ -708,6 +761,40 @@ export async function executeKestrelChatTurn(input: {
             status: 'done',
           },
         ],
+      });
+    }
+
+    if (detectEnterpriseSoftwareType(trimmed) === 'cmms') {
+      const cmmsResult = runUniversalWebsitePipeline({ prompt: trimmed });
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText: cmmsResult.replyText,
+        route: 'website_builder',
+        verificationStatus: 'website_artifact',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'kestrel-cmms-suite-v2',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: extractedMemories.map((m) => m.content),
+        steps: [
+          {
+            label: 'Industrial CMMS Architect',
+            detail: `Built 6-module CMMS Suite ("${cmmsResult.title}") with Kanban, PM Schedules, Detail Drawer, Checklists, MRO Stock Deduction & MTTR/MTBF Reports.`,
+            status: 'done',
+          },
+        ],
+        artifact: {
+          id: `cmms-${Date.now()}`,
+          title: cmmsResult.title,
+          html: cmmsResult.html,
+          createdAt: new Date().toISOString(),
+        },
       });
     }
 

@@ -42,6 +42,11 @@ import {
   type PromptMessage,
 } from './promptBuilder.ts';
 import {
+  buildAnimatedVideoPlayerHtml,
+  buildDeterministicStoryboard,
+  detectAnimatedVideoIntent,
+} from './animationStudio.ts';
+import {
   detectWebsiteAuditIntent,
   formatWebsiteAuditMarkdown,
 } from './websiteAuditCore.ts';
@@ -1307,6 +1312,32 @@ export function runKestrelNativeEngine(input: {
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',
       detectedLanguage,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
+
+  if (detectAnimatedVideoIntent(userQuery)) {
+    const project = buildDeterministicStoryboard(userQuery, { sceneCount: 4 });
+    const html = buildAnimatedVideoPlayerHtml(project);
+    return {
+      replyText: l(
+        `I created a live, auto-playing animated video for **${project.title}** (${project.scenes.length} animated scenes) and opened it right in the preview pane! You can play/scrub scenes, switch themes, export **.webm**, or open **Video Studio** in the sidebar to edit every scene.`,
+        `मैंने **${project.title}** के लिए एक लाइव एनिमेटेड वीडियो (${project.scenes.length} सीन) बना दिया है और प्रीव्यू पैन में चला दिया है! आप सीन बदल सकते हैं, **.webm** डाउनलोड कर सकते हैं, या साइडबार से **Video Studio** खोलकर एडिट कर सकते हैं।`,
+        `Maine **${project.title}** ke liye live auto-playing animated video (${project.scenes.length} scenes) bana diya hai aur preview pane mein chala diya hai! Aap **.webm** export kar sakte hain ya sidebar se **Video Studio** khol sakte hain.`,
+      ),
+      verificationStatus: 'website_artifact',
+      modelUsed: 'kestrel-motion-studio-v1',
+      detectedLanguage,
+      artifact: {
+        id: `video-${Date.now()}`,
+        title: `${project.title} (Animated Video)`,
+        html,
+        createdAt: new Date().toISOString(),
+      },
       messagesSent,
       memoryNotesUsed,
       contextChunksUsed,

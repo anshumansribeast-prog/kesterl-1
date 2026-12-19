@@ -108,8 +108,8 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   );
   const [selectedSceneId, setSelectedSceneId] = useState<string>('scene-1');
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTimeSec, setCurrentTimeSec] = useState(0.8);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [currentTimeSec, setCurrentTimeSec] = useState(0.4);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
@@ -119,6 +119,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playRafRef = useRef<number | null>(null);
   const lastFrameTsRef = useRef<number | null>(null);
+  const lastUiSyncRef = useRef<number>(0);
   const timeRef = useRef<number>(currentTimeSec);
   const projectRef = useRef<AnimationProject>(project);
   projectRef.current = project;
@@ -146,9 +147,11 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   }, []);
 
   useEffect(() => {
-    timeRef.current = currentTimeSec;
-    drawAtTime(currentTimeSec);
-  }, [currentTimeSec, project, drawAtTime]);
+    if (!isPlaying) {
+      timeRef.current = currentTimeSec;
+    }
+    drawAtTime(timeRef.current);
+  }, [currentTimeSec, project, isPlaying, drawAtTime]);
 
   useEffect(() => {
     if (!isPlaying || isExporting) {
@@ -160,20 +163,23 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
 
     const tick = (now: number) => {
       if (lastFrameTsRef.current === null) lastFrameTsRef.current = now;
-      const dt = (now - lastFrameTsRef.current) / 1000;
-      lastFrameTsRef.current = now;
-      const total = getTotalDurationSec(projectRef.current.scenes);
-      let next = timeRef.current + dt;
-      if (next >= total) {
-        next = 0;
-        setIsPlaying(false);
+      const elapsedMs = now - lastFrameTsRef.current;
+      if (elapsedMs >= 32) {
+        const dt = Math.min(0.1, elapsedMs / 1000);
+        lastFrameTsRef.current = now;
+        const total = getTotalDurationSec(projectRef.current.scenes);
+        let next = timeRef.current + dt;
+        if (next >= total) {
+          next = 0;
+        }
+        timeRef.current = next;
+        drawAtTime(next);
+        if (now - lastUiSyncRef.current >= 200) {
+          lastUiSyncRef.current = now;
+          setCurrentTimeSec(next);
+        }
       }
-      timeRef.current = next;
-      drawAtTime(next);
-      setCurrentTimeSec(next);
-      if (next < total && next > 0) {
-        playRafRef.current = requestAnimationFrame(tick);
-      }
+      playRafRef.current = requestAnimationFrame(tick);
     };
 
     playRafRef.current = requestAnimationFrame(tick);
@@ -223,11 +229,13 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               audioEnabled: project.audioEnabled,
             });
             setSelectedSceneId(data.project.scenes[0].id);
-            setCurrentTimeSec(0.8);
+            timeRef.current = 0.2;
+            setCurrentTimeSec(0.2);
+            setIsPlaying(true);
             setStatusNotice(
               data.mode === 'ai'
-                ? `Generated ${data.project.scenes.length} AI-directed animated scenes.`
-                : `Generated ${data.project.scenes.length} animated scenes ready to preview & export.`,
+                ? `Generated ${data.project.scenes.length} AI-directed animated scenes — playing live now.`
+                : `Generated ${data.project.scenes.length} animated scenes — playing live now.`,
             );
             return;
           }
@@ -240,8 +248,10 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
       });
       setProject({ ...fallback, audioEnabled: project.audioEnabled });
       setSelectedSceneId(fallback.scenes[0].id);
-      setCurrentTimeSec(0.8);
-      setStatusNotice(`Generated ${fallback.scenes.length} animated scenes ready to preview & export.`);
+      timeRef.current = 0.2;
+      setCurrentTimeSec(0.2);
+      setIsPlaying(true);
+      setStatusNotice(`Generated ${fallback.scenes.length} animated scenes — playing live now.`);
     } catch {
       const fallback = buildDeterministicStoryboard(clean, {
         styleId: project.styleId,
@@ -250,8 +260,10 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
       });
       setProject({ ...fallback, audioEnabled: project.audioEnabled });
       setSelectedSceneId(fallback.scenes[0].id);
-      setCurrentTimeSec(0.8);
-      setStatusNotice(`Generated ${fallback.scenes.length} scenes using the built-in motion director.`);
+      timeRef.current = 0.2;
+      setCurrentTimeSec(0.2);
+      setIsPlaying(true);
+      setStatusNotice(`Generated ${fallback.scenes.length} animated scenes — playing live now.`);
     } finally {
       setIsGenerating(false);
     }
@@ -541,8 +553,16 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                   </button>
                 </div>
 
-                <div className="font-mono text-xs text-zinc-600 tabular-nums dark:text-zinc-400">
-                  {currentTimeSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s · {dims.width}×{dims.height} · {project.fps}fps
+                <div className="flex items-center gap-2 font-mono text-xs text-zinc-600 tabular-nums dark:text-zinc-400">
+                  {isPlaying && (
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                      LIVE
+                    </span>
+                  )}
+                  <span>
+                    {currentTimeSec.toFixed(1)}s / {totalDurationSec.toFixed(1)}s · {dims.width}×{dims.height} · {project.fps}fps
+                  </span>
                 </div>
               </div>
 
@@ -560,6 +580,39 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                 }}
                 className="w-full accent-teal-700"
               />
+
+              {/* Clickable Scene Timeline Strip */}
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                {project.scenes.map((sc, idx) => {
+                  const startSec = project.scenes
+                    .slice(0, idx)
+                    .reduce((sum, item) => sum + Math.max(1, Number(item.durationSec) || 1), 0);
+                  const endSec = startSec + Math.max(1, Number(sc.durationSec) || 1);
+                  const isActiveAtTime = currentTimeSec >= startSec && currentTimeSec < endSec;
+                  return (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSceneId(sc.id);
+                        timeRef.current = startSec + 0.25;
+                        setCurrentTimeSec(startSec + 0.25);
+                        setIsPlaying(true);
+                      }}
+                      className={`flex-1 min-w-[110px] rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                        isActiveAtTime
+                          ? 'border-teal-600 bg-teal-50/70 text-teal-900 dark:border-teal-500 dark:bg-teal-950/50 dark:text-teal-200'
+                          : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
+                      }`}
+                    >
+                      <div className="font-mono text-[10px] opacity-75">
+                        {String(idx + 1).padStart(2, '0')} · {sc.durationSec.toFixed(1)}s
+                      </div>
+                      <div className="truncate text-[11px] font-medium">{sc.title}</div>
+                    </button>
+                  );
+                })}
+              </div>
 
               {/* Aspect ratio + Style controls */}
               <div className="grid grid-cols-1 gap-4 border-t border-zinc-200 pt-3 sm:grid-cols-2 dark:border-zinc-800">

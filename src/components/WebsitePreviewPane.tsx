@@ -5,10 +5,14 @@ import {
   Copy,
   Download,
   Eye,
+  Film,
+  Maximize2,
+  Minimize2,
   Monitor,
   Smartphone,
   X,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import type { WebsiteArtifact } from '../types/assistant';
 import { formatHtmlDocument } from '../utils/codeFormatter';
 
@@ -21,9 +25,12 @@ export function WebsitePreviewPane({
   artifact,
   onClose,
 }: WebsitePreviewPaneProps) {
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [isExpanded, setIsExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const isVideoArtifact = artifact.html.includes('data-kestrel-artifact="video"');
   const formattedHtml = useMemo(
     () => formatHtmlDocument(artifact.html) || artifact.html,
     [artifact.html],
@@ -56,7 +63,11 @@ export function WebsitePreviewPane({
   return (
     <section
       aria-label={`Website preview for ${artifact.title}`}
-      className="flex h-full w-full flex-col border-l border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[48%]"
+      className={
+        isExpanded
+          ? 'fixed inset-0 z-50 flex h-screen w-screen flex-col bg-white dark:bg-zinc-900'
+          : 'flex h-full w-full flex-col border-l border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[54%]'
+      }
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-800">
         <div className="min-w-0">
@@ -64,7 +75,7 @@ export function WebsitePreviewPane({
             {artifact.title}
           </h2>
           <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            Interactive Website Artifact
+            {isVideoArtifact ? 'Live Animated Video Player' : 'Interactive Software & Web Artifact'}
           </p>
         </div>
 
@@ -124,6 +135,31 @@ export function WebsitePreviewPane({
               </button>
             </div>
           )}
+
+          {isVideoArtifact && (
+            <button
+              type="button"
+              onClick={() => navigate('/studio')}
+              className="inline-flex items-center gap-1 rounded-lg border border-teal-600/30 bg-teal-50 px-2.5 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-950/60 dark:text-teal-300 whitespace-nowrap"
+            >
+              <Film className="h-3.5 w-3.5" />
+              <span>Edit in Studio</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsExpanded((v) => !v)}
+            aria-label={isExpanded ? 'Exit full screen preview' : 'Expand preview full screen'}
+            title={isExpanded ? 'Exit full screen' : 'Expand full screen'}
+            className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+          >
+            {isExpanded ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
 
           <button
             type="button"

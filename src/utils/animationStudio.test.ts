@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ANIMATION_THEMES,
+  buildAnimatedVideoPlayerHtml,
   buildDeterministicStoryboard,
+  detectAnimatedVideoIntent,
   easeInOutQuad,
   easeOutCubic,
   getTotalDurationSec,
@@ -69,3 +71,20 @@ test('animationStudio: easing functions remain clamped between 0 and 1', () => {
   assert.equal(easeInOutQuad(0.5), 0.5);
   assert.equal(easeInOutQuad(1), 1);
 });
+
+test('animationStudio: detects English and Hindi animated video chat requests', () => {
+  assert.equal(detectAnimatedVideoIntent('Make an animated video about black holes'), true);
+  assert.equal(detectAnimatedVideoIntent('Create a motion graphic explainer for CMMS'), true);
+  assert.equal(detectAnimatedVideoIntent('अंतरिक्ष पर एक एनिमेटेड वीडियो बनाओ'), true);
+  assert.equal(detectAnimatedVideoIntent('Build a CMMS software for my factory'), false);
+});
+
+test('animationStudio: builds self-contained auto-playing HTML5 video player', () => {
+  const project = buildDeterministicStoryboard('How CMMS reduces downtime');
+  const html = buildAnimatedVideoPlayerHtml(project);
+  assert.ok(html.includes('data-kestrel-artifact="video"'));
+  assert.ok(html.includes('Export .webm'));
+  assert.ok(html.includes('LIVE LOOP'));
+  assert.ok(html.includes('requestAnimationFrame'));
+});
+
