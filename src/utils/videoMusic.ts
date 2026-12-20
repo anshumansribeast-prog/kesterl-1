@@ -4,6 +4,10 @@ export type MusicTrackId =
   | 'lofi'
   | 'cinematic'
   | 'tech'
+  | 'synthwave'
+  | 'acoustic'
+  | 'epic_orchestral'
+  | 'deep_zen'
   | 'off';
 
 export interface MusicTrackDefinition {
@@ -111,6 +115,78 @@ export const MUSIC_TRACKS: Record<MusicTrackId, MusicTrackDefinition> = {
     hasBeat: true,
     filterHz: 1850,
   },
+  synthwave: {
+    id: 'synthwave',
+    name: '80s Retro Synthwave',
+    mood: 'Nostalgic & Driving',
+    bpm: 108,
+    description: 'Pumping analog basslines, neon arpeggios, and retro synth brass',
+    padType: 'sawtooth',
+    leadType: 'sawtooth',
+    chords: [
+      [130.81, 164.81, 196.0, 246.94], // Cmaj7
+      [110.0, 130.81, 164.81, 196.0],  // Am7
+      [87.31, 110.0, 130.81, 164.81],  // Fmaj7
+      [98.0, 123.47, 146.83, 174.61],  // G7
+    ],
+    bass: [65.41, 55.0, 43.65, 49.0],
+    hasBeat: true,
+    filterHz: 2100,
+  },
+  acoustic: {
+    id: 'acoustic',
+    name: 'Warm Acoustic Folk',
+    mood: 'Organic & Honest',
+    bpm: 78,
+    description: 'Gentle fingerpicked guitar chord voicings with warm natural decay',
+    padType: 'triangle',
+    leadType: 'sine',
+    chords: [
+      [261.63, 329.63, 392.0, 493.88], // Cmaj7
+      [196.0, 246.94, 293.66, 369.99], // Gmaj7
+      [220.0, 261.63, 329.63, 392.0],  // Am7
+      [174.61, 220.0, 261.63, 329.63], // Fmaj7
+    ],
+    bass: [130.81, 98.0, 110.0, 87.31],
+    hasBeat: false,
+    filterHz: 1350,
+  },
+  epic_orchestral: {
+    id: 'epic_orchestral',
+    name: 'Heroic Orchestral',
+    mood: 'Majestic & Powerful',
+    bpm: 88,
+    description: 'Towering cinematic brass, swelling strings, and thunderous sub-bass',
+    padType: 'sawtooth',
+    leadType: 'triangle',
+    chords: [
+      [110.0, 130.81, 164.81], // A minor
+      [87.31, 110.0, 130.81],  // F major
+      [130.81, 164.81, 196.0], // C major
+      [98.0, 123.47, 146.83],  // G major
+    ],
+    bass: [55.0, 43.65, 65.41, 49.0],
+    hasBeat: true,
+    filterHz: 1100,
+  },
+  deep_zen: {
+    id: 'deep_zen',
+    name: '432Hz Deep Zen',
+    mood: 'Transcendent & Still',
+    bpm: 56,
+    description: 'Resonant Tibetan singing bowl overtones and ultra-low meditative hum',
+    padType: 'sine',
+    leadType: 'sine',
+    chords: [
+      [216.0, 270.0, 324.0, 432.0], // 432Hz harmonic series
+      [180.0, 225.0, 270.0, 360.0],
+      [162.0, 216.0, 270.0, 324.0],
+      [144.0, 180.0, 216.0, 288.0],
+    ],
+    bass: [54.0, 45.0, 40.5, 36.0],
+    hasBeat: false,
+    filterHz: 850,
+  },
   off: {
     id: 'off',
     name: 'No Music (Silent)',
@@ -128,16 +204,28 @@ export const MUSIC_TRACKS: Record<MusicTrackId, MusicTrackDefinition> = {
 
 export function inferMusicTrackFromPrompt(prompt: string): MusicTrackId {
   const q = (prompt || '').toLowerCase();
-  if (/\b(space|black hole|history|war|ancient|documentary|epic|universe|cosmos|planet|mystery|cinema|trailer)\b|(अंतरिक्ष|इतिहास|कहानी)/i.test(q)) {
+  if (/\b(synthwave|retro|80s|arcade|neon|outrun|cyberpunk|grid|future)\b/i.test(q)) {
+    return 'synthwave';
+  }
+  if (/\b(acoustic|nature|guitar|folk|earth|forest|animals|organic|garden|wildlife)\b/i.test(q)) {
+    return 'acoustic';
+  }
+  if (/\b(epic|orchestral|orchestra|symphony|heroic|battle|trailer|action)\b/i.test(q)) {
+    return 'epic_orchestral';
+  }
+  if (/\b(space|galaxy|universe|black hole|cosmos|stars|cinematic|noir|drama)\b|(अंतरिक्ष|कहानी)/i.test(q)) {
     return 'cinematic';
   }
-  if (/\b(ai|neural|cyber|code|coding|programming|algorithm|robot|future|crypto|chip|quantum|tech)\b|(एआई|कोड|टेक्नोलॉजी)/i.test(q)) {
+  if (/\b(meditation|zen|calm|peace|sleep|breathe|yoga|healing|soul|spirit|mindfulness)\b|(योग|ध्यान|शांति)/i.test(q)) {
+    return 'deep_zen';
+  }
+  if (/\b(ai|neural|cyber|code|coding|programming|algorithm|robot|chip|quantum|tech)\b|(एआई|कोड|टेक्नोलॉजी)/i.test(q)) {
     return 'tech';
   }
   if (/\b(cmms|maintenance|factory|business|startup|finance|saas|enterprise|strategy|marketing|report|analytics|kpi)\b/i.test(q)) {
     return 'corporate';
   }
-  if (/\b(cooking|recipe|coffee|music|study|relax|health|yoga|sleep|art|design|travel|nature|garden|food)\b|(खाना|स्वास्थ्य|प्रकृति)/i.test(q)) {
+  if (/\b(cooking|recipe|coffee|music|study|relax|food)\b|(खाना)/i.test(q)) {
     return 'lofi';
   }
   return 'ambient';

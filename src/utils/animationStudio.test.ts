@@ -21,9 +21,13 @@ test('animationStudio: infers visual theme style from English and Hindi prompts'
   assert.equal(inferStyleFromPrompt('Solar horizon fitness launch story'), 'horizon');
   assert.equal(inferStyleFromPrompt('DNA genetics and human health'), 'oceanic');
   assert.equal(inferStyleFromPrompt('Finance wealth and investment strategy'), 'royal');
-  assert.equal(inferStyleFromPrompt('अंतरिक्ष और ग्रहों की कहानी'), 'cosmic');
+  assert.equal(inferStyleFromPrompt(' अंतरिक्ष और ग्रहों की कहानी'), 'cosmic');
   assert.equal(inferStyleFromPrompt('History of printing press'), 'royal');
-  assert.equal(Object.keys(ANIMATION_THEMES).length, 8);
+  assert.equal(inferStyleFromPrompt('Cyberpunk noir synthwave neon laser'), 'cyberpunk_neon');
+  assert.equal(inferStyleFromPrompt('35mm gold cinema movie trailer'), 'cinema_gold');
+  assert.equal(inferStyleFromPrompt('BBC earth wildlife documentary ecosystem'), 'documentary_slate');
+  assert.equal(inferStyleFromPrompt('Quantum entanglement and particle superposition'), 'quantum_matrix');
+  assert.equal(Object.keys(ANIMATION_THEMES).length, 12);
 });
 
 test('animationStudio: exposes 720p and 1080p export dimensions across aspect ratios', () => {
@@ -33,27 +37,40 @@ test('animationStudio: exposes 720p and 1080p export dimensions across aspect ra
   assert.deepEqual(getExportDimensions('9:16', '1080p'), { width: 1080, height: 1920 });
   assert.deepEqual(getExportDimensions('1:1', '720p'), { width: 960, height: 960 });
   assert.deepEqual(getExportDimensions('1:1', '1080p'), { width: 1080, height: 1080 });
+  assert.deepEqual(getExportDimensions('21:9', '720p'), { width: 1680, height: 720 });
+  assert.deepEqual(getExportDimensions('21:9', '1080p'), { width: 2560, height: 1080 });
+  assert.deepEqual(getExportDimensions('4:5', '720p'), { width: 768, height: 960 });
+  assert.deepEqual(getExportDimensions('4:5', '1080p'), { width: 1080, height: 1350 });
 });
 
-test('animationStudio: infers diverse music tracks and exposes 6 tracks', () => {
-  assert.equal(Object.keys(MUSIC_TRACKS).length, 6);
+test('animationStudio: infers diverse music tracks and exposes 10 tracks', () => {
+  assert.equal(Object.keys(MUSIC_TRACKS).length, 10);
   assert.equal(inferMusicTrackFromPrompt('Black holes in deep space'), 'cinematic');
   assert.equal(inferMusicTrackFromPrompt('CMMS factory maintenance platform'), 'corporate');
   assert.equal(inferMusicTrackFromPrompt('AI neural networks and coding'), 'tech');
+  assert.equal(inferMusicTrackFromPrompt('Synthwave neon retro 80s'), 'synthwave');
+  assert.equal(inferMusicTrackFromPrompt('Acoustic fingerpicked guitar story'), 'acoustic');
+  assert.equal(inferMusicTrackFromPrompt('Epic orchestral symphonic movie score'), 'epic_orchestral');
+  assert.equal(inferMusicTrackFromPrompt('Deep zen meditation singing bowl'), 'deep_zen');
 });
 
 test('animationStudio: builds multi-scene storyboard with valid durations, layouts and knowledge brief', () => {
   const project = buildDeterministicStoryboard('Build a CMMS equipment maintenance platform', {
-    aspectRatio: '16:9',
+    aspectRatio: '21:9',
     resolution: '1080p',
     sceneCount: 4,
   });
   assert.equal(project.scenes.length, 4);
   assert.equal(project.styleId, 'blueprint');
+  assert.equal(project.aspectRatio, '21:9');
   assert.equal(project.resolution, '1080p');
   assert.ok(ANIMATION_THEMES[project.styleId]);
   assert.ok(project.summary && project.summary.length > 20);
   assert.ok(project.keyTakeaways && project.keyTakeaways.length >= 2);
+  assert.ok(project.topicDossier);
+  assert.ok(project.topicDossier.corePrinciples.length >= 3);
+  assert.ok(project.topicDossier.verifiedMetrics.length >= 3);
+  assert.ok(project.topicDossier.actionableInsights.length >= 3);
   assert.ok(getTotalDurationSec(project.scenes) >= 12);
   const layouts = new Set(project.scenes.map((s) => s.layout));
   assert.ok(layouts.size >= 3, 'Expected diverse scene layouts');

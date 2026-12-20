@@ -8,6 +8,7 @@ import {
 } from './store.ts';
 import {
   configureTrainingDepsForTests,
+  getTrainingState,
   parseTrainingChatCommand,
   pickNextTrainingTopic,
   runMaxKnowledgeTrainingSession,
@@ -30,6 +31,11 @@ test('parseTrainingChatCommand detects start, stop, status, and ignores normal q
   assert.equal(start.action, 'start');
   assert.equal(start.intervalSeconds, 30);
   assert.deepEqual(start.customTopics, ['Rust ownership', 'WebSockets']);
+
+  const startUserPrompt = parseTrainingChatCommand(
+    'training of LLM should be started now and until i say it to stop the training and the facts should be reala nd original and all types of knowledge it shuold have'
+  );
+  assert.equal(startUserPrompt.action, 'start');
 
   const status = parseTrainingChatCommand('What is the training status?');
   assert.equal(status.action, 'status');
@@ -121,6 +127,7 @@ test('accuracy gate rejects low-confidence or sourceless findings and preserves 
 });
 
 test('startTrainingLoop runs scheduled cycles until stopTrainingLoop halts it cleanly', async () => {
+  const prevState = getTrainingState();
   const testTopic = `LoopCheck-${Date.now()}`;
   let callCount = 0;
 
@@ -141,32 +148,46 @@ test('startTrainingLoop runs scheduled cycles until stopTrainingLoop halts it cl
     expandTopics: async () => [],
   });
 
-  const started = startTrainingLoop({
-    intervalSeconds: 15,
-    customTopics: [testTopic],
-    delayMsOverride: 25,
-  });
-  assert.equal(started.status, 'running');
-  assert.equal(started.autoRun, true);
+  try {
+    const started = startTrainingLoop({
+      intervalSeconds: 15,
+      customTopics: [testTopic],
+      delayMsOverride: 25,
+    });
+    assert.equal(started.status, 'running');
+    assert.equal(started.autoRun, true);
 
-  await new Promise((resolve) => setTimeout(resolve, 120));
-  assert.ok(callCount >= 1, `Expected at least 1 cycle to execute, got ${callCount}`);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.ok(callCount >= 1, `Expected at least 1 cycle to execute, got ${callCount}`);
 
-  const stopped = stopTrainingLoop('Stopped by unit test');
-  assert.equal(stopped.status, 'stopped');
-  assert.equal(stopped.autoRun, false);
-  assert.equal(stopped.nextCycleAt, undefined);
+    const stopped = stopTrainingLoop('Stopped by unit test');
+    assert.equal(stopped.status, 'stopped');
+    assert.equal(stopped.autoRun, false);
+    assert.equal(stopped.nextCycleAt, undefined);
 
-  const countAtStop = callCount;
-  await new Promise((resolve) => setTimeout(resolve, 80));
-  assert.equal(callCount, countAtStop);
-
-  for (const f of listAllVerifiedFacts()) {
-    if (f.topic.startsWith(testTopic)) {
-      deleteVerifiedFact(f.id);
+    const countAtStop = callCount;
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(callCount, countAtStop);
+  } finally {
+    for (const f of listAllVerifiedFacts()) {
+      if (f.topic.startsWith(testTopic)) {
+        deleteVerifiedFact(f.id);
+      }
     }
+    updateTrainingState({
+      status: prevState.status,
+      autoRun: prevState.autoRun,
+      intervalSeconds: prevState.intervalSeconds,
+      customTopics: prevState.customTopics.filter((t) => !t.startsWith('LoopCheck-')),
+      recentLogs: prevState.recentLogs.filter((l) => !l.topic.includes('LoopCheck-')),
+      cyclesCompleted: prevState.cyclesCompleted,
+      factsAddedCount: prevState.factsAddedCount,
+      factsUpdatedCount: prevState.factsUpdatedCount,
+      stoppedAt: prevState.stoppedAt,
+      currentTopic: undefined,
+    });
+    configureTrainingDepsForTests();
   }
-  configureTrainingDepsForTests();
 });
 
 test('parseTrainingChatCommand recognizes max-knowledge training command and runMaxKnowledgeTrainingSession populates DB + RAG', async () => {

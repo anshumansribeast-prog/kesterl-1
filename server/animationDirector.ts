@@ -37,6 +37,10 @@ const VALID_MUSIC: MusicTrackId[] = [
   'lofi',
   'cinematic',
   'tech',
+  'synthwave',
+  'acoustic',
+  'epic_orchestral',
+  'deep_zen',
   'off',
 ];
 
@@ -66,7 +70,7 @@ export async function generateStoryboardProject(input: {
       contents: [input.prompt.trim().slice(0, 700)],
       config: {
         systemInstruction:
-          'You are an educational documentary & motion graphics director. Convert ANY user topic (science, tech, history, coding, health, finance, cooking, CMMS, sports, etc.) into an accurate, knowledge-rich 4-to-5 scene animated video storyboard JSON. Vary the layout across scenes! Reply ONLY with valid JSON: {"title": string, "category": string, "summary": string, "keyTakeaways": [string, string, string], "musicTrackId": "ambient"|"corporate"|"lofi"|"cinematic"|"tech", "scenes": [{"kicker": string, "title": string, "subtitle": string, "durationSec": number (3.5-5), "layout": "hero_split"|"stat_spotlight"|"fact_cards"|"timeline_steps"|"quote_focus", "motif": "orbit"|"wave"|"grid"|"particles"|"bars"|"burst"|"helix", "transition": "fade"|"slide"|"zoom", "statValue": string (optional short metric like "99.4%" or "-35%" for stat_spotlight/quote_focus), "statLabel": string (optional), "bulletFacts": [string, string, string, string] (optional 4 crisp factual points for fact_cards/timeline_steps)}]}. Match the prompt language (English or Hindi Devanagari). Keep titles under 42 chars, subtitles under 100 chars, and each bulletFact under 56 chars. Include real verified knowledge and numbers where applicable.',
+          'You are an educational documentary & motion graphics director. Convert ANY user topic (science, tech, history, coding, health, finance, cooking, CMMS, sports, etc.) into an accurate, knowledge-rich 4-to-5 scene animated video storyboard JSON. Vary the layout across scenes! Reply ONLY with valid JSON: {"title": string, "category": string, "summary": string, "keyTakeaways": [string, string, string], "musicTrackId": "ambient"|"corporate"|"lofi"|"cinematic"|"tech"|"synthwave"|"acoustic"|"epic_orchestral"|"deep_zen", "scenes": [{"kicker": string, "title": string, "subtitle": string, "durationSec": number (3.5-5), "layout": "hero_split"|"stat_spotlight"|"fact_cards"|"timeline_steps"|"quote_focus", "motif": "orbit"|"wave"|"grid"|"particles"|"bars"|"burst"|"helix", "transition": "fade"|"slide"|"zoom", "statValue": string (optional short metric like "99.4%" or "-35%" for stat_spotlight/quote_focus), "statLabel": string (optional), "bulletFacts": [string, string, string, string] (optional 4 crisp factual points for fact_cards/timeline_steps)}]}. Match the prompt language (English or Hindi Devanagari). Keep titles under 42 chars, subtitles under 100 chars, and each bulletFact under 56 chars. Include real verified knowledge and numbers where applicable.',
         responseMimeType: 'application/json',
       },
     });

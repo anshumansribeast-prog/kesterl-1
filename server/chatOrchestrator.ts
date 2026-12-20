@@ -255,8 +255,8 @@ export async function executeKestrelChatTurn(input: {
 
   const activeProjects = isAdmin ? listProjectProfiles() : [];
 
-  // 1. Handle Admin Continuous Training Loop control commands in chat
-  if (isAdmin && !preFetchedAudits && fedProjectConfirmations.length === 0) {
+  // 1. Handle Continuous Training Loop control commands in chat
+  if (!preFetchedAudits && fedProjectConfirmations.length === 0) {
     const trainCmd = parseTrainingChatCommand(trimmed);
     if (trainCmd.action === 'stop') {
       const stoppedState = stopTrainingLoop('Stopped via chat command');

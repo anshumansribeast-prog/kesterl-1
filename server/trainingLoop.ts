@@ -152,14 +152,16 @@ export function parseTrainingChatCommand(text: string): ParsedTrainingCommand {
   const clean = text.trim();
   const lower = clean.toLowerCase();
 
-  // Explicit stop commands
+  // Explicit stop commands (guarding against "until I say stop" which is a start duration condition)
+  const isUntilStopCondition = /\buntil\s+i\s+(?:say|tell)/i.test(lower);
   if (
-    /^(?:stop|pause|halt)(?:\s+(?:the\s+)?(?:training|loop|trainer|learning|bot))?(?:\s+now)?[.!]*$/i.test(
+    !isUntilStopCondition &&
+    (/^(?:stop|pause|halt)(?:\s+(?:the\s+)?(?:training|loop|trainer|learning|bot))?(?:\s+now)?[.!]*$/i.test(
       lower,
     ) ||
-    /\b(?:stop|pause|halt|end|disable)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+)?(?:training|learning)(?:\s+loop)?\b/i.test(
-      lower,
-    )
+      /\b(?:stop|pause|halt|end|disable)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+)?(?:training|learning)(?:\s+loop)?\b/i.test(
+        lower,
+      ))
   ) {
     return { action: 'stop', customTopics: [] };
   }
@@ -185,11 +187,16 @@ export function parseTrainingChatCommand(text: string): ParsedTrainingCommand {
 
   // Explicit start / train continuously command
   const isStartCommand =
-    /\b(?:start|resume|enable|run|begin)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+)?training(?:\s+loop)?\b/i.test(
+    /\b(?:start|resume|enable|run|begin)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+|llm\s+|ai\s+|model\s+)?training(?:\s+loop)?\b/i.test(
       lower,
     ) ||
-    /\btrain\s+(?:the\s+|my\s+)?(?:chatbot|kestrel|bot)\b/i.test(lower) ||
-    /\btrain\s+continuously\b/i.test(lower);
+    /\btraining\s+(?:of\s+(?:the\s+|my\s+)?(?:llm|chatbot|ai|model|assistant|kestrel)\s+)?(?:should\s+be\s+|is\s+|to\s+be\s+)?(?:started|running|active|initiated|begun)\b/i.test(
+      lower,
+    ) ||
+    (/\buntil\s+i\s+(?:tell|say)\s+(?:it\s+|you\s+)?to\s+stop\b/i.test(lower) && /\btrain(?:ing)?\b/i.test(lower)) ||
+    /\btrain\s+(?:the\s+|my\s+)?(?:chatbot|kestrel|bot|llm|ai|model)\b/i.test(lower) ||
+    /\btrain\s+continuously\b/i.test(lower) ||
+    /\bcontinue\s+training\b/i.test(lower);
 
   if (isStartCommand) {
     const intervalMatch = lower.match(/\bevery\s+(\d+)\s*(?:s|sec|secs|seconds?)\b/);
@@ -204,15 +211,15 @@ export function parseTrainingChatCommand(text: string): ParsedTrainingCommand {
     const topicSegmentMatch = clean.match(
       /\b(?:on|about|topics?[:=]?)\s+([a-zA-Z0-9,.\s&+/()-]{3,180})$/i,
     );
-    const customTopics = topicSegmentMatch?.[1]
-      ? topicSegmentMatch[1]
+    const rawTopics = (topicSegmentMatch?.[1] || '')
+      .replace(/\b(?:and\s+)?until\s+i\s+(?:say|tell)(?:\s+it)?\s+(?:to\s+)?stop(?:\s+the\s+training)?.*$/gi, '')
+      .replace(/\band\s+the\s+facts\s+should\s+be.*$/gi, '')
+      .replace(/\bin\s+a\s+loop\b/gi, '')
+      .trim();
+    const customTopics = rawTopics
+      ? rawTopics
           .split(/[,;]+/)
-          .map((t) =>
-            t
-              .replace(/\buntil\s+i\s+say\s+stop\b/gi, '')
-              .replace(/\bin\s+a\s+loop\b/gi, '')
-              .trim(),
-          )
+          .map((t) => t.trim())
           .filter((t) => t.length >= 3)
       : [];
 
