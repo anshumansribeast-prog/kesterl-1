@@ -3,6 +3,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   ArrowUp,
+  BookmarkPlus,
   Bot,
   Brain,
   Check,
@@ -10,7 +11,9 @@ import {
   ChevronUp,
   Code2,
   Copy,
+  Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   Globe,
   Image as ImageIcon,
@@ -34,7 +37,6 @@ import type {
   IndianVoiceProfileId,
   LanguageCode,
   MultimodalAttachment,
-  OrchestratorTask,
   PipelineTrace,
   TrainingLoopState,
   UserKestrelPreferences,
@@ -87,18 +89,12 @@ interface ChatViewProps {
   canRetry?: boolean;
   onRetry?: () => void;
   onStopTraining?: () => Promise<void>;
-  onDecideApproval?: (
-    approvalId: string,
-    decision: 'approved' | 'denied',
-  ) => Promise<void>;
   onSendMessage: (
     text: string,
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
     options?: { voiceMode?: boolean },
   ) => Promise<void>;
-  agentInstances?: AgentInstance[];
-  orchestratorTasks?: OrchestratorTask[];
   verifiedFacts?: VerifiedFact[];
   authFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
@@ -321,10 +317,7 @@ export function ChatView({
   canRetry,
   onRetry,
   onStopTraining,
-  onDecideApproval,
   onSendMessage,
-  agentInstances = [],
-  orchestratorTasks = [],
   verifiedFacts = [],
   authFetch,
 }: ChatViewProps) {
@@ -333,7 +326,8 @@ export function ChatView({
   const [attachments, setAttachments] = useState<MultimodalAttachment[]>([]);
   const [isRecording, setIsRecording] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
-  const [decidingApprovalId, setDecidingApprovalId] = useState<string | null>(null);
+  const [savingKnowledgeId, setSavingKnowledgeId] = useState<string | null>(null);
+  const [savedKnowledgeId, setSavedKnowledgeId] = useState<string | null>(null);
   const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(
     null,
   );
@@ -645,10 +639,8 @@ export function ChatView({
 
                   const showTrace =
                     Boolean(msg.trace) &&
-                    (msg.trace!.route === 'multi_agent_orchestration' ||
-                      Boolean(msg.trace!.summonedAgents?.length) ||
-                      Boolean(msg.trace!.pendingApprovalId) ||
-                      (isAdmin && msg.trace!.route !== 'conversational'));
+                    isAdmin &&
+                    msg.trace!.route !== 'conversational';
 
                   return (
                     <article
@@ -677,63 +669,6 @@ export function ChatView({
                           {msg.content}
                         </Markdown>
                       </div>
-
-                      {msg.pendingApproval && (
-                        <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-300">
-                              <ShieldAlert className="h-4 w-4 shrink-0" />
-                              <span>
-                                Safety Approval Gate · {msg.pendingApproval.title}
-                              </span>
-                            </div>
-                            <span className="font-mono uppercase text-[11px] text-amber-700 dark:text-amber-400">
-                              {msg.pendingApproval.status}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-zinc-700 dark:text-zinc-300">
-                            {msg.pendingApproval.actionSummary}
-                          </p>
-                          {msg.pendingApproval.status === 'pending' && onDecideApproval && (
-                            <div className="mt-3 flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                disabled={decidingApprovalId === msg.pendingApproval.id}
-                                onClick={async () => {
-                                  if (!msg.pendingApproval) return;
-                                  setDecidingApprovalId(msg.pendingApproval.id);
-                                  try {
-                                    await onDecideApproval(msg.pendingApproval.id, 'approved');
-                                  } finally {
-                                    setDecidingApprovalId(null);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                                <span>Approve Execution</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={decidingApprovalId === msg.pendingApproval.id}
-                                onClick={async () => {
-                                  if (!msg.pendingApproval) return;
-                                  setDecidingApprovalId(msg.pendingApproval.id);
-                                  try {
-                                    await onDecideApproval(msg.pendingApproval.id, 'denied');
-                                  } finally {
-                                    setDecidingApprovalId(null);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:bg-zinc-900 dark:text-red-300"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                                <span>Deny</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
 
                       {msg.sources &&
                         msg.sources.some((s) => Boolean(safeExternalUrl(s.uri))) && (
@@ -775,6 +710,39 @@ export function ChatView({
                               <span>Open Live Preview: {msg.artifact.title}</span>
                             </button>
                           )}
+                          {msg.fileArtifacts &&
+                            msg.fileArtifacts.map((fileArt) => (
+                              <button
+                                key={fileArt.id}
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const res = authFetch
+                                      ? await authFetch(fileArt.downloadUrl)
+                                      : await fetch(fileArt.downloadUrl);
+                                    if (!res.ok) return;
+                                    const blob = await res.blob();
+                                    const url = URL.createObjectURL(blob);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = fileArt.filename;
+                                    document.body.appendChild(a);
+                                    a.click();
+                                    a.remove();
+                                    URL.revokeObjectURL(url);
+                                  } catch {
+                                    // ignore download error gracefully
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-600/30 bg-emerald-50/80 px-3 py-1.5 text-xs font-medium text-emerald-800 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70 whitespace-nowrap"
+                              >
+                                <FileSpreadsheet className="h-3.5 w-3.5" />
+                                <span>
+                                  Download {fileArt.filename} ({fileArt.rowCount} rows)
+                                </span>
+                                <Download className="h-3 w-3" />
+                              </button>
+                            ))}
                         </div>
 
                         <div className="flex items-center gap-1">
@@ -801,6 +769,54 @@ export function ChatView({
                               <span>
                                 {speakingMessageId === msg.id ? 'Stop' : 'Speak'}
                               </span>
+                            </button>
+                          )}
+
+                          {authFetch && (
+                            <button
+                              type="button"
+                              disabled={savingKnowledgeId === msg.id}
+                              onClick={async () => {
+                                if (!authFetch) return;
+                                setSavingKnowledgeId(msg.id);
+                                try {
+                                  const firstHeading = msg.content.match(/^#{1,3}\s+([^\n]+)/m)?.[1];
+                                  const fallbackTitle = msg.content
+                                    .replace(/[#*_`>]/g, '')
+                                    .trim()
+                                    .slice(0, 64);
+                                  const res = await authFetch('/api/knowledge/documents', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                      title: (firstHeading || fallbackTitle || 'Saved Chat Insight').slice(0, 120),
+                                      content: msg.content,
+                                      sourceType: 'manual_note',
+                                      publisher: 'Assistant Chat',
+                                    }),
+                                  });
+                                  if (res.ok) {
+                                    setSavedKnowledgeId(msg.id);
+                                    setTimeout(() => setSavedKnowledgeId(null), 2400);
+                                  }
+                                } finally {
+                                  setSavingKnowledgeId(null);
+                                }
+                              }}
+                              aria-label="Save response to Knowledge Center"
+                              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 whitespace-nowrap"
+                            >
+                              {savedKnowledgeId === msg.id ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                                  <span>Saved</span>
+                                </>
+                              ) : (
+                                <>
+                                  <BookmarkPlus className="h-3.5 w-3.5" />
+                                  <span>{savingKnowledgeId === msg.id ? 'Saving...' : 'Save Note'}</span>
+                                </>
+                              )}
                             </button>
                           )}
 

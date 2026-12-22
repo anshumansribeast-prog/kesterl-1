@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import type {
-  ApprovalRequest,
   AuthUser,
   ChatMessage,
   Conversation,
@@ -8,7 +7,6 @@ import type {
   GreetingQuote,
   GroundingSource,
   MultimodalAttachment,
-  OrchestratedAgentSummary,
   PipelineStep,
   PipelineTrace,
   ProjectWebsiteProfile,
@@ -27,16 +25,12 @@ import {
   detectNewsOrTimeSensitiveIntent,
   detectWebsiteIntent,
 } from '../src/utils/knowledgeEngine.ts';
-import { detectEnterpriseSoftwareType } from '../src/utils/enterpriseSoftwareBuilder.ts';
-import {
-  detectCmmsTemplateId,
-  getCmmsTemplate,
-} from '../src/utils/cmmsTemplates.ts';
 import {
   analyzeWebsiteIntentAndDomain,
   filterDomainIsolatedHistory,
   runUniversalWebsitePipeline,
 } from '../src/utils/websiteEngine.ts';
+import { detectLanguageFromText } from '../src/utils/multilingualEngine.ts';
 import { buildSystemInstructionWithContext } from '../src/utils/promptBuilder.ts';
 import { logChatTurnToFile } from './chatLogger.ts';
 import {
@@ -65,10 +59,6 @@ import {
   mergeExtractedMemories,
   selectMemoryNotesForTurn,
 } from './memoryManager.ts';
-import {
-  type OrchestratorExecutionResult,
-  runAutonomousOrchestration,
-} from './orchestratorEngine.ts';
 import {
   getUserPreferences,
   listAuthorizedKnowledgeChunks,
@@ -146,25 +136,6 @@ function formatLiveEvidenceAnswer(
   return `Here is verified information gathered for **${topic}** from Kestrel's autonomous reference pipeline:\n\n${bullets}\n\nLet me know if you want deeper technical detail, code examples, or a webpage built around this.`;
 }
 
-function formatAgentTeamSummary(
-  orchestration: OrchestratorExecutionResult,
-): string {
-  if (orchestration.agentSummaries.length === 0) return '';
-  const lang = orchestration.plan.detectedLanguage;
-  const header =
-    lang.code === 'hi'
-      ? `**सक्रिय विशेषज्ञ एजेंट्स (${orchestration.agentSummaries.length} · ${orchestration.plan.executionMode})**`
-      : lang.code === 'hi-Latn'
-        ? `**Summoned Specialist Agents (${orchestration.agentSummaries.length} · ${orchestration.plan.executionMode} mode)**`
-        : `**Coordinated Specialist Agents (${orchestration.agentSummaries.length} · ${orchestration.plan.executionMode} execution)**`;
-
-  const lines = orchestration.agentSummaries.map(
-    (s) =>
-      `- **${s.name}** (${s.status}${s.toolsUsed.length ? ` · tools: ${s.toolsUsed.join(', ')}` : ''}): ${s.summary}`,
-  );
-  return `${header}\n${lines.join('\n')}`;
-}
-
 export async function executeKestrelChatTurn(input: {
   authUser: AuthUser;
   conversationId: string;
@@ -174,7 +145,6 @@ export async function executeKestrelChatTurn(input: {
   extraVerifiedFacts?: VerifiedFact[];
   extraGreetingQuotes?: GreetingQuote[];
   attachments?: MultimodalAttachment[];
-  forceAgents?: string[];
   deps?: ChatOrchestratorDeps;
 }): Promise<ExecutedChatTurn> {
   const startedAt = Date.now();
@@ -408,56 +378,14 @@ export async function executeKestrelChatTurn(input: {
     }
   }
 
-  // 1B. Run Kestrel Master Orchestrator (Language Detection, Safety Approval Gate, Dynamic Agent Summoning & Categorized Memory)
+  // 1A. Casual Greeting & Language Detection
   const isPureGreeting =
     matchCasualGreeting(
       trimmed,
       combinedGreetings.length > 0 ? combinedGreetings : DEFAULT_GREETING_QUOTES,
       Math.floor(history.length / 2),
     ) !== null;
-
-  const orchestration = isPureGreeting
-    ? null
-    : await runAutonomousOrchestration({
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        verifiedFacts: combinedVerifiedFacts,
-        attachments: input.attachments,
-        forceAgents: input.forceAgents,
-      });
-
-  if (orchestration?.blockedByApproval && orchestration.approvalRequest) {
-    return finalizeTurn({
-      startedAt,
-      authUser: input.authUser,
-      conversationId: input.conversationId,
-      userText: trimmed,
-      history,
-      replyText: orchestration.synthesizedBrief,
-      route: 'multi_agent_orchestration',
-      verificationStatus: 'approval_required',
-      providerUsed: 'kestrel-native',
-      modelUsed: 'kestrel-safety-gate',
-      retrievedFromInternet: false,
-      sources: [],
-      memoryNotesUsedCount: orchestration.recalledMemories.length,
-      contextChunksUsed: [],
-      extractedMemories: [],
-      detectedLanguage: orchestration.plan.detectedLanguage,
-      summonedAgents: orchestration.agentSummaries,
-      pendingApproval: orchestration.approvalRequest,
-      executionMode: orchestration.plan.executionMode,
-      attachments: input.attachments,
-      steps: [
-        {
-          label: 'Safety Approval Gate',
-          detail: `Paused ${orchestration.approvalRequest.title} pending explicit user confirmation.`,
-          status: 'done',
-        },
-      ],
-    });
-  }
+  const detectedLanguage: DetectedLanguageResult = detectLanguageFromText(trimmed);
 
   // 1C. Deterministic Exact Arithmetic Reasoning Tool (zero eval)
   const exactMathExpr = detectExactMathQuery(trimmed);
@@ -480,7 +408,7 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: 0,
         contextChunksUsed: [],
         extractedMemories: [],
-        detectedLanguage: orchestration?.plan.detectedLanguage,
+        detectedLanguage,
         steps: [
           {
             label: 'Deterministic Math Tool',
@@ -551,7 +479,7 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: 0,
         contextChunksUsed: docMatches,
         extractedMemories: [],
-        detectedLanguage: orchestration?.plan.detectedLanguage,
+        detectedLanguage,
         steps: [
           {
             label: 'Knowledge Core Hybrid Retrieval',
@@ -604,14 +532,6 @@ export async function executeKestrelChatTurn(input: {
       },
     ];
 
-    if (orchestration && orchestration.agentSummaries.length > 0) {
-      steps.push({
-        label: 'Autonomous Agent Orchestrator',
-        detail: `Coordinated ${orchestration.agentSummaries.length} specialist(s) (${orchestration.plan.executionMode}) in ${orchestration.plan.detectedLanguage.name}.`,
-        status: 'done',
-      });
-    }
-
     if (preFetchedAudits && preFetchedAudits.length > 0) {
       steps.push({
         label: 'Website Audit Scanner',
@@ -625,50 +545,30 @@ export async function executeKestrelChatTurn(input: {
         ?.filter((a) => a.report.reachable)
         .map((a) => ({ title: a.profile.name, uri: a.profile.url })) ?? [];
 
-    const agentSummaryBlock =
-      orchestration && orchestration.agentSummaries.length > 0 && !isPureGreeting
-        ? `\n\n---\n${formatAgentTeamSummary(orchestration)}`
-        : '';
-
-    const replyWithOrchestration =
-      isSpecialLocalHandled || !orchestration || orchestration.agentSummaries.length === 0
-        ? result.replyText
-        : result.usedFallback || /not sure about that specific topic yet/i.test(result.replyText)
-          ? formatAgentTeamSummary(orchestration)
-          : `${result.replyText}${agentSummaryBlock}`;
-
     return finalizeTurn({
       startedAt,
       authUser: input.authUser,
       conversationId: input.conversationId,
       userText: trimmed,
       history,
-      replyText: replyWithOrchestration,
+      replyText: result.replyText,
       route:
         preFetchedAudits && preFetchedAudits.length > 0
           ? 'project_audit'
           : result.artifact
             ? 'website_builder'
-            : orchestration && orchestration.agentSummaries.length > 0
-              ? 'multi_agent_orchestration'
-              : result.contextChunksUsed.length > 0
-                ? 'verified_database'
-                : 'conversational',
-      verificationStatus:
-        orchestration && orchestration.agentSummaries.length > 0 && !result.artifact
-          ? 'agent_orchestrated'
-          : result.verificationStatus,
+            : result.contextChunksUsed.length > 0
+              ? 'verified_database'
+              : 'conversational',
+      verificationStatus: result.verificationStatus,
       providerUsed: 'kestrel-native',
       modelUsed: result.modelUsed,
       retrievedFromInternet: auditSources.length > 0,
       sources: auditSources,
-      memoryNotesUsedCount:
-        result.memoryNotesUsed.length + (orchestration?.recalledMemories.length ?? 0),
+      memoryNotesUsedCount: result.memoryNotesUsed.length,
       contextChunksUsed: result.contextChunksUsed,
       extractedMemories: result.extractedMemories.map((m) => m.content),
-      detectedLanguage: orchestration?.plan.detectedLanguage || result.detectedLanguage,
-      summonedAgents: orchestration?.agentSummaries,
-      executionMode: orchestration?.plan.executionMode,
+      detectedLanguage: result.detectedLanguage || detectedLanguage,
       attachments: input.attachments,
       steps,
       artifact: result.artifact,
@@ -765,41 +665,6 @@ export async function executeKestrelChatTurn(input: {
             status: 'done',
           },
         ],
-      });
-    }
-
-    if (detectEnterpriseSoftwareType(trimmed) === 'cmms') {
-      const tpl = getCmmsTemplate(detectCmmsTemplateId(trimmed));
-      const cmmsResult = runUniversalWebsitePipeline({ prompt: trimmed });
-      return finalizeTurn({
-        startedAt,
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        history,
-        replyText: cmmsResult.replyText,
-        route: 'website_builder',
-        verificationStatus: 'website_artifact',
-        providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-cmms-suite-v3',
-        retrievedFromInternet: false,
-        sources: [],
-        memoryNotesUsedCount: 0,
-        contextChunksUsed: [],
-        extractedMemories: extractedMemories.map((m) => m.content),
-        steps: [
-          {
-            label: `${tpl.shortLabel} Architect`,
-            detail: `Scaffolded ${tpl.label} ("${cmmsResult.title}") with drag-and-drop Kanban, 14-day PM Calendar, QR Asset Tag & Meter Logger, MRO Stock Deduction, MTTR/MTBF Reports & SQL/TS/API exports.`,
-            status: 'done',
-          },
-        ],
-        artifact: {
-          id: `cmms-${Date.now()}`,
-          title: cmmsResult.title,
-          html: cmmsResult.html,
-          createdAt: new Date().toISOString(),
-        },
       });
     }
 
@@ -951,11 +816,6 @@ export async function executeKestrelChatTurn(input: {
   const memoryBlock = [
     knownName ? `- User's preferred name: ${knownName}` : '',
     formatMemoryNotesBlock(memoryNotesUsed),
-    orchestration?.recalledMemories?.length
-      ? orchestration.recalledMemories
-          .map((m) => `- [${m.memoryType.toUpperCase()} MEMORY]: ${m.content}`)
-          .join('\n')
-      : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -971,7 +831,6 @@ export async function executeKestrelChatTurn(input: {
 
   const contextBlock = [
     formatContextBlock(contextChunksUsed),
-    orchestration?.synthesizedBrief || '',
     attachmentContext,
   ]
     .filter(Boolean)
@@ -979,7 +838,7 @@ export async function executeKestrelChatTurn(input: {
 
   const basePrompt = loadSystemPrompt();
   const voiceDirective = input.voiceMode
-    ? 'VOICE CONVERSATION MODE: Respond rapidly and naturally as an articulate live voice partner in 2–4 crisp, easy-to-speak sentences (Hindi/Hinglish/Indian English matching the user). Avoid bullet lists, markdown tables, or meta filler unless code/lists are explicitly requested.'
+    ? 'VOICE CONVERSATION MODE: Speak naturally and warmly like a modern, friendly human companion in 2–4 crisp, smooth, easy-to-speak sentences. Match the user language seamlessly (English, Hindi in Devanagari, or natural Hinglish). Avoid markdown symbols, bullet lists, tables, raw URLs, or stiff robotic filler unless the user explicitly asks for lists or code.'
     : '';
 
   const fullSystemInstruction = [
@@ -988,7 +847,11 @@ export async function executeKestrelChatTurn(input: {
       memoryNotesBlock: memoryBlock,
       contextBlock,
     }),
-    orchestration ? `LANGUAGE DIRECTIVE: ${orchestration.languageInstruction}` : '',
+    detectedLanguage.code === 'hi'
+      ? 'LANGUAGE DIRECTIVE: Reply naturally in clear Hindi (Devanagari).'
+      : detectedLanguage.code === 'hi-Latn'
+        ? 'LANGUAGE DIRECTIVE: Reply naturally in conversational Hinglish.'
+        : '',
     voiceDirective,
   ]
     .filter(Boolean)
@@ -1116,10 +979,7 @@ export async function executeKestrelChatTurn(input: {
       userText: trimmed,
       history,
       replyText: geminiReply.text,
-      route:
-        orchestration && orchestration.agentSummaries.length > 0
-          ? 'multi_agent_orchestration'
-          : route,
+      route,
       verificationStatus,
       providerUsed: 'gemini',
       modelUsed: geminiReply.modelUsed,
@@ -1128,9 +988,7 @@ export async function executeKestrelChatTurn(input: {
       memoryNotesUsedCount: memoryNotesUsed.length,
       contextChunksUsed,
       extractedMemories: extractedMemories.map((m) => m.content),
-      detectedLanguage: orchestration?.plan.detectedLanguage,
-      summonedAgents: orchestration?.agentSummaries,
-      executionMode: orchestration?.plan.executionMode,
+      detectedLanguage,
       attachments: input.attachments,
       steps,
     });
@@ -1165,17 +1023,12 @@ export async function executeKestrelChatTurn(input: {
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText:
-          orchestration && orchestration.agentSummaries.length > 0
-            ? `${nativeResult.replyText}\n\n---\n${formatAgentTeamSummary(orchestration)}`
-            : nativeResult.replyText,
+        replyText: nativeResult.replyText,
         route: nativeResult.artifact
           ? 'website_builder'
-          : orchestration && orchestration.agentSummaries.length > 0
-            ? 'multi_agent_orchestration'
-            : effectiveChunks.length > 0 || nativeResult.verificationStatus === 'verified_database'
-              ? 'verified_database'
-              : 'conversational',
+          : effectiveChunks.length > 0 || nativeResult.verificationStatus === 'verified_database'
+            ? 'verified_database'
+            : 'conversational',
         verificationStatus: nativeResult.verificationStatus,
         providerUsed: 'kestrel-native',
         modelUsed: nativeResult.modelUsed,
@@ -1184,18 +1037,16 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
         contextChunksUsed: effectiveChunks,
         extractedMemories: extractedMemories.map((m) => m.content),
-        detectedLanguage: orchestration?.plan.detectedLanguage || nativeResult.detectedLanguage,
-        summonedAgents: orchestration?.agentSummaries,
-        executionMode: orchestration?.plan.executionMode,
+        detectedLanguage: nativeResult.detectedLanguage || detectedLanguage,
         attachments: input.attachments,
         artifact: nativeResult.artifact,
         steps: [
           {
-            label: 'Autonomous Database & Native Engine',
+            label: 'Knowledge Base & Native Engine',
             detail:
               effectiveChunks.length > 0
-                ? `Answered directly from ${effectiveChunks.length} verified database record(s).`
-                : 'Answered directly from Kestrel autonomous coding, corpus, and memory engine.',
+                ? `Answered directly from ${effectiveChunks.length} verified knowledge record(s).`
+                : 'Answered directly from Kestrel knowledge, coding, and memory engine.',
             status: 'done',
           },
         ],
@@ -1210,18 +1061,10 @@ export async function executeKestrelChatTurn(input: {
     const synthesized = formatLiveEvidenceAnswer(
       trimmed,
       evidence.contextText,
-      (orchestration?.plan.detectedLanguage || nativeResult.detectedLanguage)?.code,
+      (nativeResult.detectedLanguage || detectedLanguage)?.code,
     );
 
-    const teamAddendum =
-      orchestration && orchestration.agentSummaries.length > 0
-        ? `\n\n---\n${formatAgentTeamSummary(orchestration)}`
-        : '';
-    const finalReply = synthesized
-      ? `${synthesized}${teamAddendum}`
-      : orchestration && orchestration.agentSummaries.length > 0
-        ? formatAgentTeamSummary(orchestration)
-        : nativeResult.replyText;
+    const finalReply = synthesized || nativeResult.replyText;
     const hasWebEvidence = Boolean(synthesized && evidence.sources.length > 0);
 
     return finalizeTurn({
@@ -1231,11 +1074,7 @@ export async function executeKestrelChatTurn(input: {
       userText: trimmed,
       history,
       replyText: finalReply,
-      route: hasWebEvidence
-        ? 'google_search'
-        : orchestration && orchestration.agentSummaries.length > 0
-          ? 'multi_agent_orchestration'
-          : 'conversational',
+      route: hasWebEvidence ? 'google_search' : 'conversational',
       verificationStatus: hasWebEvidence ? 'verified_web' : nativeResult.verificationStatus,
       providerUsed: 'kestrel-native',
       modelUsed: hasWebEvidence ? 'kestrel-autonomous-evidence-v1' : nativeResult.modelUsed,
@@ -1244,15 +1083,13 @@ export async function executeKestrelChatTurn(input: {
       memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
       contextChunksUsed,
       extractedMemories: extractedMemories.map((m) => m.content),
-      detectedLanguage: orchestration?.plan.detectedLanguage,
-      summonedAgents: orchestration?.agentSummaries,
-      executionMode: orchestration?.plan.executionMode,
+      detectedLanguage,
       attachments: input.attachments,
       steps: [
         {
-          label: 'Autonomous Reference Retrieval',
+          label: 'Reference Retrieval',
           detail: hasWebEvidence
-            ? `Retrieved ${evidence.sources.length} live Wikipedia & news source(s) seamlessly.`
+            ? `Retrieved ${evidence.sources.length} live Wikipedia & news source(s).`
             : 'Completed via Kestrel autonomous fallback engine.',
           status: 'done',
         },
@@ -1281,14 +1118,10 @@ function finalizeTurn(params: {
   artifact?: ChatMessage['artifact'];
   updatedProjectProfiles?: ProjectWebsiteProfile[];
   detectedLanguage?: DetectedLanguageResult;
-  summonedAgents?: OrchestratedAgentSummary[];
-  pendingApproval?: ApprovalRequest;
-  executionMode?: PipelineTrace['executionMode'];
   attachments?: MultimodalAttachment[];
 }): ExecutedChatTurn {
   const isAdmin = params.authUser.role === 'admin';
-  const showTrace = isAdmin || Boolean(params.summonedAgents?.length) || Boolean(params.pendingApproval);
-  const trace: PipelineTrace | undefined = showTrace
+  const trace: PipelineTrace | undefined = isAdmin
     ? {
         route: params.route,
         confidenceScore:
@@ -1311,9 +1144,6 @@ function finalizeTurn(params: {
         sources: params.sources,
         steps: params.steps,
         detectedLanguage: params.detectedLanguage,
-        summonedAgents: params.summonedAgents,
-        pendingApprovalId: params.pendingApproval?.id,
-        executionMode: params.executionMode,
       }
     : undefined;
 
@@ -1340,8 +1170,6 @@ function finalizeTurn(params: {
     providerUsed: params.providerUsed,
     modelUsed: params.modelUsed,
     detectedLanguage: params.detectedLanguage,
-    summonedAgents: params.summonedAgents,
-    pendingApproval: params.pendingApproval,
     trace,
     artifact: params.artifact,
   };

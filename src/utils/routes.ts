@@ -1,13 +1,9 @@
 import type { WorkspaceView } from '../types/assistant';
 
 export const VIEW_PATHS: Record<WorkspaceView, string> = {
-  chat: '/chat',
-  agents: '/agents',
-  tasks: '/tasks',
   knowledge: '/knowledge',
-  models: '/models',
+  chat: '/chat',
   projects: '/projects',
-  activity: '/activity',
   memory: '/memory',
   audits: '/audits',
   greetings: '/greetings',
@@ -32,18 +28,15 @@ export function resolveViewFromPathname(
   isAdmin: boolean,
 ): WorkspaceView {
   const normalized = pathname.toLowerCase().replace(/\/+$/, '') || '/';
-  if (normalized === '/agents') return 'agents';
-  if (normalized === '/tasks') return 'tasks';
-  if (normalized === '/knowledge') return 'knowledge';
-  if (normalized === '/models') return 'models';
+  if (normalized === '/knowledge' || normalized === '/') return 'knowledge';
+  if (normalized === '/chat' || normalized.startsWith('/chat/')) return 'chat';
   if (normalized === '/projects') return 'projects';
-  if (normalized === '/activity') return 'activity';
   if (normalized === '/memory') return 'memory';
   if (normalized === '/settings') return 'settings';
   if (normalized === '/studio' || normalized === '/video') return 'studio';
-  if (normalized === '/audits') return isAdmin ? 'audits' : 'chat';
-  if (normalized === '/greetings') return isAdmin ? 'greetings' : 'chat';
-  return 'chat';
+  if (normalized === '/audits') return isAdmin ? 'audits' : 'knowledge';
+  if (normalized === '/greetings') return isAdmin ? 'greetings' : 'knowledge';
+  return 'knowledge';
 }
 
 export function extractConversationIdFromPathname(
@@ -67,15 +60,12 @@ export function normalizeLegacyPathnameToHash(
   if (
     trimmed === '/chat' ||
     /^\/chat\/[^/]+$/i.test(trimmed) ||
-    trimmed === '/agents' ||
-    trimmed === '/tasks' ||
     trimmed === '/knowledge' ||
-    trimmed === '/models' ||
     trimmed === '/projects' ||
-    trimmed === '/activity' ||
     trimmed === '/memory' ||
     trimmed === '/audits' ||
     trimmed === '/greetings' ||
+    trimmed === '/studio' ||
     trimmed === '/settings' ||
     trimmed === '/auth' ||
     trimmed === '/login'

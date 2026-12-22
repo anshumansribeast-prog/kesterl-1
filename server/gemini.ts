@@ -38,6 +38,14 @@ import {
 const modelCooldowns = new Map<string, number>();
 let googleSearchToolBlockedUntil = 0;
 
+export function getGeminiModelCooldownSnapshot(nowMs: number = Date.now()): Record<string, { coolingDown: boolean; untilMs: number }> {
+  const out: Record<string, { coolingDown: boolean; untilMs: number }> = {};
+  for (const [model, until] of modelCooldowns.entries()) {
+    out[model] = { coolingDown: until > nowMs, untilMs: until };
+  }
+  return out;
+}
+
 export function hasGeminiApiKey(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
 }
@@ -128,6 +136,8 @@ async function generateWithModelFallback(
       if (isTransientOrQuotaError(err)) {
         if (isDailyQuotaError(err)) {
           recordModelCooldown(modelCooldowns, step.model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
+        } else if (isQuotaError(err)) {
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
         } else if (i === schedule.length - 1 || schedule[i + 1]?.model !== step.model) {
           recordModelCooldown(
             modelCooldowns,

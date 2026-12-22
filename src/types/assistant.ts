@@ -1,11 +1,7 @@
 export type WorkspaceView =
-  | 'chat'
-  | 'agents'
-  | 'tasks'
   | 'knowledge'
-  | 'models'
+  | 'chat'
   | 'projects'
-  | 'activity'
   | 'memory'
   | 'audits'
   | 'greetings'
@@ -29,6 +25,7 @@ export type VerificationStatus =
   | 'website_artifact'
   | 'agent_orchestrated'
   | 'approval_required'
+  | 'executed_tool'
   | 'none';
 
 export type SubscriptionTierId = 'free' | 'pro' | 'max';
@@ -317,6 +314,8 @@ export interface CategorizedMemoryRecord {
 
 export type KnowledgeGraphNodeType =
   | 'user'
+  | 'topic'
+  | 'document'
   | 'project'
   | 'conversation'
   | 'task'
@@ -414,7 +413,8 @@ export type RouteDecision =
   | 'training_loop'
   | 'website_builder'
   | 'project_audit'
-  | 'multi_agent_orchestration';
+  | 'multi_agent_orchestration'
+  | 'cmms_execution';
 
 export interface MatchedDocSummary {
   id: string;
@@ -456,6 +456,17 @@ export interface WebsiteArtifact {
   createdAt: string;
 }
 
+export interface ExecutionFileArtifact {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  module: string;
+  rowCount: number;
+  downloadUrl: string;
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -471,6 +482,7 @@ export interface ChatMessage {
   attachments?: Omit<MultimodalAttachment, 'dataUrl'>[];
   trace?: PipelineTrace;
   artifact?: WebsiteArtifact;
+  fileArtifacts?: ExecutionFileArtifact[];
 }
 
 export type UserRole = 'user' | 'admin';
@@ -793,6 +805,67 @@ export interface EvaluationBenchmarkRun {
   createdAt: string;
 }
 
+export interface KnowledgeLibraryDocument extends KnowledgeDocumentRecord {
+  excerpt: string;
+  readingTimeMin: number;
+  wordCount: number;
+}
+
+export interface KnowledgeLibraryStats {
+  totalEntries: number;
+  totalDocuments: number;
+  totalChunks: number;
+  verifiedFactsCount: number;
+  memoryNotesCount: number;
+  awaitingReviewCount: number;
+}
+
+export interface KnowledgeLibraryResponse {
+  documents: KnowledgeLibraryDocument[];
+  verifiedFacts: VerifiedFact[];
+  memoryNotes: CategorizedMemoryRecord[];
+  stats: KnowledgeLibraryStats;
+}
+
+export interface KnowledgeCitation {
+  index: number;
+  id: string;
+  sourceKind: 'document' | 'verified_fact';
+  title: string;
+  heading?: string;
+  excerpt: string;
+  sourceUrl?: string;
+  score: number;
+}
+
+export type KnowledgeSynthesisMode = 'answer' | 'gaps' | 'compare' | 'tldr';
+
+export interface KnowledgeSynthesisResponse {
+  mode: KnowledgeSynthesisMode;
+  query: string;
+  answer: string;
+  keyTakeaways: string[];
+  citations: KnowledgeCitation[];
+  providerUsed: 'gemini' | 'extractive';
+  generatedAt: string;
+}
+
+export interface KnowledgeFlashcard {
+  id: string;
+  question: string;
+  answer: string;
+  sourceTitle: string;
+  hint?: string;
+}
+
+export interface KnowledgeFlashcardDeck {
+  topic: string;
+  documentId?: string;
+  cards: KnowledgeFlashcard[];
+  providerUsed: 'gemini' | 'extractive';
+  generatedAt: string;
+}
+
 export interface AssistantStateSnapshot {
   user: AuthUser;
   conversations: Conversation[];
@@ -808,4 +881,3 @@ export interface AssistantStateSnapshot {
   pendingApprovalsCount?: number;
   activeAgentsCount?: number;
 }
-

@@ -253,8 +253,8 @@ export function PlansModal({
               Kestrel Workspace Plans
             </h2>
             <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
-              Free ($0) unlimited chat, Pro ($1/mo) multi-agent Knowledge Graph, or Max ($4/mo)
-              full 28-agent autonomous orchestration.
+              Free ($0) personal Knowledge Center &amp; chat, Pro ($1/mo) cited synthesis &amp;
+              Knowledge Graph, or Max ($4/mo) full research &amp; video studio.
             </p>
           </div>
           <button

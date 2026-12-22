@@ -25,22 +25,18 @@ export function TopBar({
   onPrimaryAction,
 }: TopBarProps) {
   const viewBreadcrumbs: Record<WorkspaceView, string> = {
+    knowledge: 'Knowledge Center',
     chat: `Chat / ${activeConversationTitle}`,
-    agents: 'Agent Centre · 28+ Specialists',
-    tasks: 'Task Centre · Execution DAG',
-    knowledge: 'Knowledge Graph & Memory',
-    models: 'Model Intelligence Router',
     projects: 'Projects & Technical Specs',
-    activity: 'Activity & Approval Gate',
     memory: 'Memory Notes',
     audits: 'Website Audits',
     greetings: 'Training & Facts',
-    studio: 'Animated Video Studio',
+    studio: 'Video Studio',
     settings: 'Settings',
   };
 
   const adminOnly = activeView === 'audits' || activeView === 'greetings';
-  const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'chat' : activeView;
+  const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'knowledge' : activeView;
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-zinc-200 bg-white px-4 dark:border-zinc-800 dark:bg-zinc-900 md:px-6">
@@ -77,7 +73,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onPrimaryAction}
-          className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition-all hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 whitespace-nowrap shrink-0"
+          className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 whitespace-nowrap shrink-0"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>New Chat</span>

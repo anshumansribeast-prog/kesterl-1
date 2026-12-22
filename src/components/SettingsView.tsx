@@ -23,6 +23,7 @@ import {
 import { safeParseJsonResponse } from '../utils/kestrelApi';
 import { KnowledgeCorePanel } from './KnowledgeCorePanel';
 import { PlansGrid } from './PlansModal';
+import { VoiceSettingsPanel } from './VoiceSettingsPanel';
 
 interface SettingsViewProps {
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
@@ -216,6 +217,9 @@ export function SettingsView({
             onSelectPlan={handlePlanChange}
           />
         </section>
+
+        {/* Next-Gen Modular Voice Provider & Audio Settings (PostgreSQL) */}
+        <VoiceSettingsPanel authFetch={authFetch} />
 
         {/* Multilingual, Voice & Safety Settings */}
         {prefs && (

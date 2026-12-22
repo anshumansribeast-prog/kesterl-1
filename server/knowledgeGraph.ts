@@ -1,23 +1,34 @@
 import type {
   AuthUser,
+  KnowledgeDocumentRecord,
   KnowledgeGraphData,
   KnowledgeGraphEdge,
   KnowledgeGraphNode,
   VerifiedFact,
 } from '../src/types/assistant.ts';
 import {
-  listAgentInstances,
   listCategorizedMemories,
-  listOrchestratorTasks,
+  listKnowledgeDocuments,
   listSqlProjects,
   listStoredGraphForOwner,
   upsertGraphEdge,
   upsertGraphNode,
 } from './sqliteDb.ts';
 
+function normalizeTopicKey(raw: string): string {
+  return (
+    raw
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 36) || 'general'
+  );
+}
+
 export function buildKnowledgeGraphForUser(input: {
   user: AuthUser;
   verifiedFacts?: VerifiedFact[];
+  documents?: KnowledgeDocumentRecord[];
   conversationTitles?: Array<{ id: string; title: string }>;
 }): KnowledgeGraphData {
   const nodesMap = new Map<string, KnowledgeGraphNode>();
@@ -42,19 +53,85 @@ export function buildKnowledgeGraphForUser(input: {
     id: userNodeId,
     label: input.user.name,
     nodeType: 'user',
-    category: input.user.role === 'admin' ? 'Head Admin' : 'Workspace User',
-    summary: `Account ${input.user.email}`,
+    category: input.user.role === 'admin' ? 'Head Admin' : 'Workspace Member',
+    summary: `Knowledge workspace owner (${input.user.email})`,
     createdAt: input.user.createdAt,
   });
 
-  // Stored SQL graph nodes/edges first
+  // Stored SQL graph nodes/edges (excluding legacy agent/task nodes)
   const stored = listStoredGraphForOwner(input.user.id);
   for (const n of stored.nodes) {
+    if (n.nodeType === 'agent' || n.nodeType === 'task') continue;
     addNode(n);
   }
   for (const e of stored.edges) {
     if (nodesMap.has(e.source) && nodesMap.has(e.target)) {
       edgesMap.set(e.id, e);
+    }
+  }
+
+  // Knowledge Documents
+  const documents = input.documents ?? listKnowledgeDocuments(input.user.id);
+  const topicCounts = new Map<string, { label: string; docIds: string[] }>();
+
+  for (const doc of documents.slice(0, 24)) {
+    const docNodeId = `doc:${doc.id}`;
+    addNode({
+      id: docNodeId,
+      label: doc.title.slice(0, 42),
+      nodeType: 'document',
+      category: doc.sourceType.replace(/_/g, ' '),
+      summary: `${doc.chunkCount} chunks · ${doc.reviewStatus} · ${doc.publisher || 'Personal library'}`,
+      createdAt: doc.updatedAt,
+    });
+    addEdge(userNodeId, docNodeId, 'curates');
+
+    if (doc.projectId) {
+      addEdge(`project:${doc.projectId}`, docNodeId, 'contains_doc');
+    }
+
+    if (doc.sourceUrl) {
+      const sId = `doc-source:${doc.id}`;
+      addNode({
+        id: sId,
+        label: (doc.publisher || doc.sourceUrl.replace(/^https?:\/\//, '').split('/')[0] || 'Source').slice(0, 36),
+        nodeType: 'source',
+        category: 'External Source',
+        summary: doc.sourceUrl,
+        createdAt: doc.ingestedAt,
+      });
+      addEdge(docNodeId, sId, 'sourced_from');
+    }
+
+    // Group document by source category or primary keyword topic
+    const topicLabel =
+      doc.publisher && doc.publisher.length <= 28
+        ? doc.publisher
+        : doc.sourceType === 'public_reference'
+          ? 'Public Reference'
+          : doc.sourceType === 'official_docs'
+            ? 'Documentation'
+            : doc.sourceType === 'uploaded_file'
+              ? 'Uploaded Files'
+              : 'Research Notes';
+    const tKey = normalizeTopicKey(topicLabel);
+    const existing = topicCounts.get(tKey) ?? { label: topicLabel, docIds: [] };
+    existing.docIds.push(docNodeId);
+    topicCounts.set(tKey, existing);
+  }
+
+  for (const [tKey, info] of topicCounts.entries()) {
+    const tId = `topic:${tKey}`;
+    addNode({
+      id: tId,
+      label: info.label,
+      nodeType: 'topic',
+      category: 'Collection',
+      summary: `${info.docIds.length} linked document${info.docIds.length === 1 ? '' : 's'}`,
+      createdAt: now,
+    });
+    for (const dId of info.docIds) {
+      addEdge(tId, dId, 'groups');
     }
   }
 
@@ -66,7 +143,7 @@ export function buildKnowledgeGraphForUser(input: {
       id: pNodeId,
       label: proj.name,
       nodeType: 'project',
-      category: 'Software Project',
+      category: 'Project',
       summary: proj.description || proj.techSpecs,
       createdAt: proj.createdAt,
     });
@@ -77,7 +154,7 @@ export function buildKnowledgeGraphForUser(input: {
         id: decId,
         label: `ADR · ${proj.name}`,
         nodeType: 'decision',
-        category: 'Architecture Decision',
+        category: 'Decision Record',
         summary: proj.architectureDecisions,
         createdAt: proj.updatedAt,
       });
@@ -93,46 +170,10 @@ export function buildKnowledgeGraphForUser(input: {
       label: conv.title,
       nodeType: 'conversation',
       category: 'Conversation',
-      summary: `Workspace thread "${conv.title}"`,
+      summary: `Chat thread "${conv.title}"`,
       createdAt: now,
     });
-    addEdge(userNodeId, cId, 'participates_in');
-  }
-
-  // Recent Agent Instances & Tasks
-  const instances = listAgentInstances(input.user.id, 18);
-  const tasks = listOrchestratorTasks(input.user.id, 18);
-
-  for (const inst of instances) {
-    const agentNodeId = `agent:${inst.definitionId}`;
-    addNode({
-      id: agentNodeId,
-      label: inst.agentName.replace(/\s+Agent$/, ''),
-      nodeType: 'agent',
-      category: inst.category,
-      summary: inst.specialisation,
-      createdAt: inst.startedAt,
-    });
-    addEdge(userNodeId, agentNodeId, 'summoned');
-  }
-
-  for (const task of tasks.slice(0, 12)) {
-    const tId = `task:${task.id}`;
-    addNode({
-      id: tId,
-      label: task.title.slice(0, 44),
-      nodeType: 'task',
-      category: task.status,
-      summary: task.actualDeliverables || task.description,
-      createdAt: task.startedAt,
-    });
-    const agentNodeId = `agent:${task.assignedAgentId}`;
-    if (nodesMap.has(agentNodeId)) {
-      addEdge(agentNodeId, tId, 'executes');
-    }
-    if (task.projectId && nodesMap.has(`project:${task.projectId}`)) {
-      addEdge(`project:${task.projectId}`, tId, 'tracks_task');
-    }
+    addEdge(userNodeId, cId, 'discussed_in');
   }
 
   // Categorized Memories
@@ -141,7 +182,7 @@ export function buildKnowledgeGraphForUser(input: {
     const mId = `memory:${mem.id}`;
     addNode({
       id: mId,
-      label: `${mem.memoryType.toUpperCase()}: ${mem.content.slice(0, 36)}`,
+      label: mem.content.slice(0, 38),
       nodeType: 'memory',
       category: mem.memoryType,
       summary: mem.content,
@@ -154,7 +195,7 @@ export function buildKnowledgeGraphForUser(input: {
   }
 
   // Verified Knowledge & Sources
-  for (const fact of (input.verifiedFacts || []).slice(0, 12)) {
+  for (const fact of (input.verifiedFacts || []).slice(0, 14)) {
     const kId = `knowledge:${fact.id}`;
     addNode({
       id: kId,
@@ -164,6 +205,17 @@ export function buildKnowledgeGraphForUser(input: {
       summary: fact.summary.slice(0, 200),
       createdAt: fact.verifiedAt,
     });
+    const catTopicId = `topic:${normalizeTopicKey(fact.category)}`;
+    addNode({
+      id: catTopicId,
+      label: fact.category,
+      nodeType: 'topic',
+      category: 'Knowledge Topic',
+      summary: `Verified facts in ${fact.category}`,
+      createdAt: now,
+    });
+    addEdge(catTopicId, kId, 'contains_fact');
+
     if (fact.sourceUrls?.[0]) {
       const sId = `source:${fact.id}`;
       addNode({
@@ -189,16 +241,10 @@ export function recordConceptRelationsInGraph(input: {
   ownerId: string;
   topic: string;
   category: string;
-  agentIds?: string[];
   projectId?: string;
 }): void {
   const now = new Date().toISOString();
-  const slug =
-    input.topic
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 36) || 'topic';
+  const slug = normalizeTopicKey(input.topic);
   const conceptId = `knowledge:concept:${input.ownerId}:${slug}`;
 
   upsertGraphNode({
@@ -206,7 +252,7 @@ export function recordConceptRelationsInGraph(input: {
     label: input.topic.slice(0, 48),
     nodeType: 'knowledge',
     category: input.category,
-    summary: `Synthesized during conversation topic "${input.topic}"`,
+    summary: `Synthesized knowledge topic "${input.topic}"`,
     ownerScope: input.ownerId,
     createdAt: now,
   });
@@ -217,16 +263,6 @@ export function recordConceptRelationsInGraph(input: {
       source: `project:${input.projectId}`,
       target: conceptId,
       relation: 'relates_to',
-      ownerScope: input.ownerId,
-    });
-  }
-
-  for (const agentId of input.agentIds || []) {
-    upsertGraphEdge({
-      id: `edge:${input.ownerId}:${agentId}:${conceptId}`,
-      source: `agent:${agentId}`,
-      target: conceptId,
-      relation: 'contributed_to',
       ownerScope: input.ownerId,
     });
   }

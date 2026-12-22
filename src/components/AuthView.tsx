@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   ArrowRight,
-  Bot,
   BrainCircuit,
   Check,
   Code2,
@@ -22,12 +21,11 @@ import {
 } from 'lucide-react';
 import type { AuthStatusResponse } from '../types/assistant';
 import { KESTREL_SUBSCRIPTION_PLANS } from '../utils/subscriptionPlans';
-import { MultiAgentOrchestrationGraph } from './MultiAgentOrchestrationGraph';
 import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'login' | 'register' | 'admin';
 type AdminAuthTab = 'passcode' | 'code' | 'request';
-type ShowcaseTab = 'orchestration' | 'hindi' | 'code' | 'website' | 'agents';
+type ShowcaseTab = 'knowledge' | 'hindi' | 'code' | 'website' | 'synthesis';
 
 interface AuthViewProps {
   authStatus: AuthStatusResponse | null;
@@ -63,14 +61,14 @@ const SHOWCASE_TABS: Array<{
   meta: string;
 }> = [
   {
-    id: 'orchestration',
-    label: 'Multi-Agent Graph',
-    caption: 'Dynamic 28-specialist DAG orchestration, universal domain classification, and verified vector retrieval.',
-    prompt: 'Kestrel, orchestrate full-stack design, RAG grounding, and safety audit for an astronomy observatory.',
-    replyTitle: 'Live Multi-Agent Orchestration Engine',
+    id: 'knowledge',
+    label: 'Knowledge Graph',
+    caption: 'Unified library for notes, uploaded files, web clippings, verified facts, and connected concepts.',
+    prompt: 'Synthesize everything in my library about RAG chunking strategies and highlight open gaps.',
+    replyTitle: 'Grounded Knowledge Center',
     replyBody:
-      'Coordinates autonomous intent classification, SQLite RAG vector retrieval, and security gate validation with zero cross-domain template bleed.',
-    meta: '28 Specialists on call · Parallel DAG / Sequential · Continuous training loop active',
+      'Combines lexical and semantic search across your notes, research briefs, and verified facts to return cited answers, gap analyses, and study flashcards.',
+    meta: 'Unified Library · Cited Synthesis · Active-recall study decks',
   },
   {
     id: 'hindi',
@@ -80,7 +78,7 @@ const SHOWCASE_TABS: Array<{
     replyTitle: 'Kestrel Bilingual Engine',
     replyBody:
       'नमस्ते राहुल! बहुत अच्छा लगा आपसे बात करके। मैंने याद रख लिया है कि आप React और PostgreSQL सीख रहे हैं — आगे आप कोड, वेबसाइट या डेटाबेस डिज़ाइन के बारे में हिंदी या इंग्लिश में कभी भी पूछ सकते हैं।',
-    meta: 'Auto-detected: Hindi (hi) · Memory saved · 0 agents summoned',
+    meta: 'Auto-detected: Hindi (hi) · Memory saved · Knowledge synced',
   },
   {
     id: 'code',
@@ -116,14 +114,14 @@ const SHOWCASE_TABS: Array<{
     meta: 'Live Preview Pane · Exportable HTML/CSS/JS · Zero external lock-in',
   },
   {
-    id: 'agents',
-    label: 'Agents on Call',
-    caption: '28 specialists stay idle during normal chat and activate only when summoned.',
-    prompt: 'Kestrel, summon the database engineer to audit foreign keys and query indexes.',
-    replyTitle: 'Explicit Specialist Orchestration',
+    id: 'synthesis',
+    label: 'Study & Synthesis',
+    caption: 'Turn long notes and clipped articles into cited research answers and flip-card decks.',
+    prompt: 'Compare our PostgreSQL indexing notes against our SQLite WAL note with citations.',
+    replyTitle: 'Cited Synthesis & Study Decks',
     replyBody:
-      'Normal questions answer in a fast single pass. Saying "summon" or "एजेंट बुलाओ" activates the matching specialist roles inside SQLite & Knowledge Graph.',
-    meta: 'Explicit summon only · 28 specialists · Safety Approval Gate active',
+      'Generates numbered source citations that open straight to the original document drawer, flags uncovered knowledge gaps, and builds active-recall flashcards.',
+    meta: 'Source citations · Gap detection · Flashcard mastery tracking',
   },
 ];
 
@@ -132,7 +130,7 @@ const CORE_BENEFITS = [
     num: '01.',
     title: 'Own Verified Knowledge Base',
     description:
-      'Searches Kestrel’s own curated database and verified factual records first so answers stay accurate offline or online without relying on one external model.',
+      'Searches your library documents, research briefs, and verified factual records first so answers stay grounded and traceable to real sources.',
     icon: Database,
   },
   {
@@ -151,10 +149,10 @@ const CORE_BENEFITS = [
   },
   {
     num: '04.',
-    title: 'On-Demand Specialists & Zero Timer',
+    title: 'Save, Synthesize & Study',
     description:
-      'Chat freely with no 5-hour cutoff timer, and call specialist engineering agents only when you explicitly ask Kestrel to summon them.',
-    icon: Bot,
+      'Save any assistant reply to your Knowledge Center in one click, compare sources side by side, and turn notes into active-recall flashcards.',
+    icon: Network,
   },
 ];
 
@@ -173,7 +171,7 @@ export function AuthView({
 }: AuthViewProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [adminTab, setAdminTab] = useState<AdminAuthTab>('passcode');
-  const [activeShowcase, setActiveShowcase] = useState<ShowcaseTab>('orchestration');
+  const [activeShowcase, setActiveShowcase] = useState<ShowcaseTab>('knowledge');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -452,15 +450,34 @@ export function AuthView({
                   </div>
                 </div>
 
-                {activeShowcase === 'orchestration' ? (
-                  <div className="p-2 sm:p-3">
-                    <MultiAgentOrchestrationGraph
-                      compact={true}
-                      darkMode={darkMode}
-                      trainingFactsCount={authStatus?.verifiedFactsCount ?? 61}
-                      totalRagDocs={authStatus?.totalRagDocs ?? 47}
-                      isTrainingActive={authStatus?.trainingActive ?? true}
-                    />
+                {activeShowcase === 'knowledge' ? (
+                  <div className="space-y-3 p-5 text-xs text-zinc-600 dark:text-zinc-300">
+                    <div className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                      Unified Knowledge Center
+                    </div>
+                    <p className="leading-relaxed">
+                      Organize Markdown notes, uploaded files, clipped web articles, and live-sourced research briefs inside one searchable library with inline citations and active-recall flashcards.
+                    </p>
+                    <div className="grid grid-cols-3 gap-3 border-t border-zinc-200 pt-3 tabular-nums dark:border-zinc-800">
+                      <div>
+                        <div className="font-display text-lg font-bold text-zinc-950 dark:text-zinc-50">
+                          {authStatus?.verifiedFactsCount ?? 0}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">Verified Facts</div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-bold text-zinc-950 dark:text-zinc-50">
+                          {authStatus?.totalRagDocs ?? 0}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">Library Docs</div>
+                      </div>
+                      <div>
+                        <div className="font-display text-lg font-bold text-teal-700 dark:text-teal-400">
+                          {authStatus?.trainingActive ? 'Active' : 'Ready'}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">Research Index</div>
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   <div className="flex-1 space-y-4 p-5">
@@ -1085,7 +1102,7 @@ export function AuthView({
                       <span className="font-mono text-zinc-500 tabular-nums dark:text-zinc-400">
                         {plan.recommended
                           ? 'Recommended'
-                          : `${plan.maxConcurrentAgents} agents max`}
+                          : `${plan.maxDailyTasks} briefs / day`}
                       </span>
                     </div>
 
@@ -1152,11 +1169,11 @@ export function AuthView({
                 Pipeline Design
               </p>
               <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 [text-wrap:balance]">
-                Predictable orchestration without unrequested agent noise.
+                Built for deep reading, synthesis, and lasting memory.
               </h2>
               <p className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                Every turn inspects your language, personal Memory Notes, and verified database
-                first—reserving specialist agents strictly for explicit summons or Agent Centre tasks.
+                Every workspace centers on your personal Knowledge Library, pulling verified facts,
+                clipped articles, and Memory Notes directly into Assistant Chat and Study Decks.
               </p>
               <div className="pt-2">
                 <a
@@ -1201,13 +1218,26 @@ export function AuthView({
           </div>
 
           <div className="mx-auto mt-10 max-w-7xl px-4 sm:px-6 lg:px-8">
-            <MultiAgentOrchestrationGraph
-              compact={false}
-              darkMode={darkMode}
-              trainingFactsCount={authStatus?.verifiedFactsCount ?? 61}
-              totalRagDocs={authStatus?.totalRagDocs ?? 47}
-              isTrainingActive={authStatus?.trainingActive ?? true}
-            />
+            <div className="grid grid-cols-1 gap-4 rounded-2xl border border-zinc-200 bg-white p-6 sm:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900">
+              <div>
+                <div className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">Library &amp; Reader</div>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  Markdown notes, file uploads, SSRF-safe web clipping, and automatic re-indexing inside a comfortable reading drawer.
+                </p>
+              </div>
+              <div>
+                <div className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">Cited Synthesis &amp; Gaps</div>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  Ask across every saved document and verified fact with numbered citations, source comparisons, and gap audits.
+                </p>
+              </div>
+              <div>
+                <div className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">Graph &amp; Active Recall</div>
+                <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  Explore topic connections visually and turn any note into interactive flip flashcards with mastery tracking.
+                </p>
+              </div>
+            </div>
           </div>
         </section>
       </main>

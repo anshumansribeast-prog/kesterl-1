@@ -4,15 +4,115 @@ import type {
   ModelUsageLog,
 } from '../src/types/assistant.ts';
 import {
-  listModelUsageLogs,
-  recordModelUsage,
-} from './sqliteDb.ts';
+  pgListModelProviderConfigs,
+  pgRecordModelTestResult,
+  pgRecordModelUsage,
+} from '../src/db/postgresRepo.ts';
+import { decryptSecret } from './cryptoVault.ts';
+import { generateChatGptStyleReply, getGeminiModelCooldownSnapshot, hasGeminiApiKey } from './gemini.ts';
+import { listModelUsageLogs, recordModelUsage } from './sqliteDb.ts';
+import { isPrivateOrUnsafeHost } from './toolExecutor.ts';
+
+export type ModelProviderId =
+  | 'gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'groq'
+  | 'openrouter'
+  | 'ollama'
+  | 'kestrel-native';
 
 export interface ModelRoutingSelection {
-  provider: 'gemini' | 'openai' | 'anthropic' | 'groq' | 'openrouter' | 'ollama' | 'kestrel-native';
+  provider: ModelProviderId;
   modelId: string;
   taskType: ModelTaskType;
   reason: string;
+}
+
+export interface ProviderCompletionResult {
+  text: string;
+  provider: ModelProviderId;
+  modelId: string;
+  latencyMs: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface ResolvedProviderCredentials {
+  apiKey?: string;
+  baseUrl?: string;
+  defaultModel?: string;
+  fallbackModel?: string;
+  timeoutMs: number;
+}
+
+async function resolveProviderCredentials(
+  provider: ModelProviderId,
+): Promise<ResolvedProviderCredentials> {
+  const dbConfigs = await pgListModelProviderConfigs().catch(() => []);
+  const matched = dbConfigs.find((c) => c.provider === provider && c.isEnabled);
+
+  let dbApiKey: string | undefined;
+  if (matched?.encryptedApiKey) {
+    try {
+      dbApiKey = decryptSecret(matched.encryptedApiKey);
+    } catch {
+      dbApiKey = undefined;
+    }
+  }
+
+  const timeoutMs = matched?.timeoutMs ?? 15_000;
+
+  switch (provider) {
+    case 'gemini':
+      return {
+        apiKey: dbApiKey || process.env.GEMINI_API_KEY?.trim(),
+        defaultModel: matched?.defaultModel || 'gemini-4-hydrogen',
+        fallbackModel: matched?.fallbackModel || 'gemini-3.5-flash-lite',
+        timeoutMs,
+      };
+    case 'openai':
+      return {
+        apiKey: dbApiKey || process.env.OPENAI_API_KEY?.trim(),
+        baseUrl: matched?.baseUrl || 'https://api.openai.com/v1',
+        defaultModel: matched?.defaultModel || 'gpt-4o-mini',
+        fallbackModel: matched?.fallbackModel || undefined,
+        timeoutMs,
+      };
+    case 'anthropic':
+      return {
+        apiKey: dbApiKey || process.env.ANTHROPIC_API_KEY?.trim(),
+        baseUrl: matched?.baseUrl || 'https://api.anthropic.com/v1',
+        defaultModel: matched?.defaultModel || 'claude-3-5-sonnet-latest',
+        fallbackModel: matched?.fallbackModel || undefined,
+        timeoutMs,
+      };
+    case 'groq':
+      return {
+        apiKey: dbApiKey || process.env.GROQ_API_KEY?.trim(),
+        baseUrl: matched?.baseUrl || 'https://api.groq.com/openai/v1',
+        defaultModel: matched?.defaultModel || 'llama-3.3-70b-versatile',
+        fallbackModel: matched?.fallbackModel || undefined,
+        timeoutMs,
+      };
+    case 'openrouter':
+      return {
+        apiKey: dbApiKey || process.env.OPENROUTER_API_KEY?.trim(),
+        baseUrl: matched?.baseUrl || 'https://openrouter.ai/api/v1',
+        defaultModel: matched?.defaultModel || 'openrouter/auto',
+        fallbackModel: matched?.fallbackModel || undefined,
+        timeoutMs,
+      };
+    case 'ollama':
+      return {
+        baseUrl: (matched?.baseUrl || process.env.OLLAMA_BASE_URL?.trim() || '').replace(/\/+$/, ''),
+        defaultModel: matched?.defaultModel || process.env.OLLAMA_MODEL?.trim() || 'qwen2.5-coder',
+        timeoutMs,
+      };
+    default:
+      return { defaultModel: 'kestrel-autonomous-v2', timeoutMs };
+  }
 }
 
 export function classifyModelTaskType(text: string): ModelTaskType {
@@ -55,9 +155,7 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
     const okCount = matching.filter((l) => l.success).length;
     const avgLatencyMs =
       totalCalls > 0
-        ? Math.round(
-            matching.reduce((sum, l) => sum + l.latencyMs, 0) / totalCalls,
-          )
+        ? Math.round(matching.reduce((sum, l) => sum + l.latencyMs, 0) / totalCalls)
         : 0;
     return {
       totalCalls,
@@ -72,13 +170,13 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
     {
       id: 'gemini',
       name: 'Google AI (Gemini)',
-      configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-      healthy: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      configured: hasGeminiApiKey(),
+      healthy: hasGeminiApiKey(),
       defaultModel: 'gemini-4-hydrogen',
       models: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
-      notes: process.env.GEMINI_API_KEY?.trim()
+      notes: hasGeminiApiKey()
         ? 'Server-side GEMINI_API_KEY active with Google Search grounding & embeddings.'
-        : 'Set GEMINI_API_KEY in environment secrets to enable live Gemini routing.',
+        : 'Set GEMINI_API_KEY or configure in Model Centre.',
     },
     {
       id: 'kestrel-native',
@@ -98,18 +196,18 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
       models: ['gpt-4o-mini', 'gpt-4.1'],
       notes: process.env.OPENAI_API_KEY?.trim()
         ? 'Configured via server OPENAI_API_KEY.'
-        : 'Optional: set OPENAI_API_KEY on server for multi-provider fallback.',
+        : 'Set OPENAI_API_KEY or add encrypted key in Model Centre.',
     },
     {
       id: 'anthropic',
-      name: 'Anthropic-Compatible Provider',
+      name: 'Anthropic Claude',
       configured: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
       healthy: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
-      defaultModel: 'claude-sonnet-4',
-      models: ['claude-sonnet-4'],
+      defaultModel: 'claude-3-5-sonnet-latest',
+      models: ['claude-3-5-sonnet-latest', 'claude-sonnet-4-20250514'],
       notes: process.env.ANTHROPIC_API_KEY?.trim()
         ? 'Configured via server ANTHROPIC_API_KEY.'
-        : 'Optional: set ANTHROPIC_API_KEY on server for reasoning delegation.',
+        : 'Set ANTHROPIC_API_KEY or add encrypted key in Model Centre.',
     },
     {
       id: 'groq',
@@ -120,7 +218,7 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
       models: ['llama-3.3-70b-versatile'],
       notes: process.env.GROQ_API_KEY?.trim()
         ? 'Configured via server GROQ_API_KEY.'
-        : 'Optional: set GROQ_API_KEY on server for ultra-fast routing.',
+        : 'Set GROQ_API_KEY or add encrypted key in Model Centre.',
     },
     {
       id: 'openrouter',
@@ -131,7 +229,7 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
       models: ['openrouter/auto'],
       notes: process.env.OPENROUTER_API_KEY?.trim()
         ? 'Configured via server OPENROUTER_API_KEY.'
-        : 'Optional: set OPENROUTER_API_KEY on server.',
+        : 'Set OPENROUTER_API_KEY or add encrypted key in Model Centre.',
     },
     {
       id: 'ollama',
@@ -142,7 +240,7 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
       models: [process.env.OLLAMA_MODEL?.trim() || 'qwen2.5-coder'],
       notes: process.env.OLLAMA_BASE_URL?.trim()
         ? `Local endpoint configured at ${process.env.OLLAMA_BASE_URL.trim()}.`
-        : 'Optional: set OLLAMA_BASE_URL for local model inference.',
+        : 'Set OLLAMA_BASE_URL for local model inference.',
     },
   ];
 
@@ -160,150 +258,338 @@ export function selectOptimalModelRoute(input: {
   const taskType = classifyModelTaskType(input.text);
   const providers = getConfiguredProviders();
 
-  if (
-    input.preferredProvider &&
-    input.preferredProvider !== 'auto'
-  ) {
-    const found = providers.find(
-      (p) => p.id === input.preferredProvider && p.configured,
-    );
+  if (input.preferredProvider && input.preferredProvider !== 'auto') {
+    const found = providers.find((p) => p.id === input.preferredProvider);
     if (found) {
       return {
-        provider: found.id as ModelRoutingSelection['provider'],
+        provider: found.id as ModelProviderId,
         modelId: input.preferredModelId || found.defaultModel,
         taskType,
-        reason: `Honored user model preference (${found.name}).`,
+        reason: found.configured
+          ? `Honored user model preference (${found.name}).`
+          : `Selected ${found.name} (note: credentials may need to be configured).`,
       };
     }
   }
 
-  const geminiConfigured = providers.find((p) => p.id === 'gemini')?.configured;
-  if (geminiConfigured) {
+  if (providers.find((p) => p.id === 'gemini')?.configured) {
+    const cooldowns = getGeminiModelCooldownSnapshot();
+    const primaryCooling = Boolean(cooldowns['gemini-4-hydrogen']?.coolingDown);
     const modelId =
-      taskType === 'simple_chat'
-        ? 'gemini-3.5-flash-lite'
-        : 'gemini-4-hydrogen';
+      taskType === 'simple_chat' || primaryCooling ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
     return {
       provider: 'gemini',
       modelId,
       taskType,
-      reason: `Selected ${modelId} for ${taskType.replace('_', ' ')} reasoning.`,
+      reason: primaryCooling
+        ? `Primary model cooling down (quota/rate limit); routed to ${modelId}.`
+        : `Selected ${modelId} for ${taskType.replace('_', ' ')} reasoning.`,
     };
   }
 
-  const openaiConfigured = providers.find((p) => p.id === 'openai')?.configured;
-  if (openaiConfigured) {
-    return {
-      provider: 'openai',
-      modelId: 'gpt-4o-mini',
-      taskType,
-      reason: 'Selected OpenAI server provider.',
-    };
-  }
-
-  const groqConfigured = providers.find((p) => p.id === 'groq')?.configured;
-  if (groqConfigured) {
-    return {
-      provider: 'groq',
-      modelId: 'llama-3.3-70b-versatile',
-      taskType,
-      reason: 'Selected Groq server provider.',
-    };
-  }
-
-  const ollamaConfigured = providers.find((p) => p.id === 'ollama')?.configured;
-  if (ollamaConfigured) {
-    const ollama = providers.find((p) => p.id === 'ollama')!;
-    return {
-      provider: 'ollama',
-      modelId: ollama.defaultModel,
-      taskType,
-      reason: 'Selected local Ollama model endpoint.',
-    };
+  for (const id of ['openai', 'anthropic', 'groq', 'openrouter', 'ollama'] as const) {
+    const match = providers.find((p) => p.id === id && p.configured);
+    if (match) {
+      return {
+        provider: id,
+        modelId: match.defaultModel,
+        taskType,
+        reason: `Selected ${match.name} server provider.`,
+      };
+    }
   }
 
   return {
     provider: 'kestrel-native',
     modelId: 'kestrel-autonomous-v2',
     taskType,
-    reason: 'Routed to Kestrel Autonomous Native Engine (local SQLite & corpus).',
+    reason: 'Routed to Kestrel Autonomous Native Engine (local corpus & tools).',
   };
 }
 
+function estimateTokens(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+export async function callProviderCompletion(input: {
+  provider: ModelProviderId;
+  modelId?: string;
+  systemInstruction: string;
+  userText: string;
+  ownerId?: string;
+  taskType?: ModelTaskType;
+}): Promise<ProviderCompletionResult> {
+  const started = Date.now();
+  const taskType = input.taskType ?? classifyModelTaskType(input.userText);
+  const creds = await resolveProviderCredentials(input.provider);
+  const modelId = input.modelId || creds.defaultModel || 'default';
+
+  const recordOutcome = (res: {
+    success: boolean;
+    promptTokens: number;
+    completionTokens: number;
+    errorText?: string;
+  }) => {
+    const latencyMs = Math.max(1, Date.now() - started);
+    logModelRouterExecution({
+      provider: input.provider,
+      modelId,
+      taskType,
+      latencyMs,
+      success: res.success,
+      textLength: (res.promptTokens + res.completionTokens) * 4,
+      errorText: res.errorText,
+      ownerId: input.ownerId,
+      promptTokens: res.promptTokens,
+      completionTokens: res.completionTokens,
+    });
+    return latencyMs;
+  };
+
+  try {
+    if (input.provider === 'gemini') {
+      if (!creds.apiKey) {
+        throw new Error('Gemini API key is not configured.');
+      }
+      const reply = await generateChatGptStyleReply({
+        systemInstruction: input.systemInstruction,
+        history: [],
+        userText: input.userText,
+        enableGoogleSearch: false,
+        needsWebEvidence: false,
+      });
+      const promptTokens = estimateTokens(input.systemInstruction + input.userText);
+      const completionTokens = estimateTokens(reply.text);
+      const latencyMs = recordOutcome({ success: true, promptTokens, completionTokens });
+      return {
+        text: reply.text,
+        provider: 'gemini',
+        modelId: reply.modelUsed,
+        latencyMs,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      };
+    }
+
+    if (input.provider === 'openai' || input.provider === 'groq' || input.provider === 'openrouter') {
+      if (!creds.apiKey) {
+        throw new Error(`${input.provider} API key is not configured.`);
+      }
+      const endpoint = `${(creds.baseUrl || '').replace(/\/+$/, '')}/chat/completions`;
+      if (input.provider === 'openrouter' || input.provider === 'openai') {
+        if (isPrivateOrUnsafeHost(endpoint)) {
+          throw new Error(`Unsafe base URL rejected for provider ${input.provider}.`);
+        }
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${creds.apiKey}`,
+      };
+      if (input.provider === 'openrouter') {
+        headers['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000';
+        headers['X-Title'] = 'Kestrel AI Platform';
+      }
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: modelId,
+          messages: [
+            { role: 'system', content: input.systemInstruction },
+            { role: 'user', content: input.userText },
+          ],
+        }),
+        signal: AbortSignal.timeout(creds.timeoutMs),
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`${input.provider} HTTP ${res.status}: ${errBody.slice(0, 200)}`);
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+      };
+      const text = data.choices?.[0]?.message?.content?.trim();
+      if (!text) throw new Error(`${input.provider} returned an empty response.`);
+      const promptTokens = data.usage?.prompt_tokens ?? estimateTokens(input.systemInstruction + input.userText);
+      const completionTokens = data.usage?.completion_tokens ?? estimateTokens(text);
+      const latencyMs = recordOutcome({ success: true, promptTokens, completionTokens });
+      return {
+        text,
+        provider: input.provider,
+        modelId,
+        latencyMs,
+        promptTokens,
+        completionTokens,
+        totalTokens: data.usage?.total_tokens ?? promptTokens + completionTokens,
+      };
+    }
+
+    if (input.provider === 'anthropic') {
+      if (!creds.apiKey) {
+        throw new Error('Anthropic API key is not configured.');
+      }
+      const endpoint = `${(creds.baseUrl || 'https://api.anthropic.com/v1').replace(/\/+$/, '')}/messages`;
+      if (isPrivateOrUnsafeHost(endpoint)) {
+        throw new Error('Unsafe base URL rejected for Anthropic.');
+      }
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': creds.apiKey,
+          'anthropic-version': '2023-06-01',
+        },
+        body: JSON.stringify({
+          model: modelId,
+          max_tokens: 1500,
+          system: input.systemInstruction,
+          messages: [{ role: 'user', content: input.userText }],
+        }),
+        signal: AbortSignal.timeout(creds.timeoutMs),
+      });
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Anthropic HTTP ${res.status}: ${errBody.slice(0, 200)}`);
+      }
+      const data = (await res.json()) as {
+        content?: Array<{ type?: string; text?: string }>;
+        usage?: { input_tokens?: number; output_tokens?: number };
+      };
+      const text = data.content?.find((b) => b.type === 'text')?.text?.trim();
+      if (!text) throw new Error('Anthropic returned an empty response.');
+      const promptTokens = data.usage?.input_tokens ?? estimateTokens(input.systemInstruction + input.userText);
+      const completionTokens = data.usage?.output_tokens ?? estimateTokens(text);
+      const latencyMs = recordOutcome({ success: true, promptTokens, completionTokens });
+      return {
+        text,
+        provider: 'anthropic',
+        modelId,
+        latencyMs,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      };
+    }
+
+    if (input.provider === 'ollama') {
+      if (!creds.baseUrl) {
+        throw new Error('OLLAMA_BASE_URL is not configured.');
+      }
+      const parsed = new URL(`${creds.baseUrl}/api/generate`);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Invalid OLLAMA_BASE_URL scheme.');
+      }
+      const res = await fetch(parsed.toString(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modelId,
+          prompt: `${input.systemInstruction}\n\nUser: ${input.userText}`,
+          stream: false,
+        }),
+        signal: AbortSignal.timeout(creds.timeoutMs),
+      });
+      if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+      const data = (await res.json()) as { response?: string };
+      const text = data.response?.trim();
+      if (!text) throw new Error('Ollama returned an empty response.');
+      const promptTokens = estimateTokens(input.systemInstruction + input.userText);
+      const completionTokens = estimateTokens(text);
+      const latencyMs = recordOutcome({ success: true, promptTokens, completionTokens });
+      return {
+        text,
+        provider: 'ollama',
+        modelId,
+        latencyMs,
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      };
+    }
+
+    throw new Error(`Provider "${input.provider}" is not an external completion API.`);
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Model completion failed';
+    recordOutcome({
+      success: false,
+      promptTokens: estimateTokens(input.systemInstruction + input.userText),
+      completionTokens: 0,
+      errorText: errMsg,
+    });
+    throw err;
+  }
+}
+
 export async function callOptionalExternalProvider(input: {
-  provider: ModelRoutingSelection['provider'];
+  provider: ModelProviderId;
   modelId: string;
   systemInstruction: string;
   userText: string;
 }): Promise<string | null> {
-  if (input.provider === 'openai' && process.env.OPENAI_API_KEY?.trim()) {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.OPENAI_API_KEY.trim()}`,
-      },
-      body: JSON.stringify({
-        model: input.modelId || 'gpt-4o-mini',
-        messages: [
-          { role: 'system', content: input.systemInstruction },
-          { role: 'user', content: input.userText },
-        ],
-      }),
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) throw new Error(`OpenAI provider error (${res.status})`);
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+  if (input.provider === 'kestrel-native') return null;
+  const result = await callProviderCompletion(input);
+  return result.text;
+}
+
+export async function testProviderConnection(input: {
+  provider: ModelProviderId;
+  modelId?: string;
+}): Promise<{
+  ok: boolean;
+  provider: ModelProviderId;
+  modelId: string;
+  latencyMs: number;
+  message: string;
+}> {
+  const started = Date.now();
+  if (input.provider === 'kestrel-native') {
+    return {
+      ok: true,
+      provider: 'kestrel-native',
+      modelId: 'kestrel-autonomous-v2',
+      latencyMs: 1,
+      message: 'Kestrel local engine is online and ready.',
     };
-    return data.choices?.[0]?.message?.content?.trim() || null;
   }
 
-  if (input.provider === 'groq' && process.env.GROQ_API_KEY?.trim()) {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.GROQ_API_KEY.trim()}`,
-      },
-      body: JSON.stringify({
-        model: input.modelId || 'llama-3.3-70b-versatile',
-        messages: [
-          { role: 'system', content: input.systemInstruction },
-          { role: 'user', content: input.userText },
-        ],
-      }),
-      signal: AbortSignal.timeout(10000),
+  try {
+    const res = await callProviderCompletion({
+      provider: input.provider,
+      modelId: input.modelId,
+      systemInstruction: 'Respond with exactly: OK',
+      userText: 'Connection health check.',
+      taskType: 'evaluation',
     });
-    if (!res.ok) throw new Error(`Groq provider error (${res.status})`);
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
+    await pgRecordModelTestResult({
+      provider: input.provider,
+      status: 'connected',
+      latencyMs: res.latencyMs,
+    });
+    return {
+      ok: true,
+      provider: input.provider,
+      modelId: res.modelId,
+      latencyMs: res.latencyMs,
+      message: `Connected cleanly (${res.latencyMs}ms).`,
     };
-    return data.choices?.[0]?.message?.content?.trim() || null;
-  }
-
-  if (input.provider === 'ollama' && process.env.OLLAMA_BASE_URL?.trim()) {
-    const baseUrl = process.env.OLLAMA_BASE_URL.trim().replace(/\/+$/, '');
-    const parsed = new URL(`${baseUrl}/api/generate`);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('Invalid OLLAMA_BASE_URL scheme.');
-    }
-    const res = await fetch(parsed.toString(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: input.modelId,
-        prompt: `${input.systemInstruction}\n\nUser: ${input.userText}`,
-        stream: false,
-      }),
-      signal: AbortSignal.timeout(12000),
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - started);
+    const message = err instanceof Error ? err.message : 'Connection failed.';
+    await pgRecordModelTestResult({
+      provider: input.provider,
+      status: 'failed',
+      latencyMs,
     });
-    if (!res.ok) throw new Error(`Ollama error (${res.status})`);
-    const data = (await res.json()) as { response?: string };
-    return data.response?.trim() || null;
+    return {
+      ok: false,
+      provider: input.provider,
+      modelId: input.modelId || 'default',
+      latencyMs,
+      message,
+    };
   }
-
-  return null;
 }
 
 export function logModelRouterExecution(input: {
@@ -314,14 +600,34 @@ export function logModelRouterExecution(input: {
   success: boolean;
   textLength: number;
   errorText?: string;
+  ownerId?: string;
+  promptTokens?: number;
+  completionTokens?: number;
 }): ModelUsageLog {
+  const totalTokens =
+    (input.promptTokens ?? 0) + (input.completionTokens ?? 0) ||
+    Math.max(12, Math.ceil(input.textLength / 4));
+
+  void pgRecordModelUsage({
+    ownerId: input.ownerId ?? null,
+    provider: input.provider,
+    modelId: input.modelId,
+    taskType: input.taskType,
+    latencyMs: input.latencyMs,
+    promptTokens: input.promptTokens ?? Math.round(totalTokens * 0.6),
+    completionTokens: input.completionTokens ?? Math.round(totalTokens * 0.4),
+    totalTokens,
+    success: input.success,
+    errorText: input.errorText,
+  });
+
   return recordModelUsage({
     provider: input.provider,
     modelId: input.modelId,
     taskType: input.taskType,
     latencyMs: input.latencyMs,
     success: input.success,
-    estimatedTokens: Math.max(12, Math.ceil(input.textLength / 4)),
+    estimatedTokens: totalTokens,
     errorText: input.errorText,
   });
 }

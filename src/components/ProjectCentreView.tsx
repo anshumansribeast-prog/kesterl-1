@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { FolderGit2, Plus } from 'lucide-react';
 import type {
   CategorizedMemoryRecord,
-  OrchestratorTask,
   ProjectRecord,
 } from '../types/assistant';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
@@ -13,7 +12,6 @@ interface ProjectCentreViewProps {
 
 export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [tasks, setTasks] = useState<OrchestratorTask[]>([]);
   const [memories, setMemories] = useState<CategorizedMemoryRecord[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -30,7 +28,6 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
       const res = await authFetch('/api/projects/overview');
       const data = await safeParseJsonResponse<{
         sqlProjects?: ProjectRecord[];
-        tasks?: OrchestratorTask[];
         projectMemories?: CategorizedMemoryRecord[];
         error?: string;
       }>(res, 'Failed to load projects.');
@@ -38,10 +35,9 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
         throw new Error(data.error || 'Failed to load projects.');
       }
       setProjects(data.sqlProjects || []);
-      setTasks(data.tasks || []);
       setMemories(data.projectMemories || []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load Project Centre.');
+      setError(err instanceof Error ? err.message : 'Unable to load Projects.');
     } finally {
       setLoading(false);
     }
@@ -91,10 +87,10 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
       <div className="mx-auto max-w-6xl space-y-6">
         <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
           <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-            Project Centre
+            Projects
           </h1>
           <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Active software &amp; database projects, technical specifications, and architectural decisions persisted in SQLite.
+            Technical specifications, architecture decisions, and project-linked memories connected to your Knowledge Center.
           </p>
         </div>
 
@@ -124,7 +120,7 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Education Learning Portal"
+              placeholder="e.g. Research Knowledge Base"
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
@@ -136,31 +132,31 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Interactive courses, quiz engine & student accounts"
+              placeholder="Core scope, audience, and key goals"
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              Database &amp; Tech Stack Specs
+              Technical Specs &amp; Stack
             </label>
             <textarea
               rows={2}
               value={techSpecs}
               onChange={(e) => setTechSpecs(e.target.value)}
-              placeholder="PostgreSQL, React 19, Express API, JWT auth"
+              placeholder="PostgreSQL, React 19, Express API, semantic retrieval"
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              Architecture Decisions (ADRs)
+              Decision Log (ADRs)
             </label>
             <textarea
               rows={2}
               value={decisions}
               onChange={(e) => setDecisions(e.target.value)}
-              placeholder="Foreign keys enforced, read replicas enabled for analytics"
+              placeholder="Key choices, trade-offs, and rationale"
               className="w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
@@ -181,15 +177,14 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
             <div className="md:col-span-2 rounded-2xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900">
               <FolderGit2 className="mx-auto h-6 w-6 text-zinc-400" />
               <p className="mt-2 font-medium text-zinc-800 dark:text-zinc-200">
-                No SQL project records yet
+                No project records yet
               </p>
               <p className="mt-1">
-                Tell Kestrel in chat &ldquo;Remember my project uses PostgreSQL and React&rdquo; or add a spec above.
+                Add a project specification above to organize research notes and decisions in the Knowledge Graph.
               </p>
             </div>
           ) : (
             projects.map((proj) => {
-              const projTasks = tasks.filter((t) => t.projectId === proj.id);
               const projMem = memories.filter((m) => m.projectId === proj.id);
               return (
                 <article
@@ -201,7 +196,7 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
                       {proj.name}
                     </h2>
                     <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
-                      {projTasks.length} tasks · {projMem.length} memories
+                      {projMem.length} memories
                     </span>
                   </div>
                   {proj.description && (

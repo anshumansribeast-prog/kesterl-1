@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -11,11 +12,52 @@ import {
   verifyFirebaseIdToken,
   verifyPassword,
   verifySessionToken,
+  verifySessionTokenPersistent,
 } from './server/auth.ts';
+import { encryptSecret, isVaultSecretConfigured, maskSecret } from './server/cryptoVault.ts';
+import { logger } from './server/logger.ts';
+import { createRateLimiter } from './server/rateLimiter.ts';
+import {
+  listUserFiles,
+  removeUserUploadedFile,
+  saveUserUploadedFile,
+} from './server/fileStorage.ts';
+import {
+  attachWebSocketServer,
+  broadcastToUser,
+  getWebSocketStats,
+} from './server/wsServer.ts';
+import {
+  executeBackendTool,
+  listBackendToolSchemas,
+  SUPPORTED_BACKEND_TOOLS,
+} from './server/toolExecutor.ts';
+import {
+  pgDeleteModelProviderConfig,
+  pgDeleteVoiceProviderConfig,
+  pgExportSanitizedBackup,
+  pgGetAgentHealthStats,
+  pgGetSystemAdminMetrics,
+  pgGetVoiceSettings,
+  pgListModelProviderConfigs,
+  pgListRecentSystemLogs,
+  pgListVoiceProviderConfigs,
+  pgSeedAgentDefinitions,
+  pgUpsertConversationAndMessages,
+  pgUpsertModelProviderConfig,
+  pgUpsertVoiceProviderConfig,
+  pgUpsertVoiceSettings,
+  pingPostgres,
+} from './src/db/postgresRepo.ts';
+import {
+  getVoiceProviderCatalog,
+  synthesizeWithVoiceProvider,
+  testVoiceProvider,
+  type VoiceProviderId,
+} from './server/voiceProviderService.ts';
 import {
   embedText,
   hasGeminiApiKey,
-  synthesizeBilingualIndianSpeech,
 } from './server/gemini.ts';
 import { generateStoryboardProject } from './server/animationDirector.ts';
 import { executeKestrelChatTurn } from './server/chatOrchestrator.ts';
@@ -69,18 +111,19 @@ import {
 } from './server/trainingLoop.ts';
 import { extractReadableError } from './src/utils/modelRouter.ts';
 import {
-  listRegisteredAgents,
-  registerCustomAgentDefinition,
-  selectAutonomousAgentIds,
-} from './server/agentRegistry.ts';
-import {
   reviewImprovementProposal,
   runControlledSelfEvaluationPass,
   submitUserEvaluationFeedback,
 } from './server/evaluationEngine.ts';
 import { buildKnowledgeGraphForUser } from './server/knowledgeGraph.ts';
-import { getConfiguredProviders } from './server/modelRouterService.ts';
-import { runAutonomousOrchestration } from './server/orchestratorEngine.ts';
+import {
+  clipPublicWebUrl,
+  computeRelatedDocuments,
+  enrichLibraryDocument,
+  generateAndSaveResearchBrief,
+  generateStudyFlashcards,
+  synthesizeKnowledgeLibrary,
+} from './server/knowledgeCenterService.ts';
 import { runVersionedBenchmarkSuite } from './server/evaluationBenchmark.ts';
 import { retrieveContextChunks } from './server/contextRetrieval.ts';
 import {
@@ -91,29 +134,24 @@ import {
   deleteKnowledgeDocument,
   getDatabaseDiagnostics,
   getEvaluationSummary,
+  getKnowledgeDocumentWithRawText,
   getUserPreferences,
   getUserSubscription,
   initSqliteDb,
-  listAgentInstances,
-  listApprovalRequests,
   listAuthorizedKnowledgeChunks,
   listCategorizedMemories,
   listEvaluationBenchmarkRuns,
   listImprovementProposals,
   listKnowledgeDocuments,
   listModelUsageLogs,
-  listOrchestratorTasks,
   listSqlProjects,
   listSubscriptionLedger,
-  listToolAuditLogs,
-  resolveApprovalRequest,
   saveCategorizedMemory,
   setUserSubscriptionPlan,
   updateKnowledgeDocumentReviewStatus,
   updateUserPreferences,
   upsertSqlProject,
 } from './server/sqliteDb.ts';
-import { REGISTERED_TOOLS } from './server/toolRegistry.ts';
 import {
   KESTREL_SUBSCRIPTION_PLANS,
   isValidSubscriptionTier,
@@ -168,17 +206,17 @@ function getBearerToken(req: Request): string {
   return '';
 }
 
-function requireAuth(
+async function requireAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction,
-): void {
+): Promise<void> {
   const token = getBearerToken(req);
   if (!token) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  const verified = verifySessionToken(token);
+  const verified = await verifySessionTokenPersistent(token);
   if (!verified) {
     res.status(401).json({ error: 'Session expired or invalid. Please sign in.' });
     return;
@@ -255,7 +293,293 @@ function requireHeadAdmin(
 async function createApp() {
   initSqliteDb();
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '16mb' }));
+
+  // Baseline security headers & strict CORS allowlist (never wildcard with auth)
+  const configuredOrigins = new Set<string>(
+    (process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  if (process.env.APP_URL?.trim()) {
+    try {
+      configuredOrigins.add(new URL(process.env.APP_URL.trim()).origin);
+    } catch {
+      // Ignore malformed APP_URL
+    }
+  }
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    const origin = req.headers.origin;
+    if (origin) {
+      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+      const isAiStudio = /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin);
+      if (isLocal || isAiStudio || configuredOrigins.has(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  // Sliding-window rate limiters for sensitive routes
+  const authLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'auth' });
+  const chatLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60, keyPrefix: 'chat' });
+  const uploadLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'upload' });
+  const modelTestLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'model-test' });
+  app.use('/api/auth/login', authLimiter);
+  app.use('/api/auth/register', authLimiter);
+  app.use('/api/auth/admin-login', authLimiter);
+  app.use('/api/chat', chatLimiter);
+  app.use('/api/files/upload', uploadLimiter);
+  app.use('/api/models/test', modelTestLimiter);
+
+  // Genuine Health Monitoring Endpoints (live backend diagnostics only)
+  app.get('/api/health', (_req, res) => {
+    const mem = process.memoryUsage();
+    const wsStats = getWebSocketStats();
+    res.json({
+      status: 'ok',
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+      nodeVersion: process.version,
+      memory: {
+        rssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+        heapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+        heapTotalMb: Math.round((mem.heapTotal / (1024 * 1024)) * 10) / 10,
+      },
+      websocket: wsStats,
+      vaultConfigured: isVaultSecretConfigured(),
+    });
+  });
+
+  app.get('/api/health/database', async (_req, res) => {
+    const pgHealth = await pingPostgres();
+    let sqliteDiag: ReturnType<typeof getDatabaseDiagnostics> | null = null;
+    try {
+      sqliteDiag = getDatabaseDiagnostics();
+    } catch {
+      sqliteDiag = null;
+    }
+    const statusCode = pgHealth.connected ? 200 : 503;
+    res.status(statusCode).json({
+      status: pgHealth.connected ? 'ok' : 'degraded',
+      timestamp: new Date().toISOString(),
+      postgresql: {
+        configured: pgHealth.configured,
+        connected: pgHealth.connected,
+        latencyMs: pgHealth.latencyMs,
+        tableCounts: pgHealth.tableCounts,
+        poolStats: pgHealth.poolStats,
+        ...(pgHealth.error ? { error: 'PostgreSQL connection unavailable.' } : {}),
+      },
+      sqlite: sqliteDiag
+        ? {
+            migrationVersion: sqliteDiag.migrationVersion,
+            tables: sqliteDiag.tables,
+          }
+        : null,
+    });
+  });
+
+  // (Model router & agent health routes removed; Gemini powers Knowledge Center & Chat internally)
+
+  app.get('/api/health/voice', async (_req, res) => {
+    const catalog = await getVoiceProviderCatalog();
+    const configured = catalog.filter((p) => p.configured && p.id !== 'browser');
+    res.json({
+      status: configured.length > 0 ? 'ok' : 'degraded',
+      timestamp: new Date().toISOString(),
+      configuredNeuralCount: configured.length,
+      activeProviders: configured.map((p) => p.id),
+      recommendedProvider: configured.some((p) => p.id === 'elevenlabs')
+        ? 'elevenlabs'
+        : configured.some((p) => p.id === 'azure')
+          ? 'azure'
+          : configured.some((p) => p.id === 'gemini')
+            ? 'gemini'
+            : 'browser',
+    });
+  });
+
+  // Real Admin Metrics, Logs & Backup Endpoints
+  app.get('/api/admin/metrics', requireAdmin, async (_req, res) => {
+    try {
+      const metrics = await pgGetSystemAdminMetrics();
+      const mem = process.memoryUsage();
+      const wsStats = getWebSocketStats();
+      res.json({
+        timestamp: new Date().toISOString(),
+        registeredUsers: metrics.registeredUsers || getStore().users.length,
+        activeSessions: metrics.activeSessions,
+        database: {
+          connected: metrics.database.connected,
+          latencyMs: metrics.database.latencyMs,
+          tableCounts: metrics.database.tableCounts,
+          poolStats: metrics.database.poolStats,
+        },
+        models: {
+          configuredCount: hasGeminiApiKey() ? 1 : 0,
+          usage: metrics.modelUsage,
+        },
+        agents: metrics.agents,
+        websocket: wsStats,
+        recentErrors:
+          metrics.recentErrors.length > 0
+            ? metrics.recentErrors
+            : logger.getRecent('error', 20).map((e, i) => ({
+                id: `mem-${i}`,
+                source: e.source,
+                message: e.message,
+                createdAt: e.timestamp,
+              })),
+        resources: {
+          uptimeSeconds: Math.floor(process.uptime()),
+          rssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
+          heapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
+          heapTotalMb: Math.round((mem.heapTotal / (1024 * 1024)) * 10) / 10,
+        },
+      });
+    } catch (err) {
+      logger.error('admin-metrics', 'Failed to collect metrics', {
+        error: err instanceof Error ? err.message : 'unknown',
+      });
+      res.status(500).json({ error: 'Unable to collect system metrics.' });
+    }
+  });
+
+  app.get('/api/admin/logs', requireAdmin, async (req, res) => {
+    const level =
+      req.query.level === 'error' || req.query.level === 'warn' || req.query.level === 'info'
+        ? req.query.level
+        : undefined;
+    const dbLogs = await pgListRecentSystemLogs(level, 60);
+    res.json({
+      logs:
+        dbLogs.length > 0
+          ? dbLogs.map((l) => ({
+              id: l.id,
+              level: l.level,
+              source: l.source,
+              message: l.message,
+              createdAt: l.createdAt.toISOString(),
+            }))
+          : logger.getRecent(level, 60),
+    });
+  });
+
+  app.get('/api/admin/backup', requireAdmin, async (_req, res) => {
+    try {
+      const backup = await pgExportSanitizedBackup();
+      res.setHeader('Content-Disposition', 'attachment; filename="kestrel-backup.json"');
+      res.json(backup);
+    } catch {
+      res.status(500).json({ error: 'Failed to export database backup.' });
+    }
+  });
+
+  // (Models UI removed — internal Gemini routing continues via server/gemini.ts)
+
+  // Persistent Secure File Upload API (owner-isolated, MIME/size allowlist)
+  app.get('/api/files', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const files = await listUserFiles(req.authUser!.id);
+      res.json({
+        files: files.map((f) => ({
+          id: f.id,
+          originalName: f.originalName,
+          mimeType: f.mimeType,
+          sizeBytes: f.sizeBytes,
+          hasExtractedText: f.extractedText.length > 0,
+          projectId: f.projectId,
+          createdAt: f.createdAt instanceof Date ? f.createdAt.toISOString() : f.createdAt,
+        })),
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to list uploaded files.' });
+    }
+  });
+
+  app.post('/api/files/upload', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const { originalName, mimeType, base64Data, projectId } = req.body ?? {};
+    if (
+      typeof originalName !== 'string' ||
+      typeof mimeType !== 'string' ||
+      typeof base64Data !== 'string'
+    ) {
+      res.status(400).json({ error: 'originalName, mimeType, and base64Data are required.' });
+      return;
+    }
+    try {
+      const saved = await saveUserUploadedFile({
+        ownerId: req.authUser!.id,
+        projectId: typeof projectId === 'string' && projectId.trim() ? projectId.trim() : null,
+        originalName,
+        mimeType,
+        base64Data,
+      });
+      res.status(201).json({
+        file: {
+          id: saved.id,
+          originalName: saved.originalName,
+          mimeType: saved.mimeType,
+          sizeBytes: saved.sizeBytes,
+          hasExtractedText: saved.extractedText.length > 0,
+          createdAt:
+            saved.createdAt instanceof Date ? saved.createdAt.toISOString() : saved.createdAt,
+        },
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'File upload rejected.',
+      });
+    }
+  });
+
+  app.delete('/api/files/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const removed = await removeUserUploadedFile(req.authUser!.id, String(req.params.id));
+    if (!removed) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
+    res.json({ deleted: true });
+  });
+
+  // Real Backend Tool Execution API (RBAC & audit logged)
+  app.get('/api/tools/catalog', requireAuth, (_req, res) => {
+    res.json({
+      executableBackendTools: SUPPORTED_BACKEND_TOOLS,
+    });
+  });
+
+  app.post('/api/tools/execute', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const { toolId, args, conversationId } = req.body ?? {};
+    if (typeof toolId !== 'string' || !toolId.trim()) {
+      res.status(400).json({ error: 'toolId is required.' });
+      return;
+    }
+    const result = await executeBackendTool({
+      ownerId: req.authUser!.id,
+      conversationId:
+        typeof conversationId === 'string' && conversationId.trim()
+          ? conversationId.trim()
+          : 'direct-tool-call',
+      toolId: toolId.trim(),
+      args: args && typeof args === 'object' ? (args as Record<string, unknown>) : {},
+      isAdmin: req.authUser!.role === 'admin',
+    });
+    res.status(result.ok ? 200 : 400).json(result);
+  });
 
   app.get('/api/plans', (_req, res) => {
     res.json({ plans: KESTREL_SUBSCRIPTION_PLANS });
@@ -582,6 +906,14 @@ async function createApp() {
       : undefined;
 
     try {
+      const turnStartedAt = Date.now();
+      broadcastToUser(
+        authUser.id,
+        'chat:start',
+        { messagePreview: trimmed.slice(0, 120) },
+        { conversationId: targetConvId },
+      );
+
       const outcome = await executeKestrelChatTurn({
         authUser,
         conversationId: targetConvId,
@@ -591,8 +923,47 @@ async function createApp() {
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
-        forceAgents: cleanForceAgents,
       });
+
+      const turnLatencyMs = Math.max(1, Date.now() - turnStartedAt);
+
+      // Mirror conversation & messages into PostgreSQL asynchronously
+      void pgUpsertConversationAndMessages({
+        ownerId: authUser.id,
+        ownerUser: authUser,
+        conversationId: outcome.conversation.id,
+        title: outcome.conversation.title,
+        messages: [
+          {
+            id: outcome.userMessage.id,
+            role: outcome.userMessage.role,
+            content: outcome.userMessage.content,
+            createdAt: outcome.userMessage.createdAt,
+          },
+          {
+            id: outcome.assistantMessage.id,
+            role: outcome.assistantMessage.role,
+            content: outcome.assistantMessage.content,
+            modelUsed: outcome.assistantMessage.modelUsed,
+            providerUsed: outcome.assistantMessage.providerUsed,
+            verificationStatus: outcome.assistantMessage.verificationStatus,
+            sources: outcome.assistantMessage.sources,
+            latencyMs: turnLatencyMs,
+            createdAt: outcome.assistantMessage.createdAt,
+          },
+        ],
+      }).catch(() => {});
+
+      broadcastToUser(
+        authUser.id,
+        'chat:complete',
+        {
+          messageId: outcome.assistantMessage.id,
+          modelUsed: outcome.assistantMessage.modelUsed,
+          providerUsed: outcome.assistantMessage.providerUsed,
+        },
+        { conversationId: outcome.conversation.id },
+      );
 
       res.json({
         conversation: outcome.conversation,
@@ -603,9 +974,15 @@ async function createApp() {
         snapshot: outcome.snapshot,
       });
     } catch (err) {
-      res.status(502).json({
-        error: extractReadableError(err) || 'Chat generation failed.',
-      });
+      const messageText = extractReadableError(err) || 'Chat generation failed.';
+      broadcastToUser(
+        authUser.id,
+        'chat:error',
+        { error: messageText },
+        { conversationId: targetConvId },
+      );
+      logger.error('chat', messageText, { userId: authUser.id });
+      res.status(502).json({ error: messageText });
     }
   });
 
@@ -666,7 +1043,6 @@ async function createApp() {
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
-        forceAgents: cleanForceAgents,
       });
     } catch (err) {
       res.status(502).json({
@@ -1415,125 +1791,7 @@ async function createApp() {
     },
   );
 
-  // --- Agent Centre (28+ Registry, Instances & Dynamic Summoning) ---
-  app.get('/api/agents', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json({
-      registry: listRegisteredAgents(),
-      instances: listAgentInstances(req.authUser!.id, 80),
-      subscription: getUserSubscription(req.authUser!.id),
-    });
-  });
-
-  app.post(
-    '/api/agents/register',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const {
-        name,
-        role,
-        category,
-        specialisation,
-        description,
-        capabilities,
-        requiredPermission,
-      } = req.body ?? {};
-      if (
-        typeof name !== 'string' ||
-        name.trim().length < 2 ||
-        typeof role !== 'string' ||
-        role.trim().length < 2 ||
-        typeof specialisation !== 'string'
-      ) {
-        res
-          .status(400)
-          .json({ error: 'Agent name, role, and specialisation are required.' });
-        return;
-      }
-      const validCategories = new Set<AgentCategory>([
-        'Leadership & Management',
-        'Software Development',
-        'Research & Intelligence',
-        'Creative & Communication',
-        'Intelligence & Learning',
-      ]);
-      const safeCat: AgentCategory = validCategories.has(category)
-        ? category
-        : 'Software Development';
-
-      try {
-        const created = registerCustomAgentDefinition({
-          name,
-          role,
-          category: safeCat,
-          specialisation,
-          description:
-            typeof description === 'string' && description.trim()
-              ? description.trim()
-              : specialisation,
-          capabilities: Array.isArray(capabilities) ? capabilities : undefined,
-          requiredPermission:
-            requiredPermission === 'WRITE' || requiredPermission === 'EXECUTE'
-              ? requiredPermission
-              : 'READ',
-        });
-        res.status(201).json({
-          agent: created,
-          registry: listRegisteredAgents(),
-        });
-      } catch (err) {
-        res.status(400).json({
-          error: err instanceof Error ? err.message : 'Unable to register agent.',
-        });
-      }
-    },
-  );
-
-  app.post(
-    '/api/agents/summon',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { agentIds, taskDescription, conversationId } = req.body ?? {};
-      const cleanIds = Array.isArray(agentIds)
-        ? agentIds.filter((i): i is string => typeof i === 'string').slice(0, 16)
-        : [];
-      const prompt =
-        typeof taskDescription === 'string' && taskDescription.trim()
-          ? taskDescription.trim()
-          : `Execute direct specialist assignment (${cleanIds.join(', ') || 'auto'})`;
-
-      const explicitIds =
-        cleanIds.length > 0
-          ? cleanIds
-          : (() => {
-              const chosen = selectAutonomousAgentIds(prompt, 4);
-              return chosen.length > 0 ? chosen : ['coordinator-agent'];
-            })();
-
-      const outcome = await runAutonomousOrchestration({
-        authUser: req.authUser!,
-        conversationId:
-          typeof conversationId === 'string' && conversationId.trim()
-            ? conversationId.trim()
-            : `conv-summon-${Date.now().toString(36)}`,
-        userText: prompt,
-        forceAgents: explicitIds,
-      });
-
-      res.status(201).json({
-        orchestration: outcome,
-        instances: listAgentInstances(req.authUser!.id, 80),
-        tasks: listOrchestratorTasks(req.authUser!.id, 100),
-        snapshot: getSnapshotForUser(req.authUser!),
-      });
-    },
-  );
-
-  // --- Task Centre ---
-  app.get('/api/tasks', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json({
-      tasks: listOrchestratorTasks(req.authUser!.id, 120),
-    });
-  });
+  // (Agents and Tasks workspaces removed)
 
   // --- Knowledge Centre & Knowledge Graph ---
   app.get(
@@ -1547,6 +1805,7 @@ async function createApp() {
       const graph = buildKnowledgeGraphForUser({
         user: req.authUser!,
         verifiedFacts: store.verifiedFacts,
+        documents: listKnowledgeDocuments(req.authUser!.id),
         conversationTitles: userConvs,
       });
       res.json({
@@ -1718,6 +1977,246 @@ async function createApp() {
     },
   );
 
+  // --- Knowledge Center Unified Library, Reader, Clipper, Research Brief, Synthesis & Study ---
+  app.get(
+    '/api/knowledge/library',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const store = getStore();
+      const rawDocs = listKnowledgeDocuments(req.authUser!.id);
+      const documents = rawDocs.map((doc) => {
+        const full = getKnowledgeDocumentWithRawText(doc.id, req.authUser!.id);
+        return enrichLibraryDocument(doc, full?.rawText);
+      });
+      const memoryNotes = listCategorizedMemories(req.authUser!.id, undefined, 80);
+      const verifiedFacts = store.verifiedFacts.slice(0, 120).map((f) => ({
+        id: f.id,
+        topic: f.topic,
+        summary: f.summary,
+        category: f.category,
+        sourceUrls: f.sourceUrls,
+        sourceTitles: f.sourceTitles,
+        confidence: f.confidence,
+        verifiedAt: f.verifiedAt,
+        updatedAt: f.updatedAt,
+      }));
+      const totalChunks = documents.reduce((acc, d) => acc + d.chunkCount, 0);
+      const awaitingReviewCount = documents.filter(
+        (d) => d.reviewStatus === 'awaiting_review',
+      ).length;
+
+      res.json({
+        documents,
+        verifiedFacts,
+        memoryNotes,
+        stats: {
+          totalEntries: documents.length + verifiedFacts.length + memoryNotes.length,
+          totalDocuments: documents.length,
+          totalChunks,
+          verifiedFactsCount: verifiedFacts.length,
+          memoryNotesCount: memoryNotes.length,
+          awaitingReviewCount,
+        },
+      });
+    },
+  );
+
+  app.get(
+    '/api/knowledge/documents/:id',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const found = getKnowledgeDocumentWithRawText(req.params.id, req.authUser!.id);
+      if (!found) {
+        res.status(404).json({ error: 'Knowledge document not found or access denied.' });
+        return;
+      }
+      const allDocs = listKnowledgeDocuments(req.authUser!.id);
+      const candidates = allDocs
+        .filter((d) => d.id !== found.doc.id)
+        .slice(0, 30)
+        .map((d) => {
+          const other = getKnowledgeDocumentWithRawText(d.id, req.authUser!.id);
+          return {
+            id: d.id,
+            title: d.title,
+            text: other?.rawText || d.title,
+          };
+        });
+      const related = computeRelatedDocuments(
+        { id: found.doc.id, title: found.doc.title, text: found.rawText },
+        candidates,
+        4,
+      );
+      res.json({
+        document: enrichLibraryDocument(found.doc, found.rawText),
+        rawText: found.rawText,
+        related,
+      });
+    },
+  );
+
+  app.post(
+    '/api/knowledge/clip-url',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { url, accessScope, projectId } = req.body ?? {};
+      if (typeof url !== 'string' || !url.trim()) {
+        res.status(400).json({ error: 'A valid public URL is required.' });
+        return;
+      }
+      const clipped = await clipPublicWebUrl(url.trim());
+      if (!clipped.ok || !clipped.content || !clipped.title) {
+        res.status(400).json({ error: clipped.error || 'Could not extract content from URL.' });
+        return;
+      }
+      const ingested = await ingestKnowledgeDocument({
+        ownerId: req.authUser!.id,
+        isAdmin: req.authUser!.role === 'admin',
+        projectId: typeof projectId === 'string' ? projectId : null,
+        title: clipped.title,
+        content: clipped.content,
+        sourceType: 'official_docs',
+        sourceUrl: clipped.finalUrl || url.trim(),
+        publisher: clipped.publisher,
+        licenseStatus: 'verified_permitted',
+        accessScope,
+        embedFn: hasGeminiApiKey() ? embedText : undefined,
+      });
+      if (!ingested.ok || !ingested.document) {
+        res.status(400).json({ error: ingested.error || 'Failed to ingest clipped article.' });
+        return;
+      }
+      res.status(201).json({
+        document: enrichLibraryDocument(ingested.document, clipped.content),
+        clippedTitle: clipped.title,
+        finalUrl: clipped.finalUrl,
+      });
+    },
+  );
+
+  app.post(
+    '/api/knowledge/generate-brief',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { topic, projectId } = req.body ?? {};
+      if (typeof topic !== 'string' || topic.trim().length < 2) {
+        res.status(400).json({ error: 'Research topic is required.' });
+        return;
+      }
+      const brief = await generateAndSaveResearchBrief({
+        topic: topic.trim(),
+        ownerId: req.authUser!.id,
+        isAdmin: req.authUser!.role === 'admin',
+        projectId: typeof projectId === 'string' ? projectId : null,
+      });
+      if (!brief.ok || !brief.document) {
+        res.status(400).json({ error: brief.error || 'Unable to generate research brief.' });
+        return;
+      }
+      const full = getKnowledgeDocumentWithRawText(brief.document.id, req.authUser!.id);
+      res.status(201).json({
+        document: enrichLibraryDocument(brief.document, full?.rawText),
+        providerUsed: brief.providerUsed,
+        sourceCount: brief.sourceCount,
+      });
+    },
+  );
+
+  app.post(
+    '/api/knowledge/synthesize',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { query, mode, documentId } = req.body ?? {};
+      const validModes = new Set(['answer', 'gaps', 'compare', 'tldr']);
+      const safeMode = validModes.has(mode) ? mode : 'answer';
+
+      let singleDoc: { id: string; title: string; rawText: string } | undefined;
+      if (typeof documentId === 'string' && documentId.trim()) {
+        const found = getKnowledgeDocumentWithRawText(documentId.trim(), req.authUser!.id);
+        if (!found) {
+          res.status(404).json({ error: 'Document not found or access denied.' });
+          return;
+        }
+        singleDoc = { id: found.doc.id, title: found.doc.title, rawText: found.rawText };
+      }
+
+      if (safeMode !== 'tldr' && (typeof query !== 'string' || query.trim().length < 2)) {
+        res.status(400).json({ error: 'Please enter a research question or topic.' });
+        return;
+      }
+
+      const store = getStore();
+      const result = await synthesizeKnowledgeLibrary({
+        mode: safeMode,
+        query: typeof query === 'string' ? query : singleDoc?.title || 'Summary',
+        verifiedFacts: store.verifiedFacts,
+        knowledgeChunks: listAuthorizedKnowledgeChunks(req.authUser!.id),
+        singleDoc,
+      });
+      res.json(result);
+    },
+  );
+
+  app.post(
+    '/api/knowledge/flashcards',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { documentId, topic, maxCards } = req.body ?? {};
+      let sourceTitle = typeof topic === 'string' && topic.trim() ? topic.trim() : 'Knowledge Library';
+      let sourceText = '';
+      let docId: string | undefined;
+
+      if (typeof documentId === 'string' && documentId.trim()) {
+        const found = getKnowledgeDocumentWithRawText(documentId.trim(), req.authUser!.id);
+        if (!found) {
+          res.status(404).json({ error: 'Document not found or access denied.' });
+          return;
+        }
+        sourceTitle = found.doc.title;
+        sourceText = found.rawText;
+        docId = found.doc.id;
+      } else {
+        const store = getStore();
+        const searchTopic = typeof topic === 'string' && topic.trim() ? topic.trim() : '';
+        if (searchTopic) {
+          const hits = retrieveContextChunks({
+            query: searchTopic,
+            verifiedFacts: store.verifiedFacts,
+            knowledgeChunks: listAuthorizedKnowledgeChunks(req.authUser!.id),
+            topK: 6,
+            minScore: 0.12,
+          });
+          sourceText = hits.map((h) => `## ${h.title}\n${h.text}`).join('\n\n');
+        } else {
+          const docs = listKnowledgeDocuments(req.authUser!.id).slice(0, 3);
+          const snippets = docs.map((d) => {
+            const full = getKnowledgeDocumentWithRawText(d.id, req.authUser!.id);
+            return `## ${d.title}\n${(full?.rawText || '').slice(0, 1200)}`;
+          });
+          const facts = store.verifiedFacts
+            .slice(0, 6)
+            .map((f) => `- **${f.topic}**: ${f.summary}`)
+            .join('\n');
+          sourceText = [...snippets, facts ? `## Verified Facts\n${facts}` : ''].filter(Boolean).join('\n\n');
+        }
+      }
+
+      if (sourceText.trim().length < 25) {
+        res.status(400).json({ error: 'Not enough indexed content yet to generate flashcards. Add a note or pick a document first.' });
+        return;
+      }
+
+      const deck = await generateStudyFlashcards({
+        topic: sourceTitle,
+        documentId: docId,
+        sourceTitle,
+        text: sourceText,
+        maxCards: typeof maxCards === 'number' ? maxCards : 6,
+      });
+      res.json(deck);
+    },
+  );
+
   app.post(
     '/api/memories/categorized',
     requireAuth,
@@ -1756,19 +2255,6 @@ async function createApp() {
     },
   );
 
-  // --- Model Centre ---
-  app.get(
-    '/api/models/router',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      res.json({
-        providers: getConfiguredProviders(),
-        usageLogs: listModelUsageLogs(60),
-        preferences: getUserPreferences(req.authUser!.id),
-      });
-    },
-  );
-
   // --- Project Centre ---
   app.get(
     '/api/projects/overview',
@@ -1776,7 +2262,6 @@ async function createApp() {
     (req: AuthenticatedRequest, res) => {
       res.json({
         sqlProjects: listSqlProjects(req.authUser!.id),
-        tasks: listOrchestratorTasks(req.authUser!.id, 80),
         projectMemories: listCategorizedMemories(req.authUser!.id, 'project', 60),
       });
     },
@@ -1811,42 +2296,7 @@ async function createApp() {
     },
   );
 
-  // --- Activity Centre & Safety Approvals ---
-  app.get('/api/activity', requireAuth, (req: AuthenticatedRequest, res) => {
-    res.json({
-      toolLogs: listToolAuditLogs(req.authUser!.id, 80),
-      approvals: listApprovalRequests(req.authUser!.id),
-      registeredTools: REGISTERED_TOOLS,
-    });
-  });
-
-  app.post(
-    '/api/approvals/:id/decision',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const { decision } = req.body ?? {};
-      if (decision !== 'approved' && decision !== 'denied') {
-        res.status(400).json({ error: 'Decision must be approved or denied.' });
-        return;
-      }
-      const resolved = resolveApprovalRequest({
-        id: req.params.id,
-        ownerId: req.authUser!.id,
-        decision,
-        reviewedBy: req.authUser!.email,
-      });
-      if (!resolved) {
-        res.status(404).json({ error: 'Approval request not found.' });
-        return;
-      }
-      res.json({
-        approval: resolved,
-        approvals: listApprovalRequests(req.authUser!.id),
-        toolLogs: listToolAuditLogs(req.authUser!.id, 80),
-        snapshot: getSnapshotForUser(req.authUser!),
-      });
-    },
-  );
+  // (Activity & Approval Gate workspace removed)
 
   // --- Settings & Self-Evaluation ---
   app.get(
@@ -1934,60 +2384,288 @@ async function createApp() {
     },
   );
 
+  const VALID_VOICE_PROVIDERS = new Set<VoiceProviderId>([
+    'gemini',
+    'elevenlabs',
+    'openai',
+    'azure',
+    'google-cloud',
+    'browser',
+  ]);
+
+  app.get(
+    '/api/voice/providers',
+    requireAuth,
+    async (_req: AuthenticatedRequest, res) => {
+      try {
+        const providers = await getVoiceProviderCatalog();
+        const defaultProvider =
+          providers.find((p) => p.id === 'gemini' && p.configured)?.id ||
+          providers.find((p) => p.configured && p.id !== 'browser')?.id ||
+          'browser';
+        res.json({
+          providers,
+          defaultProvider,
+        });
+      } catch (err) {
+        logger.error('voice.providers_failed', err instanceof Error ? err.message : 'Failed to load voice providers');
+        res.status(500).json({ error: 'Unable to load voice providers.' });
+      }
+    },
+  );
+
+  app.get(
+    '/api/voice/settings',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const settings = await pgGetVoiceSettings(req.authUser!.id);
+        const providers = await getVoiceProviderCatalog();
+        res.json({ settings, providers });
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed to load voice settings.',
+        });
+      }
+    },
+  );
+
+  app.put(
+    '/api/voice/settings',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const body = req.body ?? {};
+        const provider =
+          typeof body.provider === 'string' && VALID_VOICE_PROVIDERS.has(body.provider as VoiceProviderId)
+            ? (body.provider as VoiceProviderId)
+            : undefined;
+        const language =
+          typeof body.language === 'string' && ['auto', 'en', 'hi', 'hi-Latn'].includes(body.language)
+            ? (body.language as 'auto' | 'en' | 'hi' | 'hi-Latn')
+            : undefined;
+        const updated = await pgUpsertVoiceSettings(
+          req.authUser!.id,
+          {
+            ...(provider ? { provider } : {}),
+            ...(typeof body.voiceId === 'string' ? { voiceId: body.voiceId } : {}),
+            ...(language ? { language } : {}),
+            ...(typeof body.autoDetectLanguage === 'boolean'
+              ? { autoDetectLanguage: body.autoDetectLanguage }
+              : {}),
+            ...(typeof body.speakingSpeed === 'number' ? { speakingSpeed: body.speakingSpeed } : {}),
+            ...(typeof body.pitch === 'number' ? { pitch: body.pitch } : {}),
+            ...(typeof body.voiceEnabled === 'boolean' ? { voiceEnabled: body.voiceEnabled } : {}),
+            ...(typeof body.micDeviceId === 'string' ? { micDeviceId: body.micDeviceId } : {}),
+            ...(typeof body.bargeInEnabled === 'boolean' ? { bargeInEnabled: body.bargeInEnabled } : {}),
+            ...(typeof body.vadSensitivity === 'number' ? { vadSensitivity: body.vadSensitivity } : {}),
+            ...(typeof body.fallbackToBrowser === 'boolean'
+              ? { fallbackToBrowser: body.fallbackToBrowser }
+              : {}),
+          },
+          req.authUser!,
+        );
+        // Keep legacy preferences synchronized for voiceOutputEnabled/autoDetectLanguage
+        updateUserPreferences(req.authUser!.id, {
+          voiceOutputEnabled: updated.voiceEnabled,
+          autoDetectLanguage: updated.autoDetectLanguage,
+        });
+        res.json({ settings: updated });
+      } catch (err) {
+        logger.error('voice.settings_save_failed', err instanceof Error ? err.message : 'Save failed');
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed to save voice settings.',
+        });
+      }
+    },
+  );
+
   app.post(
     '/api/voice/synthesize',
     requireAuth,
     async (req: AuthenticatedRequest, res) => {
-      const { text, profileId, personaId, preferredLanguage, hintedBcp47, timeoutMs } =
-        req.body ?? {};
-      if (typeof text !== 'string' || !text.trim()) {
-        res.status(400).json({ error: 'Text for voice synthesis is required.' });
-        return;
-      }
-
-      if (!hasGeminiApiKey()) {
-        res.json({
-          available: false,
-          engine: 'indian-web-speech',
-        });
-        return;
-      }
-
-      const profile = getSpeechProfile(
-        typeof profileId === 'string' ? profileId : undefined,
-      );
-      const persona = getSpeechPersona(
-        typeof personaId === 'string' ? personaId : undefined,
-      );
-      const resolvedLocale = resolveIndianBcp47(
-        typeof hintedBcp47 === 'string' ? hintedBcp47 : undefined,
-        (typeof preferredLanguage === 'string'
-          ? preferredLanguage
-          : 'auto') as LanguageCode,
+      const {
         text,
-      );
-      const targetLocale: 'hi-IN' | 'en-IN' =
-        resolvedLocale === 'hi-IN' ? 'hi-IN' : 'en-IN';
-
-      try {
-        const synthesized = await synthesizeBilingualIndianSpeech({
-          text,
-          styleDirective: `${profile.ttsStyleDirective} Voice persona: ${persona.toneHint}.`,
-          locale: targetLocale,
-          voicePersona: persona.id,
-          timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : 1800,
-        });
-        res.json({
-          available: true,
-          engine: 'gemini-neural-indian',
-          ...synthesized,
-        });
-      } catch {
-        res.json({
-          available: false,
-          engine: 'indian-web-speech',
-        });
+        provider: requestedProvider,
+        voiceId,
+        language,
+        preferredLanguage,
+        speakingSpeed,
+        pitch,
+        timeoutMs,
+      } = req.body ?? {};
+      if (typeof text !== 'string' || !text.trim()) {
+        res.status(400).json({ ok: false, available: false, error: 'Text for voice synthesis is required.' });
+        return;
       }
+
+      const userSettings = await pgGetVoiceSettings(req.authUser!.id);
+      const chosenProvider: VoiceProviderId =
+        typeof requestedProvider === 'string' && VALID_VOICE_PROVIDERS.has(requestedProvider as VoiceProviderId)
+          ? (requestedProvider as VoiceProviderId)
+          : userSettings.provider;
+
+      const resolvedLanguage =
+        typeof language === 'string' && ['auto', 'en', 'hi', 'hi-Latn'].includes(language)
+          ? language
+          : typeof preferredLanguage === 'string' && ['auto', 'en', 'hi', 'hi-Latn'].includes(preferredLanguage)
+            ? preferredLanguage
+            : userSettings.autoDetectLanguage
+              ? 'auto'
+              : userSettings.language;
+
+      const synth = await synthesizeWithVoiceProvider({
+        text,
+        provider: chosenProvider,
+        voiceId: typeof voiceId === 'string' && voiceId.trim() ? voiceId.trim() : userSettings.voiceId,
+        language: resolvedLanguage,
+        speakingSpeed: typeof speakingSpeed === 'number' ? speakingSpeed : userSettings.speakingSpeed,
+        pitch: typeof pitch === 'number' ? pitch : userSettings.pitch,
+        timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : 8500,
+      });
+
+      if (!synth.ok) {
+        res.status(502).json({
+          ...synth,
+          available: false,
+          engine: synth.provider,
+        });
+        return;
+      }
+
+      if (synth.provider === 'browser') {
+        res.json({
+          ...synth,
+          available: false,
+          engine: 'browser',
+        });
+        return;
+      }
+
+      res.json({
+        ...synth,
+        available: true,
+        engine: synth.provider,
+      });
+    },
+  );
+
+  app.post(
+    '/api/voice/test',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const { provider, voiceId, language } = req.body ?? {};
+      const chosenProvider: VoiceProviderId =
+        typeof provider === 'string' && VALID_VOICE_PROVIDERS.has(provider as VoiceProviderId)
+          ? (provider as VoiceProviderId)
+          : 'gemini';
+      const testLang: 'en' | 'hi' = language === 'hi' ? 'hi' : 'en';
+      const result = await testVoiceProvider({
+        provider: chosenProvider,
+        voiceId: typeof voiceId === 'string' ? voiceId : undefined,
+        language: testLang,
+      });
+      res.status(result.ok ? 200 : 502).json({
+        ...result,
+        byteLength: result.audioBase64 ? Buffer.from(result.audioBase64, 'base64').byteLength : 0,
+      });
+    },
+  );
+
+  app.get(
+    '/api/voice/provider-configs',
+    requireAdmin,
+    async (_req: AuthenticatedRequest, res) => {
+      try {
+        const rows = await pgListVoiceProviderConfigs();
+        res.json({
+          configs: rows.map((r) => ({
+            id: r.id,
+            provider: r.provider,
+            displayName: r.displayName,
+            region: r.region,
+            defaultVoiceId: r.defaultVoiceId,
+            isEnabled: r.isEnabled,
+            hasEncryptedKey: Boolean(r.encryptedApiKey),
+            maskedKey: r.encryptedApiKey ? '•••••••• (encrypted)' : null,
+            lastTestStatus: r.lastTestStatus,
+            lastTestLatencyMs: r.lastTestLatencyMs,
+            lastTestedAt: r.lastTestedAt ? r.lastTestedAt.toISOString() : null,
+            updatedAt: r.updatedAt.toISOString(),
+          })),
+        });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list configs.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/voice/provider-configs',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const { provider, displayName, apiKey, region, defaultVoiceId, isEnabled } = req.body ?? {};
+        if (typeof provider !== 'string' || !VALID_VOICE_PROVIDERS.has(provider as VoiceProviderId) || provider === 'browser') {
+          res.status(400).json({ error: 'Valid neural voice provider is required.' });
+          return;
+        }
+        const id = `vcfg-${provider}`;
+        const encryptedApiKey =
+          typeof apiKey === 'string' && apiKey.trim()
+            ? encryptSecret(apiKey.trim())
+            : undefined;
+        const saved = await pgUpsertVoiceProviderConfig({
+          id,
+          provider,
+          displayName: typeof displayName === 'string' && displayName.trim() ? displayName.trim() : provider,
+          encryptedApiKey,
+          region: typeof region === 'string' ? region.trim() || null : null,
+          defaultVoiceId:
+            typeof defaultVoiceId === 'string' && defaultVoiceId.trim()
+              ? defaultVoiceId.trim()
+              : provider === 'azure'
+                ? 'hi-IN-SwaraNeural'
+                : provider === 'elevenlabs'
+                  ? 'EXAVITQu4vr4xnSDxMaL'
+                  : provider === 'openai'
+                    ? 'coral'
+                    : provider === 'google-cloud'
+                      ? 'hi-IN-Neural2-D'
+                      : 'Zephyr',
+          isEnabled: typeof isEnabled === 'boolean' ? isEnabled : true,
+        });
+        res.json({
+          config: saved
+            ? {
+                id: saved.id,
+                provider: saved.provider,
+                displayName: saved.displayName,
+                region: saved.region,
+                defaultVoiceId: saved.defaultVoiceId,
+                isEnabled: saved.isEnabled,
+                hasEncryptedKey: Boolean(saved.encryptedApiKey),
+                maskedKey: saved.encryptedApiKey ? '•••••••• (encrypted)' : null,
+                updatedAt: saved.updatedAt.toISOString(),
+              }
+            : null,
+        });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save voice provider config.' });
+      }
+    },
+  );
+
+  app.delete(
+    '/api/voice/provider-configs/:id',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res) => {
+      const removed = await pgDeleteVoiceProviderConfig(req.params.id);
+      if (!removed) {
+        res.status(404).json({ error: 'Voice provider config not found.' });
+        return;
+      }
+      res.json({ ok: true });
     },
   );
 
@@ -2066,6 +2744,13 @@ async function createApp() {
       });
     },
   );
+
+  // --- Tool Schema Catalog ---
+  app.get('/api/tools/schemas', requireAuth, (_req, res) => {
+    res.json({ tools: listBackendToolSchemas() });
+  });
+
+  // (CMMS & spreadsheet artifact APIs removed from source code)
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
@@ -2189,8 +2874,11 @@ export class ErrorOverlay extends HTMLElement {}
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Kestrel server listening on http://0.0.0.0:${PORT}`);
+  const httpServer = http.createServer(app);
+  attachWebSocketServer(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    logger.info('server', `Kestrel server listening on http://0.0.0.0:${PORT}`);
     (globalThis as unknown as { __kestrelRagDocCount?: () => number }).__kestrelRagDocCount = () => {
       try {
         return listKnowledgeDocuments('admin-owner', undefined, 500).length;

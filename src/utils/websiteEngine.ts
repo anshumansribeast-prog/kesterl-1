@@ -5,15 +5,6 @@ import {
   buildSaasWebsite,
   buildFitnessWebsite,
 } from './specializedWebsites.ts';
-import {
-  buildEnterpriseSoftwareHtml,
-  detectEnterpriseSoftwareType,
-  getEnterpriseSoftwareBlueprint,
-} from './enterpriseSoftwareBuilder.ts';
-import {
-  detectCmmsTemplateId,
-  getCmmsTemplate,
-} from './cmmsTemplates.ts';
 
 export type WebsiteDomainId =
   | 'astronomy'
@@ -649,9 +640,9 @@ const DOMAIN_DEFINITIONS: Record<Exclude<WebsiteDomainId, 'custom_domain' | 'mat
   },
   enterprise_software: {
     id: 'enterprise_software',
-    label: 'Enterprise Operations Software',
+    label: 'Knowledge & Productivity Workspace',
     keywords:
-      /\b(cmms|computerized maintenance|maintenance management|work orders?|preventive maintenance|asset registry|spare parts|erp|inventory management|warehouse management|purchase orders?|crm|sales pipeline|hrms|payroll|employee management|kanban|issue tracker|ticketing system|helpdesk software|pos|billing software|invoicing software|hospital management|hms|clinic management|management software|management system)\b/i,
+      /\b(knowledge base|wiki|documentation portal|research hub|notes app|study hub|workspace app)\b/i,
     defaultPurpose: 'enterprise_software_app',
     defaultAudience: 'Operations teams, plant managers, technicians, and business administrators',
     defaultTheme: 'light',
@@ -816,14 +807,10 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
   }
   domainScores.sort((a, b) => b.hits - a.hits);
 
-  const softwareSubtype = detectEnterpriseSoftwareType(trimmed);
-
   let primaryDomainId: WebsiteDomainId = 'custom_domain';
   const secondaryDomainIds: WebsiteDomainId[] = [];
   if (isMathGame) {
     primaryDomainId = 'math_game';
-  } else if (softwareSubtype) {
-    primaryDomainId = 'enterprise_software';
   } else if (domainScores.length > 0) {
     primaryDomainId = domainScores[0].id;
     for (let i = 1; i < domainScores.length; i++) {
@@ -863,15 +850,6 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
 
   // Extract interactive features implied or requested
   const requestedFeatures: string[] = [];
-  if (primaryDomainId === 'enterprise_software' && softwareSubtype) {
-    requestedFeatures.push(
-      `${softwareSubtype}_module_workspace`,
-      'crud_records_modal',
-      'local_storage_persistence',
-      'csv_export',
-      'status_kpi_analytics',
-    );
-  }
   if (primaryDomainId === 'interactive_game' || primaryDomainId === 'math_game' || isGameRequest) {
     requestedFeatures.push('playable_game_canvas', 'procedural_audio_synthesizer', 'score_and_lives_hud', 'keyboard_and_touch_controls');
   }
@@ -1846,10 +1824,6 @@ function renderDomainWebsiteHtml(
   }
   if (intent.domainId === 'fitness') {
     return buildFitnessWebsite(title, navHtml, v, plan, intent);
-  }
-  if (intent.domainId === 'enterprise_software') {
-    const swType = detectEnterpriseSoftwareType(intent.rawPrompt) || 'cmms';
-    return buildEnterpriseSoftwareHtml(title, navHtml, v, plan, intent, swType);
   }
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
     return buildPlayableGameWebsite(title, navHtml, v, plan, intent);
@@ -3507,15 +3481,6 @@ function buildWebsiteSummaryReply(
   intent: WebsiteIntentAnalysis,
   report: DomainConsistencyReport,
 ): string {
-  if (intent.domainId === 'enterprise_software') {
-    const swType = detectEnterpriseSoftwareType(intent.rawPrompt) || 'cmms';
-    if (swType === 'cmms') {
-      const tpl = getCmmsTemplate(detectCmmsTemplateId(intent.rawPrompt));
-      return `I built a **${tpl.label}** scaffold for **${intent.siteTitle}** (${tpl.tagline}) with 6 connected modules: **Dashboard**, **Work Orders** (List + drag-and-drop **Kanban** board, failure codes & Detail Drawer), **PM Schedules** (Table + **14-Day Calendar** & meter triggers), **Asset Registry** (**QR Asset Tag**, live meter logger & history drawer), **Spare Parts MRO Inventory** (auto-deduct on issue), and **Reports & Scaffolding** (MTTR/MTBF, CSV exports & downloadable **SQL schema**, **TypeScript types**, and **REST API spec**). Click **Expand Full Screen** in the preview toolbar for the full workspace view!`;
-    }
-    const bp = getEnterpriseSoftwareBlueprint(swType);
-    return `I built a working **${bp.label}** application for **${intent.siteTitle}** with interactive multi-module navigation (${bp.modules.map((m) => m.label).join(', ')}), live KPI charts, search & status filters, create/remove workflows, CSV export, and browser \`localStorage\` persistence—validated for ${report.semanticAlignmentScore}% domain consistency. Open it in the preview pane to try it out!`;
-  }
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
     return `I built a fully playable interactive HTML5 game for **${intent.siteTitle}** (${intent.domainLabel}) with a 60 FPS canvas loop, procedural audio synthesis, score tracking, and keyboard/touch controls—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the live preview pane. Have fun playing!`;
   }

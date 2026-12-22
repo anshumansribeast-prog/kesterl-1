@@ -1,21 +1,16 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
-  Bot,
-  Brain,
-  Cpu,
-  CreditCard,
+  BookOpen,
   Film,
   FolderGit2,
   Globe,
   KeyRound,
-  ListTodo,
   LogOut,
   MessageSquare,
-  Network,
+  NotebookPen,
   Plus,
   Settings,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -53,8 +48,6 @@ interface SidebarProps {
   projectCount?: number;
   greetingCount?: number;
   factCount?: number;
-  pendingApprovalsCount?: number;
-  activeAgentsCount?: number;
   isTrainingRunning?: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -71,18 +64,10 @@ export function Sidebar({
   onDeleteConversation,
   onSignOut,
   onOpenAdminAccess,
-  onOpenPlansModal,
-  currentPlanId = 'free',
-  currentPlanName = 'Free',
-  currentPlanPriceUsd = 0,
   adminCount,
   memoryNoteCount = 0,
   projectCount = 0,
-  greetingCount = 0,
   factCount = 0,
-  pendingApprovalsCount = 0,
-  activeAgentsCount = 0,
-  isTrainingRunning = false,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -105,10 +90,33 @@ export function Sidebar({
     label: string;
     icon: typeof MessageSquare;
     meta?: string;
-    runningDot?: boolean;
   }[] = [
+    {
+      id: 'knowledge',
+      label: 'Knowledge Center',
+      icon: BookOpen,
+      meta: factCount > 0 ? String(factCount) : undefined,
+    },
     { id: 'chat', label: 'Assistant Chat', icon: MessageSquare },
+    {
+      id: 'memory',
+      label: 'Memory Notes',
+      icon: NotebookPen,
+      meta: memoryNoteCount > 0 ? String(memoryNoteCount) : undefined,
+    },
+    {
+      id: 'projects',
+      label: 'Projects',
+      icon: FolderGit2,
+      meta: projectCount > 0 ? String(projectCount) : undefined,
+    },
     { id: 'studio', label: 'Video Studio', icon: Film },
+    ...(isAdmin
+      ? [
+          { id: 'greetings' as WorkspaceView, label: 'Training & Facts', icon: Sparkles },
+          { id: 'audits' as WorkspaceView, label: 'Website Audits', icon: Globe },
+        ]
+      : []),
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
@@ -136,20 +144,18 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="p-3 space-y-2">
+      <div className="p-3">
         <button
           type="button"
           onClick={() => {
             onNewChat();
             onCloseMobile();
           }}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 whitespace-nowrap"
         >
           <Plus className="h-4 w-4 shrink-0" />
           <span>New Chat</span>
         </button>
-
-
       </div>
 
       <nav
@@ -167,7 +173,7 @@ export function Sidebar({
                 onSelectView?.(item.id);
                 onCloseMobile();
               }}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-sm transition-all ${
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-sm transition-colors ${
                 isActive
                   ? 'bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-50'
                   : 'text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100'
@@ -180,12 +186,6 @@ export function Sidebar({
                   }`}
                 />
                 <span>{item.label}</span>
-                {item.runningDot && (
-                  <span
-                    aria-label="Training active"
-                    className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"
-                  />
-                )}
               </span>
               {item.meta && (
                 <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
@@ -281,7 +281,7 @@ export function Sidebar({
                   </span>
                 </span>
                 {isAdmin && typeof adminCount === 'number' && (
-                  <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 tabular-nums dark:text-teal-300">
+                  <span className="font-mono text-[10px] font-semibold text-teal-700 tabular-nums dark:text-teal-300">
                     {adminCount}
                   </span>
                 )}
@@ -326,7 +326,7 @@ export function Sidebar({
                       typeof adminCount === 'number' ? ` · ${adminCount} Admins` : ''
                     }`
                   : user.isGuest
-                    ? 'Unlimited · No time limit'
+                    ? 'Guest Workspace'
                     : user.email}
               </div>
             </div>

@@ -7,21 +7,17 @@ import {
   useNavigate,
 } from 'react-router-dom';
 import { AdminAccessModal } from './components/AdminAccessModal';
-import { ActivityCentreView } from './components/ActivityCentreView';
-import { AgentCentreView } from './components/AgentCentreView';
 import { AuthView } from './components/AuthView';
 import { ChatView, type ForceRouteMode } from './components/ChatView';
 import { GreetingsFactsView } from './components/GreetingsFactsView';
 import { KnowledgeCentreView } from './components/KnowledgeCentreView';
 import { MemoryNotesView } from './components/MemoryNotesView';
-import { ModelCentreView } from './components/ModelCentreView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlansModal } from './components/PlansModal';
 import { ProjectAuditsTab } from './components/ProjectAuditsTab';
 import { ProjectCentreView } from './components/ProjectCentreView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
-import { TaskCentreView } from './components/TaskCentreView';
 import { TopBar } from './components/TopBar';
 import { VideoStudioView } from './components/VideoStudioView';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
@@ -30,6 +26,7 @@ import {
   kestrelFetch,
   safeParseJsonResponse,
 } from './utils/kestrelApi';
+import { wsClient } from './utils/wsClient';
 import {
   AUTH_PATH,
   extractConversationIdFromPathname,
@@ -279,6 +276,14 @@ export default function App() {
       syncSnapshotToOfflineCache(authToken, snapshot);
     }
   }, [authToken, snapshot]);
+
+  useEffect(() => {
+    if (authToken) {
+      wsClient.connect(authToken);
+    } else {
+      wsClient.disconnect();
+    }
+  }, [authToken]);
 
   const authFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
@@ -1366,6 +1371,7 @@ export default function App() {
     cloudGreetings.length > 0 ? cloudGreetings : snapshot.greetingQuotes ?? [];
 
   const chatPath = pathForView('chat', activeConversation?.id);
+  const knowledgePath = pathForView('knowledge');
 
   const currentSubscription = snapshot.subscription ?? snapshot.user.subscription;
   const currentPlanId = currentSubscription?.planId ?? 'free';
@@ -1427,7 +1433,6 @@ export default function App() {
           : undefined
       }
       onStopTraining={isAdmin ? handleStopTraining : undefined}
-      onDecideApproval={handleDecideApproval}
       onSendMessage={handleSendMessage}
       verifiedFacts={snapshot.verifiedFacts ?? []}
       authFetch={authFetch}
@@ -1490,8 +1495,6 @@ export default function App() {
         projectCount={snapshot.projectProfiles?.length ?? 0}
         greetingCount={activeGreetings.length}
         factCount={snapshot.verifiedFacts?.length ?? 0}
-        pendingApprovalsCount={snapshot.pendingApprovalsCount ?? 0}
-        activeAgentsCount={snapshot.activeAgentsCount ?? 0}
         isTrainingRunning={snapshot.trainingState?.status === 'running'}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
@@ -1515,39 +1518,26 @@ export default function App() {
 
         <main className="min-h-0 flex-1 overflow-hidden">
           <Routes>
-            <Route path="/" element={<Navigate to={chatPath} replace />} />
-            <Route path="/auth" element={<Navigate to={chatPath} replace />} />
-            <Route path="/login" element={<Navigate to={chatPath} replace />} />
+            <Route path="/" element={<Navigate to={knowledgePath} replace />} />
+            <Route path="/auth" element={<Navigate to={knowledgePath} replace />} />
+            <Route path="/login" element={<Navigate to={knowledgePath} replace />} />
+            <Route
+              path="/knowledge"
+              element={
+                <KnowledgeCentreView
+                  authFetch={authFetch}
+                  onAskChat={(prompt) => {
+                    navigate(chatPath);
+                    void handleSendMessage(prompt, 'auto');
+                  }}
+                />
+              }
+            />
             <Route path="/chat" element={chatViewElement} />
             <Route path="/chat/:conversationId" element={chatViewElement} />
             <Route
-              path="/agents"
-              element={<AgentCentreView authFetch={authFetch} />}
-            />
-            <Route
-              path="/tasks"
-              element={<TaskCentreView authFetch={authFetch} />}
-            />
-            <Route
-              path="/knowledge"
-              element={<KnowledgeCentreView authFetch={authFetch} />}
-            />
-            <Route
-              path="/models"
-              element={<ModelCentreView authFetch={authFetch} />}
-            />
-            <Route
               path="/projects"
               element={<ProjectCentreView authFetch={authFetch} />}
-            />
-            <Route
-              path="/activity"
-              element={
-                <ActivityCentreView
-                  authFetch={authFetch}
-                  onApprovalChanged={refreshSnapshotState}
-                />
-              }
             />
             <Route path="/memory" element={memoryViewElement} />
             <Route
@@ -1571,16 +1561,16 @@ export default function App() {
             <Route
               path="/audits"
               element={
-                isAdmin ? auditsViewElement : <Navigate to={chatPath} replace />
+                isAdmin ? auditsViewElement : <Navigate to={knowledgePath} replace />
               }
             />
             <Route
               path="/greetings"
               element={
-                isAdmin ? greetingsViewElement : <Navigate to={chatPath} replace />
+                isAdmin ? greetingsViewElement : <Navigate to={knowledgePath} replace />
               }
             />
-            <Route path="*" element={<Navigate to={chatPath} replace />} />
+            <Route path="*" element={<Navigate to={knowledgePath} replace />} />
           </Routes>
         </main>
       </div>

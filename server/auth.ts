@@ -1,17 +1,14 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import type { AuthUser, UserRole } from '../src/types/assistant.ts';
+import { adminAuth, firebaseProjectId } from '../src/lib/firebase-admin.ts';
+import {
+  pgCreateSession,
+  pgIsSessionActive,
+  pgRevokeSession,
+  pgUpsertUser,
+} from '../src/db/postgresRepo.ts';
 
-const SECRET_FILE_PATH = path.resolve(
-  process.cwd(),
-  'data',
-  '.kestrel-session-secret',
-);
 let cachedSigningSecret: string | null = null;
-
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'anshumansribeast@gmail.com';
 
 function getSigningSecret(): string {
@@ -19,48 +16,17 @@ function getSigningSecret(): string {
   if (configured && configured.length >= 16) {
     return configured;
   }
-  if (cachedSigningSecret) {
-    return cachedSigningSecret;
-  }
-  try {
-    if (fs.existsSync(SECRET_FILE_PATH)) {
-      const stored = fs.readFileSync(SECRET_FILE_PATH, 'utf8').trim();
-      if (stored.length >= 32) {
-        cachedSigningSecret = stored;
-        return cachedSigningSecret;
-      }
-    }
-    const dir = path.dirname(SECRET_FILE_PATH);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(SECRET_FILE_PATH, generated, { mode: 0o600 });
-    cachedSigningSecret = generated;
-    return cachedSigningSecret;
-  } catch {
+  if (!cachedSigningSecret) {
     cachedSigningSecret = crypto.randomBytes(32).toString('hex');
-    return cachedSigningSecret;
   }
+  return cachedSigningSecret;
 }
 
 export function getFirebaseProjectId(): string | null {
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) {
-      return null;
-    }
-    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
-      projectId?: string;
-    };
-    const pid = parsed?.projectId?.trim();
-    if (!pid || pid === 'remixed-project-id') {
-      return null;
-    }
-    return pid;
-  } catch {
+  if (!firebaseProjectId || firebaseProjectId === 'remixed-project-id') {
     return null;
   }
+  return firebaseProjectId;
 }
 
 export async function verifyFirebaseIdToken(idToken: string): Promise<{
@@ -69,14 +35,10 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<{
   name: string;
   emailVerified: boolean;
 } | null> {
-  const projectId = getFirebaseProjectId();
-  if (!projectId) {
+  if (!getFirebaseProjectId()) {
     return null;
   }
-  const app = getApps().length
-    ? getApp()
-    : initializeApp({ projectId });
-  const decoded = await getAdminAuth(app).verifyIdToken(idToken);
+  const decoded = await adminAuth.verifyIdToken(idToken);
   const email = (decoded.email || '').trim().toLowerCase();
   if (!decoded.uid || !email) {
     return null;
@@ -97,18 +59,12 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, storedHash: string): boolean {
   const parts = storedHash.split(':');
-  if (parts.length !== 2) {
-    return false;
-  }
+  if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
-  if (!salt || !expectedHex) {
-    return false;
-  }
+  if (!salt || !expectedHex) return false;
   const expectedBuf = Buffer.from(expectedHex, 'hex');
   const derivedBuf = crypto.scryptSync(password, salt, 64);
-  if (expectedBuf.length !== derivedBuf.length) {
-    return false;
-  }
+  if (expectedBuf.length !== derivedBuf.length) return false;
   return crypto.timingSafeEqual(expectedBuf, derivedBuf);
 }
 
@@ -134,9 +90,14 @@ interface SessionPayload {
 
 const revokedTokenIds = new Set<string>();
 
-export function issueSessionToken(user: AuthUser): string {
+export function issueSessionToken(
+  user: AuthUser,
+  meta?: { userAgent?: string; ipAddress?: string },
+): string {
+  const jti = crypto.randomUUID();
+  const exp = Date.now() + 30 * 24 * 60 * 60 * 1000;
   const payload: SessionPayload = {
-    jti: crypto.randomUUID(),
+    jti,
     sub: user.id,
     name: user.name,
     email: user.email,
@@ -146,8 +107,24 @@ export function issueSessionToken(user: AuthUser): string {
     ...(user.isGuest ? { isGuest: true } : {}),
     authProvider: user.authProvider === 'firebase' ? 'firebase' : 'local',
     createdAt: user.createdAt,
-    exp: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    exp,
   };
+
+  // Persist user & session asynchronously to PostgreSQL so revocations/sessions survive restarts
+  void pgUpsertUser(user)
+    .then(() =>
+      pgCreateSession({
+        jti,
+        userId: user.id,
+        expiresAt: new Date(exp),
+        userAgent: meta?.userAgent,
+        ipAddress: meta?.ipAddress,
+      }),
+    )
+    .catch(() => {
+      // Non-blocking mirror when DB isn't reachable in local unit tests
+    });
+
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
     .createHmac('sha256', getSigningSecret())
@@ -160,14 +137,10 @@ export function verifySessionToken(
   token: string,
 ): { user: AuthUser; jti: string } | null {
   const dotIdx = token.indexOf('.');
-  if (dotIdx <= 0) {
-    return null;
-  }
+  if (dotIdx <= 0) return null;
   const payloadB64 = token.slice(0, dotIdx);
   const sigB64 = token.slice(dotIdx + 1);
-  if (!payloadB64 || !sigB64) {
-    return null;
-  }
+  if (!payloadB64 || !sigB64) return null;
 
   const expectedSig = crypto
     .createHmac('sha256', getSigningSecret())
@@ -176,12 +149,8 @@ export function verifySessionToken(
 
   const sigBuf = Buffer.from(sigB64, 'utf8');
   const expectedBuf = Buffer.from(expectedSig, 'utf8');
-  if (sigBuf.length !== expectedBuf.length) {
-    return null;
-  }
-  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
-  }
+  if (sigBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) return null;
 
   try {
     const parsed = JSON.parse(
@@ -224,9 +193,25 @@ export function verifySessionToken(
   }
 }
 
+export async function verifySessionTokenPersistent(
+  token: string,
+): Promise<{ user: AuthUser; jti: string } | null> {
+  const verified = verifySessionToken(token);
+  if (!verified) return null;
+  const active = await pgIsSessionActive(verified.jti);
+  if (!active) {
+    revokedTokenIds.add(verified.jti);
+    return null;
+  }
+  return verified;
+}
+
 export function revokeSessionToken(token: string): void {
   const verified = verifySessionToken(token);
   if (verified) {
     revokedTokenIds.add(verified.jti);
+    void pgRevokeSession(verified.jti).catch(() => {
+      // Non-blocking mirror
+    });
   }
 }
