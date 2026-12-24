@@ -1446,24 +1446,23 @@ export function ChatView({
                   </div>
                 )}
 
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setForceRoute((curr) =>
-                        curr === 'website_builder' ? 'auto' : 'website_builder',
-                      )
-                    }
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                      forceRoute === 'website_builder'
-                        ? 'border-[#D97757] bg-[#D97757]/12 text-[#D97757]'
-                        : 'border-[#E6E3DA] bg-[#F3F1EA] text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]'
-                    }`}
-                  >
-                    <Layout className="h-3.5 w-3.5" />
-                    <span>Site Builder</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForceRoute((curr) =>
+                      curr === 'website_builder' ? 'auto' : 'website_builder',
+                    )
+                  }
+                  aria-pressed={forceRoute === 'website_builder'}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    forceRoute === 'website_builder'
+                      ? 'border-[#D97757] bg-[#D97757]/12 text-[#D97757]'
+                      : 'border-[#E6E3DA] bg-[#F3F1EA] text-[#6E6B63] hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95] dark:hover:text-[#F4F3EE]'
+                  }`}
+                >
+                  <Layout className="h-3.5 w-3.5" />
+                  <span>Site Builder</span>
+                </button>
               </div>
 
               <div className="flex items-center gap-2">

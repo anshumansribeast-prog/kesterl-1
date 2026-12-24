@@ -305,3 +305,93 @@ test('TEST 9: Developer SaaS platform generates interactive code terminal tabs a
   assert.match(res.html, /req-slider/);
 });
 
+test('TEST 10: detectWebsiteIntent allows review/check product websites while blocking audit commands', () => {
+  assert.equal(detectWebsiteIntent('Build a movie review website'), true);
+  assert.equal(detectWebsiteIntent('Create a health check dashboard'), true);
+  assert.equal(detectWebsiteIntent('Make a sneaker shop'), true);
+  assert.equal(detectWebsiteIntent('Audit my website https://example.com'), false);
+  assert.equal(detectWebsiteIntent('Check my site for SEO issues'), false);
+  assert.equal(detectWebsiteIntent('Review this domain https://acme.test'), false);
+});
+
+test('TEST 11: E-commerce and culinary builders honor requested niche catalogs and accent colors', () => {
+  const sneakers = runUniversalWebsitePipeline({
+    prompt: 'Build an online sneaker store in emerald green',
+  });
+  assert.equal(sneakers.consistencyReport.passed, true);
+  assert.match(sneakers.html, /#059669/i);
+  assert.match(sneakers.html, /Strider Carbon Tempo Runner/i);
+  assert.doesNotMatch(sneakers.html, /Merino Wool Sweater|Brass Desk Lamp/i);
+
+  const pizza = runUniversalWebsitePipeline({
+    prompt: 'Create a wood-fired pizza restaurant website in red',
+  });
+  assert.equal(pizza.consistencyReport.passed, true);
+  assert.match(pizza.html, /#dc2626/i);
+  assert.match(pizza.html, /Margherita D\.O\.P\./i);
+  assert.doesNotMatch(pizza.html, /Pour-Over Coffee|Butter Croissant/i);
+});
+
+test('TEST 12: Portfolio tailors creative roles and custom domain renders requested sections without boilerplate', () => {
+  const photo = runUniversalWebsitePipeline({
+    prompt: 'Create a photographer portfolio website',
+  });
+  assert.equal(photo.consistencyReport.passed, true);
+  assert.match(photo.html, /Editorial &amp; Portrait Photographer|Editorial & Portrait Photographer/i);
+  assert.doesNotMatch(photo.html, /Full-Stack Systems Engineer/i);
+
+  const wedding = runUniversalWebsitePipeline({
+    prompt: 'Build a wedding planner website in rose pink with pricing, faq, testimonials, and booking',
+  });
+  assert.equal(wedding.consistencyReport.passed, true);
+  assert.match(wedding.html, /#db2777/i);
+  assert.match(wedding.html, /<title>Wedding Planner — Wedding Planner<\/title>/i);
+  assert.doesNotMatch(wedding.html, /Rose Pink Pricing Faq/i);
+  assert.doesNotMatch(wedding.html, /<svg[^>]*height="auto"/i);
+  assert.match(wedding.html, /id="pricing"/);
+  assert.match(wedding.html, /id="faq"/);
+  assert.match(wedding.html, /id="reviews"/);
+  assert.match(wedding.html, /Book Now|Reserve/i);
+  assert.doesNotMatch(wedding.html, /Verified core reference/i);
+});
+
+test('TEST 13: Follow-up edit prompts retain active-project conversation context', () => {
+  const kept = filterDomainIsolatedHistory('make the header red and add a pricing section', [
+    { role: 'user', content: 'Create a pizza restaurant website' },
+  ]);
+  assert.equal(kept.length, 1);
+  assert.match(kept[0].content, /pizza restaurant/i);
+});
+
+test('TEST 14: Validator accepts clean responsive AI HTML without requiring literal nav display none CSS', () => {
+  const intent = analyzeWebsiteIntentAndDomain('Create a minimalist architecture studio website');
+  const reqs = buildRequirementTraceabilitySpec(intent);
+  const candidate = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kuro Architecture Studio</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; color: #111; background: #fafaf9; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 20px 32px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; padding: 32px; }
+  </style>
+</head>
+<body>
+  <header><strong>Kuro Architecture</strong><nav><a href="#work">Selected Work</a><a href="#contact">Contact</a></nav></header>
+  <main>
+    <h1>Quiet timber and concrete architecture across Kyoto and Zurich.</h1>
+    <section id="work" class="grid">
+      <article><h2>Moss Courtyard House</h2><p>Residential pavilion framed around seasonal cedar screens and natural light.</p></article>
+      <article><h2>Harbor Civic Library</h2><p>Mass-timber reading hall designed for acoustic calm and public gatherings.</p></article>
+      <article><h2>Alpine Glass Studio</h2><p>Minimal studio retreat engineered for passive solar warmth and panoramic ridge views.</p></article>
+    </section>
+  </main>
+  <footer id="contact"><p>studio@kuro-arch.example</p></footer>
+  <script>document.documentElement.dataset.ready = 'true';</script>
+</body>
+</html>`;
+  const check = validateDomainConsistency(candidate, intent, reqs);
+  assert.equal(check.report.passed, true, JSON.stringify(check.report));
+});

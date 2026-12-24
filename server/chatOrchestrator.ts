@@ -470,8 +470,10 @@ export async function executeKestrelChatTurn(input: {
           : `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}). You can zoom, refine the prompt, or export as PNG/SVG below.`,
       route: 'image_generator',
       verificationStatus: 'image_artifact',
-      providerUsed: generatedImg.modelUsed === 'vesper-vector-studio-v1' ? 'kestrel-native' : 'gemini',
-      modelUsed: generatedImg.modelUsed || 'vesper-vector-studio-v1',
+      providerUsed: (generatedImg.modelUsed || '').startsWith('vesper-vector-studio')
+        ? 'kestrel-native'
+        : 'gemini',
+      modelUsed: generatedImg.modelUsed || 'vesper-vector-studio-v2',
       reasoningMode: effectiveReasoningMode,
       retrievedFromInternet: false,
       sources: [],

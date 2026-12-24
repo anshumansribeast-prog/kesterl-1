@@ -63,6 +63,7 @@ import {
 import { toVerifiedFactsFromMaxPack } from '../../server/maxKnowledgePack.ts';
 import { DEFAULT_GREETING_QUOTES } from '../utils/greetingsCatalog.ts';
 import { runKestrelNativeEngine } from '../utils/kestrelEngineCore.ts';
+import { buildDeterministicSvgArtwork } from '../utils/vectorArtComposer.ts';
 import {
   detectLanguageFromText,
   localizeHeading,
@@ -782,43 +783,23 @@ function buildOfflineImageArtifact(
   aspectRatio: ImageAspectRatio,
   quality: 'standard' | 'hd',
 ): ImageArtifact {
-  const dims: Record<ImageAspectRatio, { w: number; h: number }> = {
-    '1:1': { w: 1024, h: 1024 },
-    '16:9': { w: 1280, h: 720 },
-    '9:16': { w: 720, h: 1280 },
-    '4:3': { w: 1200, h: 900 },
-    '3:4': { w: 900, h: 1200 },
-  };
-  const { w, h } = dims[aspectRatio];
   const cleanPrompt = prompt.replace(/^\/imagine\s+/i, '').trim() || 'Generated Artwork';
-  const safeLabel = cleanPrompt
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .slice(0, 44);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E1917"/><stop offset="55%" stop-color="#6B3626"/><stop offset="100%" stop-color="#D97757"/></linearGradient></defs>
-<rect width="${w}" height="${h}" fill="url(#bg)"/>
-<circle cx="${Math.round(w * 0.52)}" cy="${Math.round(h * 0.36)}" r="${Math.round(Math.min(w, h) * 0.14)}" fill="#FFF1D6" opacity="0.92"/>
-<path d="M 0 ${h} L 0 ${Math.round(h * 0.72)} L ${Math.round(w * 0.35)} ${Math.round(h * 0.6)} L ${Math.round(w * 0.7)} ${Math.round(h * 0.7)} L ${w} ${Math.round(h * 0.62)} L ${w} ${h} Z" fill="#2A221E" opacity="0.9"/>
-<rect x="24" y="${h - 46}" width="${Math.min(w - 48, 360)}" height="28" rx="6" fill="#1A1917" opacity="0.58"/>
-<text x="38" y="${h - 27}" font-family="sans-serif" font-size="13" fill="#FAF9F5">${safeLabel}</text>
-</svg>`;
+  const artwork = buildDeterministicSvgArtwork(cleanPrompt, aspectRatio);
   const encoded =
     typeof btoa === 'function'
-      ? btoa(unescape(encodeURIComponent(svg)))
-      : Buffer.from(svg, 'utf8').toString('base64');
+      ? btoa(unescape(encodeURIComponent(artwork.svgMarkup)))
+      : Buffer.from(artwork.svgMarkup, 'utf8').toString('base64');
   return {
     id: shortId('img'),
     prompt: cleanPrompt,
-    title: cleanPrompt.slice(0, 80),
-    description: 'Generated inside Vesper offline vector canvas.',
+    title: artwork.title,
+    description: artwork.description,
     imageUrl: `data:image/svg+xml;base64,${encoded}`,
-    svgMarkup: svg,
+    svgMarkup: artwork.svgMarkup,
     aspectRatio,
-    palette: ['#1E1917', '#6B3626', '#D97757', '#FFF1D6'],
+    palette: artwork.palette,
     quality,
-    modelUsed: 'vesper-vector-studio-offline',
+    modelUsed: 'vesper-vector-studio-offline-v2',
     createdAt: new Date().toISOString(),
   };
 }

@@ -21,12 +21,50 @@ export function buildPortfolioWebsite(
   intent: WebsiteIntentAnalysis,
 ): string {
   const safeTitle = escapeHtml(title);
+  const q = intent.rawPrompt.toLowerCase();
+  let roleHeadline = 'Full-Stack Systems Engineer &amp; Autonomous AI Architect';
+  let roleLead =
+    'I build resilient distributed systems, real-time web applications, and autonomous agents engineered for reliability and sub-millisecond responsiveness.';
+  let roleTitleSuffix = 'Software Engineer &amp; Systems Architect';
+  let focusTitle = 'Core Engineering Focus';
+  let focusItems = [
+    'TypeScript',
+    'PostgreSQL &amp; SQLite',
+    'WebSockets &amp; Realtime',
+    'LLM Tool Calling',
+    'Docker &amp; Linux',
+    'Tailwind CSS',
+  ];
+
+  if (/\b(photographer|photography|photojournalist|portrait)\b/i.test(q)) {
+    roleHeadline = 'Editorial &amp; Portrait Photographer';
+    roleLead =
+      'Capturing quiet light, honest human stories, and architectural geometry across weddings, travel commissions, and commercial campaigns.';
+    roleTitleSuffix = 'Photography Portfolio';
+    focusTitle = 'Camera Craft &amp; Specialties';
+    focusItems = ['Editorial Portraits', 'Architectural Light', 'Medium Format Film', 'Color Grading', 'Commercial Campaigns', 'Print Editions'];
+  } else if (/\b(ui\/ux|ux designer|graphic designer|product designer|designer|illustrator)\b/i.test(q)) {
+    roleHeadline = 'Product Designer &amp; Visual Systems Craftsperson';
+    roleLead =
+      'Turning complex workflows into calm, high-clarity interfaces, accessible design systems, and memorable brand identities.';
+    roleTitleSuffix = 'Design Portfolio';
+    focusTitle = 'Design Disciplines';
+    focusItems = ['Design Systems', 'Figma Prototyping', 'Brand Identity', 'Interaction Design', 'Typography', 'User Research'];
+  } else if (/\b(video editor|filmmaker|cinematographer|motion designer|animator)\b/i.test(q)) {
+    roleHeadline = 'Filmmaker, Motion Designer &amp; Editor';
+    roleLead =
+      'Shaping rhythm, sound design, and cinematic pacing for documentary shorts, product launches, and brand films.';
+    roleTitleSuffix = 'Film &amp; Motion Portfolio';
+    focusTitle = 'Production Capabilities';
+    focusItems = ['Editorial Cuts', 'Color Grading', 'Motion Graphics', 'Sound Mixing', 'Title Design', '4K Delivery'];
+  }
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${safeTitle} — Software Engineer &amp; Systems Architect</title>
+  <title>${safeTitle} — ${roleTitleSuffix}</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
@@ -349,28 +387,23 @@ export function buildPortfolioWebsite(
     <section class="hero" id="hero">
       <div>
         <div class="kicker">Available for Contracts &amp; High-Impact Systems</div>
-        <h1>Full-Stack Systems Engineer &amp; Autonomous AI Architect</h1>
-        <p class="hero-lead">I build resilient distributed systems, real-time web applications, and autonomous agents engineered for reliability and sub-millisecond responsiveness.</p>
+        <h1>${roleHeadline}</h1>
+        <p class="hero-lead">${roleLead}</p>
         <div class="hero-actions">
-          <a href="#projects" class="btn-primary">Explore Featured Projects</a>
-          <a href="#contact" class="btn-secondary">Download Resume &amp; Bio</a>
+          <a href="#projects" class="btn-primary">Explore Featured Work</a>
+          <a href="#contact" class="btn-secondary">Download Bio &amp; Resume</a>
         </div>
         <div class="stat-row">
           <div class="stat-item"><h4>6+</h4><p>Years Experience</p></div>
-          <div class="stat-item"><h4>28+</h4><p>Shipped Systems</p></div>
-          <div class="stat-item"><h4>1.4M+</h4><p>Requests Handled</p></div>
+          <div class="stat-item"><h4>28+</h4><p>Shipped Projects</p></div>
+          <div class="stat-item"><h4>1.4M+</h4><p>Audience Reached</p></div>
         </div>
       </div>
       <div class="hero-card">
-        <h3>Core Engineering Focus</h3>
-        <p style="color:${v.textMuted};font-size:0.9rem;margin-bottom:1rem;">Designing high-throughput backend infrastructure, offline-first PWAs, and zero-latency client state pipelines.</p>
+        <h3>${focusTitle}</h3>
+        <p style="color:${v.textMuted};font-size:0.9rem;margin-bottom:1rem;">Selected capabilities and disciplines tailored to high-craft execution.</p>
         <div class="pill-list">
-          <span class="pill">TypeScript</span>
-          <span class="pill">PostgreSQL &amp; SQLite</span>
-          <span class="pill">WebSockets &amp; Realtime</span>
-          <span class="pill">LLM Tool Calling</span>
-          <span class="pill">Docker &amp; Linux</span>
-          <span class="pill">Tailwind CSS</span>
+          ${focusItems.map((i) => `<span class="pill">${i}</span>`).join('\n          ')}
         </div>
       </div>
     </section>

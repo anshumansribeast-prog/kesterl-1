@@ -15,11 +15,13 @@ import type {
 import {
   buildModelConfigForTarget,
   buildRetrySchedule,
+  clearModelCooldown,
   DAILY_QUOTA_COOLDOWN_MS,
   DEFAULT_COOLDOWN_MS,
   extractReadableError,
   FAST_LITE_MODEL,
   isDailyQuotaError,
+  isModelCoolingDown,
   isQuotaError,
   isTransientOrQuotaError,
   PRIMARY_MODEL,
@@ -593,30 +595,81 @@ export async function generateWebsiteHtmlWithGemini(input: {
     .filter(Boolean)
     .join('\n');
 
-  const { response, modelUsed } = await generateWithModelFallback(
-    (model) => ({
-      model,
-      contents: [structuredPrompt],
-      config: {
-        systemInstruction:
-          'You are Vesper’s Universal Domain-Aware Website, Software & Game Architecture Engine. Never reuse generic SaaS boilerplate, automotive/autonomous vehicle sections, or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user requested domain in INTENT & DOMAIN SPECIFICATION. If the user requests BUSINESS SOFTWARE (e.g. operations dashboard, ERP, inventory management, CRM sales pipeline, HRMS/payroll, Kanban project tracker, POS billing, clinic management system): generate a complete multi-module web application with a collapsible/responsive sidebar, Overview KPI dashboard with bar chart breakdowns, interactive records table with live search & status filter, inline status dropdown updates, working "+ New" modal creation form, delete/restock actions, secondary registry/asset/inventory modules, CSV export download button, and localStorage persistence so changes survive reload. If the user requests a GAME (e.g. space shooter, arcade, snake, brick breaker, runner, puzzle, canvas game): generate a complete, fully playable HTML5 Canvas game with 60 FPS requestAnimationFrame game loop, player controls (keyboard WASD/arrows/Space AND virtual on-screen touch controls for mobile), Web Audio API procedural sound synthesizer (oscillator laser/explosion/pickup sounds with mute toggle so zero external audio files are needed), particle explosions, score/lives/multiplier HUD, start/pause/game over states with restart, and localStorage high score. If generating a website: include working interactive UI matching the requested features (e.g., product catalog + working cart for e-commerce, module progress tracker + quiz for online learning, celestial inspector for astronomy, specialty directory + appointment form for healthcare, developer portfolio with project filter + skills matrix, SaaS code tabs + metrics calculator, gym schedule + calorie calculator). Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, and hide secondary nav links below 720px so mobile screens never wrap or crowd. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> multi-line document with embedded <style>, embedded vanilla <script>, zero external CDN/image URLs).',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: { type: Type.STRING },
-            replyText: { type: Type.STRING },
-            html: { type: Type.STRING },
-          },
-          required: ['title', 'replyText', 'html'],
-        },
-      },
-    }),
-    PRIMARY_MODEL,
-    18000,
-  );
+  const systemInstruction =
+    'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow every explicit user command exactly: brand name, colors, dark/light theme, niche items/products/menu/projects, requested sections (pricing, FAQ, gallery, booking, calculator, testimonials, cart, etc.), and tone. Never reuse generic SaaS boilerplate or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user request. Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, include @media mobile breakpoints (collapsing nav links on small screens), zero external CDN/image URLs (use crisp inline SVG illustrations where visuals help), and complete valid <!DOCTYPE html> with embedded <style> and working vanilla <script>. Return JSON with: title, replyText (1-2 concise sentences), and html.';
 
-  const raw = (response.text || '').trim();
+  const ai = getClient();
+  const candidates = ['gemini-helium', FAST_LITE_MODEL, PRIMARY_MODEL];
+  const deadline = Date.now() + 14000;
+  let lastError: unknown = new Error('No healthy website generation model available.');
+  let raw = '';
+  let modelUsed = '';
+
+  for (const model of candidates) {
+    if (isModelCoolingDown(modelCooldowns, model)) {
+      continue;
+    }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 2000) {
+      break;
+    }
+    const attemptTimeoutMs = Math.min(11000, remainingMs);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
+    try {
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model,
+          input: structuredPrompt,
+          system_instruction: systemInstruction,
+          ...(model !== FAST_LITE_MODEL
+            ? { generation_config: { thinking_level: 'low' as const } }
+            : {}),
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                replyText: { type: 'string' },
+                html: { type: 'string' },
+              },
+              required: ['title', 'replyText', 'html'],
+            },
+          },
+          store: false,
+        }),
+        new Promise<never>((_, reject) => {
+          controller.signal.addEventListener('abort', () =>
+            reject(new Error(`Website generation timed out on ${model}`)),
+          );
+        }),
+      ]);
+      const candidateText = (interaction.output_text || '').trim();
+      if (candidateText) {
+        clearModelCooldown(modelCooldowns, model);
+        raw = candidateText;
+        modelUsed = model;
+        break;
+      }
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isDailyQuotaError(err)) {
+        recordModelCooldown(modelCooldowns, model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
+      } else if (isTransientOrQuotaError(err) || /timed out|abort/i.test(msg)) {
+        recordModelCooldown(modelCooldowns, model, Date.now(), Math.max(DEFAULT_COOLDOWN_MS, 90_000));
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!raw) {
+    throw lastError;
+  }
+
   const parsed = JSON.parse(raw) as {
     title?: string;
     replyText?: string;

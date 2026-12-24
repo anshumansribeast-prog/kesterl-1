@@ -70,12 +70,15 @@ export function extractUrlsFromText(text: string): string[] {
 
 export function detectWebsiteIntent(query: string): boolean {
   const q = query.toLowerCase();
-  if (
-    /\b(audit|review|inspect|check|scan|analyze|analyse|diagnose|feed)\b/.test(
+  const isAuditCommand =
+    /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/.test(q) ||
+    /\b(audit|diagnose|scan|feed\s+data)\b/.test(q) ||
+    /\b(review|inspect|check|analyze|analyse)\s+(my|our|the|this)\s+(website|site|webpage|domain|url|app)\b/.test(
       q,
     ) ||
-    /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/.test(q)
-  ) {
+    /\b(review|inspect|check|analyze|analyse)\s+https?:\/\//.test(q);
+
+  if (isAuditCommand) {
     return false;
   }
   const hasBuildVerb =
@@ -83,7 +86,7 @@ export function detectWebsiteIntent(query: string): boolean {
       q,
     );
   const hasWebTarget =
-    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|app|application|software|system|platform|tool|dashboard|tracker|cmms|erp|crm|hrms|hms|pos|wms|lms|kanban|helpdesk|ticketing|billing|invoicing|inventory|maintenance|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|online platform|web platform|marketplace|storefront|online store|online shop|web portal|portal)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम|सॉफ्टवेयर|सिस्टम|ऐप)/i.test(
+    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|app|application|software|system|platform|tool|dashboard|tracker|cmms|erp|crm|hrms|hms|pos|wms|lms|kanban|helpdesk|ticketing|billing|invoicing|inventory|maintenance|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|online platform|web platform|marketplace|storefront|online store|online shop|shop|store|web portal|portal)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम|सॉफ्टवेयर|सिस्टम|ऐप)/i.test(
       q,
     );
   return hasBuildVerb && hasWebTarget;

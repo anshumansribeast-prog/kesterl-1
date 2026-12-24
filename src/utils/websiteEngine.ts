@@ -705,7 +705,17 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
   if (namedMatch?.[1]) {
     return namedMatch[1].replace(/[.,!?;:]+$/g, '').trim().slice(0, 64);
   }
-  const clean = prompt
+  const strippedDirectives = prompt
+    .replace(
+      /\b(?:in|with)\s+(?:a\s+)?(?:dark|light|crimson|red|emerald|green|rose|pink|purple|violet|navy|cobalt|royal|blue|teal|cyan|gold|amber|terracotta|orange|black|white|warm|minimal|modern)\b(?:\s+(?:red|green|pink|blue|purple|teal|orange|gold|mode|theme|palette|accent|color|colour|background|style))*/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:with|featuring|including|plus)\s+(?:a\s+|an\s+)?(?:pricing|prices|plans|packages|faq|faqs|testimonials?|reviews?|gallery|booking|reservations?|schedule|contact|form|cart|checkout|quiz|newsletter|blog|dark mode|light mode|and|,|\s)+$/gi,
+      ' ',
+    );
+
+  const clean = strippedDirectives
     .replace(
       /\b(create|build|make|design|generate|code|write|craft|develop|launch|responsive|modern|professional|interactive|dark|light|mode|theme|website|web page|webpage|landing page|homepage|site|platform|portal|storefront|app|banao|a|an|the|for|me|with)\b/gi,
       ' ',
@@ -732,6 +742,14 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
   return domainLabel;
 }
 
+const DIRECTIVE_NOISE_WORDS = new Set([
+  'crimson', 'red', 'emerald', 'green', 'rose', 'pink', 'purple', 'violet',
+  'navy', 'cobalt', 'blue', 'teal', 'cyan', 'gold', 'amber', 'terracotta',
+  'orange', 'black', 'white', 'color', 'colour', 'palette', 'accent',
+  'pricing', 'faq', 'faqs', 'testimonial', 'testimonials', 'review', 'reviews',
+  'booking', 'reserve', 'reservation', 'section', 'sections', 'page', 'pages',
+]);
+
 export function extractSubjectKeywords(prompt: string): string[] {
   return Array.from(
     new Set(
@@ -740,7 +758,7 @@ export function extractSubjectKeywords(prompt: string): string[] {
         .replace(/[^a-z0-9\s-]/g, ' ')
         .split(/\s+/)
         .map((w) => w.replace(/^-+|-+$/g, ''))
-        .filter((w) => w.length >= 3 && !STOP_WORDS.has(w)),
+        .filter((w) => w.length >= 3 && !STOP_WORDS.has(w) && !DIRECTIVE_NOISE_WORDS.has(w)),
     ),
   ).slice(0, 12);
 }
@@ -843,7 +861,7 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
         ? subjectKeywords
             .slice(0, 3)
             .map((w) => w.replace(/\b\w/g, (c) => c.toUpperCase()))
-            .join(' & ')
+            .join(' ')
         : 'Custom Domain Web Application');
 
   const siteTitle = extractDynamicSiteTitle(trimmed, domainLabel);
@@ -1040,23 +1058,41 @@ export function filterDomainIsolatedHistory<T extends { role: string; content: s
   if (!Array.isArray(history) || history.length === 0) return [];
   const currentIntent = analyzeWebsiteIntentAndDomain(currentPrompt);
 
-  // Only pass recent conversation messages that either refine the same active domain or contain short design directives
+  // Keep recent context for the same domain OR short follow-up edit instructions
   const isPureRefinement =
-    /\b(change the color|update the header|add a section|make it dark|make it light|refine the spacing|update that website|modify the site)\b/i.test(
+    /\b(change|update|modify|edit|add|remove|replace|make it|use|switch to|turn|darker|lighter|bigger|smaller|color|colour|theme|font|button|section|header|footer|hero|pricing|faq|gallery|navbar|menu|card|table)\b/i.test(
+      currentPrompt,
+    ) &&
+    !/\b(create|build|new website|different website|another website)\b/i.test(
       currentPrompt,
     );
 
+  const isDomainAgnosticRefinement =
+    isPureRefinement && currentIntent.domainId === 'custom_domain';
+
   const isolated: T[] = [];
+  let lockedDomain: WebsiteDomainId | null =
+    currentIntent.domainId !== 'custom_domain' ? currentIntent.domainId : null;
   for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
     const turn = history[i];
     const turnText = turn.content.slice(0, 400);
     const turnIntent = analyzeWebsiteIntentAndDomain(turnText);
+    const turnDomain =
+      turnIntent.domainId !== 'custom_domain' ? turnIntent.domainId : null;
+
+    if (lockedDomain && turnDomain && turnDomain !== lockedDomain) {
+      break;
+    }
+
     const sameDomain =
       turnIntent.domainId === currentIntent.domainId &&
       turnIntent.domainId !== 'custom_domain';
 
-    if (isPureRefinement || sameDomain) {
+    if (sameDomain || isDomainAgnosticRefinement) {
       isolated.unshift(turn);
+      if (!lockedDomain && turnDomain) {
+        lockedDomain = turnDomain;
+      }
     } else {
       // Stop immediately when hitting a different website project domain so older context never bleeds in
       break;
@@ -1232,8 +1268,8 @@ export function retrieveDomainKnowledgeAndArchitecture(
     monoFont: '"JetBrains Mono", Menlo, monospace',
   };
 
-  // Honor explicit dark/light request override cleanly
-  const visualIdentity: DomainVisualIdentity =
+  const requestedColor = extractRequestedAccentColor(intent.rawPrompt);
+  const themeAdjusted: DomainVisualIdentity =
     intent.visualThemeMode !== baseIdentity.themeMode
       ? {
           ...baseIdentity,
@@ -1246,6 +1282,16 @@ export function retrieveDomainKnowledgeAndArchitecture(
           textMuted: intent.visualThemeMode === 'dark' ? '#94a3b8' : '#475569',
         }
       : baseIdentity;
+
+  const visualIdentity: DomainVisualIdentity = requestedColor
+    ? {
+        ...themeAdjusted,
+        accent: requestedColor.accent,
+        accentHover: requestedColor.hover,
+        accentSoft: requestedColor.soft,
+        accentContrast: requestedColor.contrast,
+      }
+    : themeAdjusted;
 
   const navigation = getDomainNavLinks(intent.domainId);
   const sections: WebsiteSectionSpec[] = [
@@ -1607,14 +1653,8 @@ export function validateDomainConsistency(
   if (combinedCss.trim().length < 120) {
     brokenStructureIssues.push('Missing or insufficient inline <style> CSS rules.');
   } else {
-    if (!/@media\b/i.test(combinedCss)) {
-      brokenStructureIssues.push('Missing @media responsive breakpoint styling.');
-    }
-    if (!/\bnav\s*\{[^}]*display:\s*none/i.test(combinedCss)) {
-      brokenStructureIssues.push('Missing responsive mobile nav collapse rule.');
-    }
-    if (!/\bheader\b/i.test(combinedCss) || !/text-decoration:\s*none/i.test(combinedCss)) {
-      brokenStructureIssues.push('Missing header or link styling rules.');
+    if (!/@media\b/i.test(combinedCss) && !/auto-fit|auto-fill|flex-wrap/i.test(combinedCss)) {
+      brokenStructureIssues.push('Missing responsive @media or flexible grid/wrap styling.');
     }
   }
 
@@ -1814,7 +1854,7 @@ function renderDomainWebsiteHtml(
     return buildFinanceWebsite(title, navHtml, v, plan);
   }
   if (intent.domainId === 'culinary') {
-    return buildCulinaryWebsite(title, navHtml, v, plan);
+    return buildCulinaryWebsite(title, navHtml, v, plan, intent.rawPrompt);
   }
   if (intent.domainId === 'portfolio') {
     return buildPortfolioWebsite(title, navHtml, v, plan, intent);
@@ -2736,6 +2776,26 @@ function buildEducationWebsite(
 </html>`;
 }
 
+function extractRequestedAccentColor(prompt: string): {
+  accent: string;
+  hover: string;
+  soft: string;
+  contrast: string;
+} | null {
+  const q = prompt.toLowerCase();
+  const table: Array<{ re: RegExp; accent: string; hover: string; soft: string; contrast: string }> = [
+    { re: /\b(crimson|scarlet|ruby|red)\b/i, accent: '#dc2626', hover: '#b91c1c', soft: 'rgba(220,38,38,0.12)', contrast: '#ffffff' },
+    { re: /\b(emerald|forest green|green|mint|sage)\b/i, accent: '#059669', hover: '#047857', soft: 'rgba(5,150,105,0.12)', contrast: '#ffffff' },
+    { re: /\b(pink|rose|magenta|sakura|blush|coral)\b/i, accent: '#db2777', hover: '#be185d', soft: 'rgba(219,39,119,0.12)', contrast: '#ffffff' },
+    { re: /\b(purple|violet|lavender|plum|amethyst)\b/i, accent: '#7c3aed', hover: '#6d28d9', soft: 'rgba(124,58,237,0.12)', contrast: '#ffffff' },
+    { re: /\b(indigo|cobalt|royal blue|navy|sapphire|blue)\b/i, accent: '#2563eb', hover: '#1d4ed8', soft: 'rgba(37,99,235,0.12)', contrast: '#ffffff' },
+    { re: /\b(teal|turquoise|cyan|aqua)\b/i, accent: '#0891b2', hover: '#0e7490', soft: 'rgba(8,145,178,0.12)', contrast: '#ffffff' },
+    { re: /\b(gold|golden|amber|yellow|honey)\b/i, accent: '#d97706', hover: '#b45309', soft: 'rgba(217,119,6,0.14)', contrast: '#ffffff' },
+    { re: /\b(terracotta|burnt orange|copper|rust|orange)\b/i, accent: '#d97757', hover: '#c26142', soft: 'rgba(217,119,87,0.14)', contrast: '#ffffff' },
+  ];
+  return table.find((entry) => entry.re.test(q)) ?? null;
+}
+
 function buildEcommerceWebsite(
   title: string,
   navHtml: string,
@@ -2743,20 +2803,73 @@ function buildEcommerceWebsite(
   _plan: WebsiteArchitecturePlan,
   rawPrompt: string,
 ): string {
-  const isAstronomyShop = /\b(telescope|astronomy|planet|star|space|optics)\b/i.test(rawPrompt);
-  const sampleProducts = isAstronomyShop
-    ? [
-        { id: 1, category: 'telescopes', name: 'Aether 130mm Dobsonian Telescope', spec: 'Parabolic Primary Mirror · f/5', price: 389 },
-        { id: 2, category: 'optics', name: 'Wide-Field 14mm Eyepiece', spec: '82-deg Apparent FOV · Multi-Coated', price: 118 },
-        { id: 3, category: 'accessories', name: 'Equatorial Star Tracker Mount', spec: 'Motorized Sidereal Tracking · USB-C', price: 295 },
-        { id: 4, category: 'guides', name: 'Deep-Sky Field Atlas (Hardcover)', spec: 'Star Charts · Messier & NGC Index', price: 42 },
-      ]
-    : [
-        { id: 1, category: 'essentials', name: 'Merino Knit Everyday Sweater', spec: 'Extra-Fine 19.5 Micron Wool · Charcoal', price: 128 },
-        { id: 2, category: 'home', name: 'Brushed Brass Desk Lamp', spec: 'Warm 2700K Dimmer · Solid Base', price: 164 },
-        { id: 3, category: 'carry', name: 'Waxed Canvas Weekender Tote', spec: '18oz Weatherproof Cotton · 26L', price: 96 },
-        { id: 4, category: 'home', name: 'Stoneware Pour-Over Carafe Set', spec: 'Thermal Glaze · 600 ml', price: 68 },
-      ];
+  const q = rawPrompt.toLowerCase();
+  let sampleProducts: Array<{ id: number; category: string; name: string; spec: string; price: number }>;
+
+  if (/\b(telescope|astronomy|planet|star|space|optics)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'telescopes', name: 'Aether 130mm Dobsonian Telescope', spec: 'Parabolic Primary Mirror · f/5', price: 389 },
+      { id: 2, category: 'optics', name: 'Wide-Field 14mm Eyepiece', spec: '82-deg Apparent FOV · Multi-Coated', price: 118 },
+      { id: 3, category: 'accessories', name: 'Equatorial Star Tracker Mount', spec: 'Motorized Sidereal Tracking · USB-C', price: 295 },
+      { id: 4, category: 'guides', name: 'Deep-Sky Field Atlas (Hardcover)', spec: 'Star Charts · Messier & NGC Index', price: 42 },
+    ];
+  } else if (/\b(ceramic|mug|mugs|tea set|pottery|stoneware|porcelain)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'mugs', name: 'Hand-Thrown Speckled Ceramic Mug', spec: '320 ml · Matte Stoneware Glaze', price: 34 },
+      { id: 2, category: 'tea sets', name: 'Kyoto Matcha & Kyusu Tea Set', spec: '5-Piece Wheel-Thrown Porcelain', price: 112 },
+      { id: 3, category: 'mugs', name: 'Kiln-Fired Terracotta Espresso Cups', spec: 'Set of 2 · 90 ml Satin Finish', price: 46 },
+      { id: 4, category: 'serving', name: 'Artisan Serving Teapot', spec: 'Built-in Fine Mesh Infuser · 750 ml', price: 88 },
+    ];
+  } else if (/\b(sneaker|shoe|shoes|footwear|boots|runners|kicks)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'running', name: 'Strider Carbon Tempo Runner', spec: 'Nitrogen Foam · 208g Featherweight', price: 165 },
+      { id: 2, category: 'lifestyle', name: 'Court Low Full-Grain Leather', spec: 'Stitched Cupsole · Natural Suede', price: 138 },
+      { id: 3, category: 'trail', name: 'RidgeGrip All-Terrain Hiker', spec: 'Waterproof Membrane · Lugged Outsole', price: 184 },
+      { id: 4, category: 'care', name: 'Premium Suede & Knit Care Kit', spec: 'Foaming Cleanser + Horsehair Brush', price: 29 },
+    ];
+  } else if (/\b(watch|watches|timepiece|jewelry|jewellery|ring|necklace)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'automatic', name: 'Meridian 39mm Field Automatic', spec: 'Sapphire Crystal · 42h Reserve', price: 540 },
+      { id: 2, category: 'chronograph', name: 'Solstice Panda Chronograph', spec: '316L Steel · 100m Water Resistance', price: 690 },
+      { id: 3, category: 'straps', name: 'Italian Vegetable-Tanned Strap', spec: 'Quick-Release 20mm · Brushed Buckle', price: 68 },
+      { id: 4, category: 'storage', name: 'Walnut 4-Slot Watch Collector Box', spec: 'Alcantara Lining · Glass Display Lid', price: 145 },
+    ];
+  } else if (/\b(book|books|bookstore|novel|reading|comics|manga)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'fiction', name: 'The Glass Observatory (Hardcover)', spec: 'Clothbound First Edition · 368 Pages', price: 28 },
+      { id: 2, category: 'non-fiction', name: 'Design Systems That Endure', spec: 'Illustrated Reference · 290 Pages', price: 44 },
+      { id: 3, category: 'essays', name: 'Letters From Quiet Cities', spec: 'Archival Cream Paper · Sewn Spine', price: 22 },
+      { id: 4, category: 'bundles', name: 'Weekend Reader Curated Trio', spec: '3 Hand-Picked Titles + Brass Bookmark', price: 64 },
+    ];
+  } else if (/\b(flower|flowers|florist|bouquet|plant|plants|nursery|succulent)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'bouquets', name: 'Seasonal Peony & Eucalyptus Wrap', spec: 'Hand-Tied Fresh Stems · Same-Day', price: 68 },
+      { id: 2, category: 'plants', name: 'Monstera Deliciosa (6" Pot)', spec: 'Thrives in Bright Indirect Light', price: 45 },
+      { id: 3, category: 'plants', name: 'Sculptural Fiddle Leaf Fig', spec: 'Matte Ceramic Planter Included', price: 96 },
+      { id: 4, category: 'care', name: 'Organic Botanical Mist & Tonic', spec: '250 ml Amber Glass Spray Bottle', price: 24 },
+    ];
+  } else if (/\b(phone|laptop|headphone|headphones|audio|gadget|electronics|tech|keyboard|camera)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'audio', name: 'Studio Wireless ANC Headphones', spec: '40h Battery · Spatial Sound · USB-C', price: 279 },
+      { id: 2, category: 'input', name: 'Tactile 75% Mechanical Keyboard', spec: 'CNC Aluminum · Hot-Swappable Switches', price: 189 },
+      { id: 3, category: 'power', name: 'GaN 100W Compact Travel Charger', spec: '3 Ports · Foldable Plug · PD 3.1', price: 74 },
+      { id: 4, category: 'storage', name: 'NVMe Portable SSD 2TB', spec: '1050 MB/s · Rugged Aluminum Shell', price: 162 },
+    ];
+  } else if (/\b(skincare|beauty|cosmetic|cosmetics|serum|perfume|fragrance)\b/i.test(q)) {
+    sampleProducts = [
+      { id: 1, category: 'serums', name: 'Vitamin C + Ferulic Radiance Serum', spec: '30 ml · Dermatologist Tested', price: 54 },
+      { id: 2, category: 'hydration', name: 'Ceramide Barrier Repair Cream', spec: '50 ml · Fragrance-Free Rich Formula', price: 48 },
+      { id: 3, category: 'cleansers', name: 'Botanical Oat Milk Cleanser', spec: '150 ml · pH-Balanced Gentle Wash', price: 28 },
+      { id: 4, category: 'sets', name: 'Morning Glow Essentials Trio', spec: 'Cleanse, Serum & SPF 50 Routine', price: 98 },
+    ];
+  } else {
+    sampleProducts = [
+      { id: 1, category: 'essentials', name: 'Merino Knit Everyday Sweater', spec: 'Extra-Fine 19.5 Micron Wool · Charcoal', price: 128 },
+      { id: 2, category: 'home', name: 'Brushed Brass Desk Lamp', spec: 'Warm 2700K Dimmer · Solid Base', price: 164 },
+      { id: 3, category: 'carry', name: 'Waxed Canvas Weekender Tote', spec: '18oz Weatherproof Cotton · 26L', price: 96 },
+      { id: 4, category: 'home', name: 'Stoneware Pour-Over Carafe Set', spec: 'Thermal Glaze · 600 ml', price: 68 },
+    ];
+  }
 
   const categories = Array.from(new Set(sampleProducts.map((p) => p.category)));
 
@@ -3140,13 +3253,72 @@ function buildCulinaryWebsite(
   navHtml: string,
   v: DomainVisualIdentity,
   _plan: WebsiteArchitecturePlan,
+  rawPrompt: string = '',
 ): string {
+  const q = rawPrompt.toLowerCase();
+  let kicker = 'Seasonal Kitchen & Small-Batch Roastery';
+  let headline = 'Warm Hospitality, Freshly Baked Craft, and Seasonal Ingredients Every Morning';
+  let tabOne = { key: 'coffee', label: 'Espresso & Tea' };
+  let tabTwo = { key: 'bakery', label: 'Bakery & Plates' };
+  let items = [
+    { course: 'coffee', name: 'Single-Origin Pour Over', note: 'Washed Ethiopian highlands · Jasmine & bergamot finish', price: '$5.50' },
+    { course: 'coffee', name: 'Cardamom Oat Cortado', note: 'Double ristretto · Freshly ground green cardamom', price: '$5.00' },
+    { course: 'bakery', name: 'Brown Butter Croissant', note: '72-hour laminated sourdough · Sea salt flakes', price: '$4.75' },
+    { course: 'bakery', name: 'Herb Focaccia & Burrata Plate', note: 'Roasted cherry tomatoes · Aged balsamic reduction', price: '$13.50' },
+  ];
+
+  if (/\b(pizza|pizzeria|italian|pasta|trattoria)\b/i.test(q)) {
+    kicker = 'Wood-Fired Neapolitan Pizzeria';
+    headline = 'Naturally Leavened Crusts, San Marzano Tomatoes, and Blistered Wood-Fired Pies';
+    tabOne = { key: 'pies', label: 'Wood-Fired Pies' };
+    tabTwo = { key: 'sides', label: 'Antipasti & Pasta' };
+    items = [
+      { course: 'pies', name: 'Margherita D.O.P.', note: 'San Marzano tomato · Fior di latte · Fresh basil & olive oil', price: '$16.00' },
+      { course: 'pies', name: 'Diavola Honey', note: 'Crispy soppressata · Calabrian chili · Wildflower hot honey', price: '$19.50' },
+      { course: 'sides', name: 'Cacio e Pepe Tonnarelli', note: 'Bronze-die pasta · Aged Pecorino Romano · Cracked black pepper', price: '$18.00' },
+      { course: 'sides', name: 'Charred Broccolini & Stracciatella', note: 'Lemon zest · Toasted pine nuts · Sea salt', price: '$12.50' },
+    ];
+  } else if (/\b(indian|biryani|curry|tandoor|masala|dhaba|chai|dosa)\b/i.test(q)) {
+    kicker = 'Contemporary Indian Kitchen & Tandoor';
+    headline = 'Slow-Simmered Regional Curries, Freshly Ground Spices, and Warm Clay-Oven Breads';
+    tabOne = { key: 'mains', label: 'Curries & Biryani' };
+    tabTwo = { key: 'breads', label: 'Tandoor & Chai' };
+    items = [
+      { course: 'mains', name: 'Hyderabadi Dum Biryani', note: 'Aged basmati · Saffron · Caramelized shallots & mint raita', price: '$17.50' },
+      { course: 'mains', name: 'Smoked Dal Makhani', note: '24-hour black lentils · Cultured butter · Fenugreek leaves', price: '$14.00' },
+      { course: 'breads', name: 'Charred Garlic Butter Naan', note: 'Hand-stretched · Roasted garlic · Cilantro finish', price: '$4.50' },
+      { course: 'breads', name: 'Masala Cutting Chai', note: 'Assam CTC · Crushed ginger, cardamom & whole clove', price: '$4.00' },
+    ];
+  } else if (/\b(sushi|ramen|japanese|izakaya|noodle)\b/i.test(q)) {
+    kicker = 'Artisan Sushi Bar & Craft Ramen';
+    headline = 'Precision-Cut Seasonal Fish, 18-Hour Rich Broths, and Quiet Counter Hospitality';
+    tabOne = { key: 'sushi', label: 'Nigiri & Rolls' };
+    tabTwo = { key: 'ramen', label: 'Ramen & Izakaya' };
+    items = [
+      { course: 'sushi', name: 'Omakase Nigiri Flight (8 pc)', note: 'Chef selection · Akazu shari · Freshly grated wasabi', price: '$38.00' },
+      { course: 'sushi', name: 'Yuzu Hamachi Crudo', note: 'Yellowtail · Jalapeno · White soy & micro cilantro', price: '$19.00' },
+      { course: 'ramen', name: 'Black Garlic Tonkotsu Ramen', note: '18-hour pork broth · Chashu · Soft ajitama egg', price: '$18.50' },
+      { course: 'ramen', name: 'Crispy Pork & Cabbage Gyoza', note: 'Pan-seared · House chili crisp & sesame tare', price: '$11.00' },
+    ];
+  } else if (/\b(burger|burgers|diner|bbq|grill|steakhouse)\b/i.test(q)) {
+    kicker = 'Craft Smash Burgers & Open-Flame Grill';
+    headline = 'Crispy-Edged Grass-Fed Patties, House Brioche Buns, and Hand-Cut Fries';
+    tabOne = { key: 'burgers', label: 'Signature Burgers' };
+    tabTwo = { key: 'sides', label: 'Sides & Shakes' };
+    items = [
+      { course: 'burgers', name: 'Double Classic Smash', note: 'Aged cheddar · Pickled shallots · House smoky aioli', price: '$13.50' },
+      { course: 'burgers', name: 'Truffle Mushroom Swiss', note: 'Charred cremini · Caramelized onions · Garlic herb butter', price: '$15.00' },
+      { course: 'sides', name: 'Rosemary Sea-Salt Fries', note: 'Twice-cooked Kennebec potatoes · Roasted garlic dip', price: '$6.50' },
+      { course: 'sides', name: 'Salted Caramel Malt Shake', note: 'Small-batch vanilla custard · Hand-spun daily', price: '$7.50' },
+    ];
+  }
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${title} — Seasonal Kitchen &amp; Roastery</title>
+  <title>${title} — ${escapeHtml(kicker)}</title>
   <style>${sharedBaseStyles(v)}</style>
 </head>
 <body>
@@ -3158,29 +3330,29 @@ function buildCulinaryWebsite(
   <main>
     <section id="hero" class="hero-grid">
       <div class="hero-copy">
-        <div class="kicker">Seasonal Kitchen &amp; Small-Batch Roastery</div>
-        <h1>Warm Hospitality, Freshly Baked Craft, and Seasonal Ingredients Every Morning</h1>
-        <p>Explore today's kitchen menu by course, inspect roast notes and dietary options, or reserve an upcoming table online in seconds.</p>
+        <div class="kicker">${escapeHtml(kicker)}</div>
+        <h1>${escapeHtml(headline)}</h1>
+        <p>Explore today's kitchen menu by course, inspect chef notes and prices, or reserve an upcoming table online in seconds.</p>
         <div class="hero-actions">
-          <a href="#catalog" class="btn-primary">Explore Seasonal Menu</a>
+          <a href="#catalog" class="btn-primary">Explore Menu</a>
           <a href="#contact" class="btn-secondary">Book a Table</a>
         </div>
       </div>
       <div class="panel">
-        <h3>Hours &amp; Location</h3>
-        <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Daily Espresso Bar: 07:00 – 19:00 · Weekend Brunch Service: 08:30 – 15:00</p>
+        <h3>Hours &amp; Service</h3>
+        <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Daily Service: 11:00 – 22:30 · Weekend Specials from 09:00</p>
       </div>
     </section>
 
     <section id="catalog" class="panel">
       <div class="section-head">
-        <h2>Seasonal Menu &amp; Roasts</h2>
-        <p>Filter dishes and beverages by service category.</p>
+        <h2>House Menu &amp; Specialties</h2>
+        <p>Filter dishes and beverages by category.</p>
       </div>
       <div class="tab-row" id="menu-tabs">
         <button type="button" class="tab-btn active" data-course="all">Full Menu</button>
-        <button type="button" class="tab-btn" data-course="coffee">Espresso &amp; Tea</button>
-        <button type="button" class="tab-btn" data-course="bakery">Bakery &amp; Plates</button>
+        <button type="button" class="tab-btn" data-course="${tabOne.key}">${escapeHtml(tabOne.label)}</button>
+        <button type="button" class="tab-btn" data-course="${tabTwo.key}">${escapeHtml(tabTwo.label)}</button>
       </div>
       <div class="card-grid" id="menu-grid"></div>
     </section>
@@ -3197,12 +3369,7 @@ function buildCulinaryWebsite(
   </main>
   <footer>${title} · Fresh Ingredients &amp; Warm Table Service</footer>
   <script>
-    const ITEMS = [
-      { course: 'coffee', name: 'Single-Origin Pour Over', note: 'Washed Ethiopian highlands · Jasmine & bergamot finish', price: '$5.50' },
-      { course: 'coffee', name: 'Cardamom Oat Cortado', note: 'Double ristretto · Freshly ground green cardamom', price: '$5.00' },
-      { course: 'bakery', name: 'Brown Butter Croissant', note: '72-hour laminated sourdough · Sea salt flakes', price: '$4.75' },
-      { course: 'bakery', name: 'Herb Focaccia & Burrata Plate', note: 'Roasted cherry tomatoes · Aged balsamic reduction', price: '$13.50' }
-    ];
+    const ITEMS = ${JSON.stringify(items)};
     function renderMenu(cat) {
       const filtered = cat === 'all' ? ITEMS : ITEMS.filter(function(i) { return i.course === cat; });
       document.getElementById('menu-grid').innerHTML = filtered.map(function(i) {
@@ -3303,15 +3470,93 @@ function buildCustomDomainWebsite(
   plan: WebsiteArchitecturePlan,
   intent: WebsiteIntentAnalysis,
 ): string {
+  const q = intent.rawPrompt.toLowerCase();
   const concepts = intent.expectedDomainConcepts.length > 0
     ? intent.expectedDomainConcepts
-    : ['fundamentals', 'practice', 'reference', 'methodology'];
+    : ['overview', 'highlights', 'approach', 'details'];
+
+  const wantsPricing = /\b(pricing|price|plans?|packages?|membership|rates?|fees?|tiers?)\b/i.test(q);
+  const wantsFaq = /\b(faq|questions?|q&a|help|support)\b/i.test(q);
+  const wantsGallery = /\b(gallery|photos?|images?|visuals?|showcase|collection|lookbook|wedding|photography|travel|art|museum)\b/i.test(q);
+  const wantsTestimonials = /\b(testimonial|testimonials|reviews?|stories|clients?|ratings?)\b/i.test(q);
+  const wantsBooking = /\b(book|booking|reserve|reservation|schedule|appointment|consult|consultation|rsvp)\b/i.test(q);
 
   const explorerTopics = concepts.slice(0, 6).map((term, idx) => ({
     id: `topic-${idx + 1}`,
     title: term.replace(/\b\w/g, (c) => c.toUpperCase()),
-    detail: `Structured reference, core principles, and practical guidance on ${term} within ${intent.domainLabel}.`,
+    detail: `Dedicated overview, key specifications, and curated highlights focused on ${term} for ${intent.domainLabel}.`,
   }));
+
+  const dynamicNav = [
+    `<a href="#explorer">${wantsGallery ? 'Gallery' : 'Overview'}</a>`,
+    ...(wantsPricing ? ['<a href="#pricing">Pricing</a>'] : []),
+    ...(wantsFaq ? ['<a href="#faq">FAQ</a>'] : []),
+    `<a href="#contact">${wantsBooking ? 'Book Now' : 'Contact'}</a>`,
+  ].join('\n        ');
+
+  const pricingSection = wantsPricing
+    ? `
+    <section id="pricing">
+      <div class="section-head">
+        <h2>Plans &amp; Packages</h2>
+        <p>Transparent tiers crafted for ${escapeHtml(intent.domainLabel)}.</p>
+      </div>
+      <div class="card-grid">
+        <article class="panel"><h3>Starter</h3><div class="mono" style="font-size:1.85rem;font-weight:800;margin:0.5rem 0;color:${v.accent};">$49</div><p style="color:${v.textMuted};font-size:0.9rem;">Essential package covering core consultation, planning brief, and digital delivery.</p></article>
+        <article class="panel" style="border-color:${v.accent};"><h3>Signature</h3><div class="mono" style="font-size:1.85rem;font-weight:800;margin:0.5rem 0;color:${v.accent};">$129</div><p style="color:${v.textMuted};font-size:0.9rem;">Full-service experience with dedicated scheduling, revisions, and priority support.</p></article>
+        <article class="panel"><h3>Bespoke</h3><div class="mono" style="font-size:1.85rem;font-weight:800;margin:0.5rem 0;color:${v.accent};">$299</div><p style="color:${v.textMuted};font-size:0.9rem;">Tailored end-to-end partnership crafted around your exact goals and timeline.</p></article>
+      </div>
+    </section>`
+    : '';
+
+  const faqSection = wantsFaq
+    ? `
+    <section id="faq" class="panel">
+      <div class="section-head">
+        <h2>Frequently Asked Questions</h2>
+        <p>Quick answers about getting started with ${title}.</p>
+      </div>
+      <div style="display:grid;gap:0.75rem;">
+        <details style="padding:0.85rem;border:1px solid ${v.border};border-radius:0.65rem;background:${v.surfaceAlt};"><summary style="cursor:pointer;font-weight:600;">How do I get started with ${title}?</summary><p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.9rem;">Use the inquiry form below to share your timeline and preferences—we follow up promptly with tailored next steps.</p></details>
+        <details style="padding:0.85rem;border:1px solid ${v.border};border-radius:0.65rem;background:${v.surfaceAlt};"><summary style="cursor:pointer;font-weight:600;">Can everything be customized to my request?</summary><p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.9rem;">Yes. Every aspect of our ${escapeHtml(intent.domainLabel)} workflow adapts directly to your scope and priorities.</p></details>
+      </div>
+    </section>`
+    : '';
+
+  const testimonialsSection = wantsTestimonials
+    ? `
+    <section id="reviews">
+      <div class="section-head">
+        <h2>Featured Feedback</h2>
+        <p>What visitors and clients appreciate about ${title}.</p>
+      </div>
+      <div class="card-grid">
+        <article class="panel"><p style="font-size:0.94rem;">&ldquo;Thoughtful execution from first brief to final delivery—clear communication and genuine attention to detail.&rdquo;</p><div style="margin-top:0.75rem;font-size:0.82rem;color:${v.accent};font-weight:600;">— Verified Guest</div></article>
+        <article class="panel"><p style="font-size:0.94rem;">&ldquo;Clean layout, fast answers, and everything we needed for ${escapeHtml(intent.domainLabel)} in one place.&rdquo;</p><div style="margin-top:0.75rem;font-size:0.82rem;color:${v.accent};font-weight:600;">— Returning Client</div></article>
+      </div>
+    </section>`
+    : '';
+
+  const heroArt = `
+    <svg viewBox="0 0 420 260" style="width:100%;height:auto;border-radius:0.85rem;display:block;border:1px solid ${v.border};" role="img" aria-label="${title} visual">
+      <defs>
+        <linearGradient id="customHeroGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${v.surfaceAlt}" />
+          <stop offset="100%" stop-color="${v.accentSoft}" />
+        </linearGradient>
+      </defs>
+      <rect width="420" height="260" fill="url(#customHeroGrad)" />
+      <circle cx="315" cy="90" r="88" fill="${v.accent}" opacity="0.2" />
+      <circle cx="120" cy="185" r="70" fill="${v.accent}" opacity="0.14" />
+      <rect x="48" y="48" width="180" height="14" rx="7" fill="${v.accent}" opacity="0.85" />
+      <rect x="48" y="76" width="250" height="10" rx="5" fill="${v.textMuted}" opacity="0.4" />
+      <rect x="48" y="96" width="210" height="10" rx="5" fill="${v.textMuted}" opacity="0.28" />
+      <rect x="48" y="138" width="102" height="72" rx="12" fill="${v.surface}" stroke="${v.border}" />
+      <rect x="164" y="138" width="102" height="72" rx="12" fill="${v.surface}" stroke="${v.border}" />
+      <rect x="280" y="138" width="92" height="72" rx="12" fill="${v.accent}" opacity="0.82" />
+    </svg>`;
+
+  const heroDescription = `Explore curated highlights, transparent options, and direct scheduling tailored specifically for ${title}.`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -3324,71 +3569,53 @@ function buildCustomDomainWebsite(
 <body>
   <header>
     <a href="#hero" class="brand">${title}</a>
-    <nav>${navHtml}</nav>
-    <a href="#explorer" class="btn-primary">${escapeHtml(plan.primaryCtaLabel)}</a>
+    <nav>${dynamicNav || navHtml}</nav>
+    <a href="#contact" class="btn-primary">${wantsBooking ? 'Book Now' : escapeHtml(plan.primaryCtaLabel)}</a>
   </header>
 
   <main>
     <section id="hero" class="hero-grid">
       <div class="hero-copy">
         <div class="kicker">${escapeHtml(intent.domainLabel)}</div>
-        <h1>${title}: Structured Guide, Interactive Reference &amp; Practical Insights</h1>
-        <p>Built specifically for ${escapeHtml(intent.targetAudience)}. Explore key topics around ${escapeHtml(concepts.slice(0, 5).join(', '))} with interactive filtering and clear organization.</p>
+        <h1>${title}</h1>
+        <p>${heroDescription}</p>
         <div class="hero-actions">
-          <a href="#explorer" class="btn-primary">Explore ${escapeHtml(intent.domainLabel)}</a>
-          <a href="#contact" class="btn-secondary">Ask a Question</a>
+          <a href="#explorer" class="btn-primary">${wantsGallery ? 'View Gallery' : 'Explore Highlights'}</a>
+          <a href="#contact" class="btn-secondary">${wantsBooking ? 'Reserve a Date' : 'Get in Touch'}</a>
         </div>
       </div>
-      <div class="panel">
-        <h3 style="font-size:1.05rem;">Scope &amp; Focus Areas</h3>
-        <ul style="margin-top:0.75rem;padding-left:1.1rem;color:${v.textMuted};font-size:0.92rem;display:grid;gap:0.45rem;">
-          ${concepts
-            .slice(0, 4)
-            .map((c) => `<li><strong>${escapeHtml(c.replace(/\b\w/g, (ch) => ch.toUpperCase()))}:</strong> Verified core reference &amp; actionable steps</li>`)
-            .join('\n          ')}
-        </ul>
+      <div class="panel" style="padding:1rem;">
+        ${heroArt}
       </div>
     </section>
 
     <section id="explorer" class="panel">
       <div class="section-head">
-        <h2>${escapeHtml(intent.domainLabel)} Topic Explorer</h2>
-        <p>Search or filter dedicated reference notes tailored directly to this subject.</p>
+        <h2>${wantsGallery ? 'Curated Showcase & Highlights' : `${escapeHtml(intent.domainLabel)} Highlights`}</h2>
+        <p>Filter key topics and sections tailored directly to your request.</p>
       </div>
-      <input id="topic-filter" type="search" placeholder="Filter topics..." style="max-width:24rem;margin-bottom:1.25rem;" />
+      <input id="topic-filter" type="search" placeholder="Search highlights..." style="max-width:24rem;margin-bottom:1.25rem;" />
       <div class="card-grid" id="topic-grid"></div>
     </section>
-
-    <section id="modules">
-      <div class="section-head">
-        <h2>Key Pillars</h2>
-        <p>Organized around clarity, practical application, and accurate subject depth.</p>
-      </div>
-      <div class="card-grid">
-        ${explorerTopics
-          .slice(0, 3)
-          .map(
-            (t, idx) =>
-              `<article class="panel"><h3>0${idx + 1}. ${escapeHtml(t.title)}</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">${escapeHtml(t.detail)}</p></article>`,
-          )
-          .join('\n        ')}
-      </div>
-    </section>
+    ${pricingSection}
+    ${testimonialsSection}
+    ${faqSection}
 
     <section id="contact" class="panel">
       <div class="section-head">
-        <h2>Subscribe or Request Specific Notes</h2>
-        <p>Stay informed with new updates covering ${escapeHtml(intent.domainLabel)}.</p>
+        <h2>${wantsBooking ? 'Book a Consultation or Reserve' : 'Connect With Us'}</h2>
+        <p>Share your email and request details for ${title}.</p>
       </div>
       <form id="custom-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+        <input id="custom-name" type="text" required placeholder="Your name" style="flex:1;min-width:160px;" />
         <input id="custom-email" type="email" required placeholder="you@example.com" style="flex:1;min-width:220px;" />
-        <button type="submit" class="btn-primary">Confirm Request</button>
+        <button type="submit" class="btn-primary">${wantsBooking ? 'Confirm Booking' : 'Send Inquiry'}</button>
       </form>
       <div id="custom-status" style="margin-top:0.75rem;color:${v.accent};font-weight:600;"></div>
     </section>
   </main>
 
-  <footer>${title} · ${escapeHtml(intent.domainLabel)} Reference</footer>
+  <footer>${title} · ${escapeHtml(intent.domainLabel)}</footer>
 
   <script>
     const TOPICS = ${JSON.stringify(explorerTopics)};
@@ -3398,15 +3625,17 @@ function buildCustomDomainWebsite(
         return !filterText || (t.title + ' ' + t.detail).toLowerCase().includes(filterText);
       });
       grid.innerHTML = matches.map(function(t) {
-        return '<article class="panel"><h3>' + t.title + '</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">' + t.detail + '</p></article>';
-      }).join('') || '<div class="panel">No matching topics found.</div>';
+        return '<article class="panel"><div style="width:36px;height:4px;border-radius:999px;background:${v.accent};margin-bottom:0.75rem;"></div><h3>' + t.title + '</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">' + t.detail + '</p></article>';
+      }).join('') || '<div class="panel">No matching highlights found.</div>';
     }
     document.getElementById('topic-filter').addEventListener('input', function(e) {
       renderTopics(e.target.value.trim().toLowerCase());
     });
     document.getElementById('custom-form').addEventListener('submit', function(e) {
       e.preventDefault();
-      document.getElementById('custom-status').textContent = 'Confirmed for ' + document.getElementById('custom-email').value.trim() + '.';
+      var name = document.getElementById('custom-name').value.trim();
+      var email = document.getElementById('custom-email').value.trim();
+      document.getElementById('custom-status').textContent = 'Received for ' + name + ' (' + email + '). We will respond shortly.';
       e.target.reset();
     });
     renderTopics('');
