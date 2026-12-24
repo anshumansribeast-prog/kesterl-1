@@ -957,7 +957,6 @@ export default function App() {
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
     options?: {
-      voiceMode?: boolean;
       reasoningMode?: ReasoningEffort;
       imageAspectRatio?: ImageAspectRatio;
     },
@@ -991,7 +990,6 @@ export default function App() {
           forceRoute: resolvedRoute,
           reasoningMode: options?.reasoningMode ?? 'balanced',
           imageAspectRatio: options?.imageAspectRatio ?? '1:1',
-          voiceMode: Boolean(options?.voiceMode),
           extraVerifiedFacts: cloudFacts.slice(0, 20),
           extraGreetingQuotes: cloudGreetings.slice(0, 30),
           attachments: attachments?.slice(0, 4),
@@ -1647,47 +1645,15 @@ export default function App() {
   const currentPlanName = currentSubscription?.planName ?? 'Free';
   const currentPlanPriceUsd = currentSubscription?.priceMonthlyUsd ?? 0;
 
-  const handleVoicePreferencesChange = (
-    patch: Partial<{
-      preferredLanguage: NonNullable<
-        AssistantStateSnapshot['preferences']
-      >['preferredLanguage'];
-      voiceProfile: NonNullable<AssistantStateSnapshot['preferences']>['voiceProfile'];
-      voicePersona: NonNullable<AssistantStateSnapshot['preferences']>['voicePersona'];
-      voiceRate: number;
-      voicePitch: number;
-    }>,
-  ) => {
-    setSnapshot((prev) => {
-      if (!prev?.preferences) return prev;
-      return {
-        ...prev,
-        preferences: { ...prev.preferences, ...patch },
-      };
-    });
-    void authFetch('/api/settings/kestrel', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    }).catch(() => {});
-  };
-
   const chatViewElement = (
     <ChatView
       isAdmin={isAdmin}
       userName={snapshot.user.name}
       currentPlanId={currentPlanId}
-      usage={snapshot.usage}
       messages={activeConversation?.messages ?? []}
       trainingState={snapshot.trainingState}
       verifiedFactCount={snapshot.verifiedFacts?.length ?? 0}
       preferredLanguage={snapshot.preferences?.preferredLanguage ?? 'auto'}
-      voiceOutputEnabled={snapshot.preferences?.voiceOutputEnabled ?? false}
-      voiceProfile={snapshot.preferences?.voiceProfile}
-      voicePersona={snapshot.preferences?.voicePersona}
-      voiceRate={snapshot.preferences?.voiceRate}
-      voicePitch={snapshot.preferences?.voicePitch}
-      onVoicePreferencesChange={handleVoicePreferencesChange}
       isSending={isSending}
       pendingUserText={pendingUserText}
       streamingReplyText={streamingReplyText}
@@ -1816,6 +1782,7 @@ export default function App() {
               element={
                 <SettingsView
                   authFetch={authFetch}
+                  usage={snapshot.usage}
                   paymentMethods={paymentMethods}
                   stripeStatus={stripeStatus}
                   onSelectPlan={handleSelectPlan}

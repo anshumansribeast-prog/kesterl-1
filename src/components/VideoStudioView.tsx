@@ -114,7 +114,6 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [musicPreviewActive, setMusicPreviewActive] = useState(false);
-  const [voiceExplainActive, setVoiceExplainActive] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0.4);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
@@ -199,65 +198,9 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [musicTrackId]);
 
-  const stopVoiceNarration = useCallback(() => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    lastSpokenSceneRef.current = null;
-  }, []);
-
-  const speakSceneText = useCallback((scene: AnimationScene, title: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    const isHindi = /[\u0900-\u097F]/.test(scene.title + scene.subtitle + (scene.narration || ''));
-    const text = buildSceneNarration(scene, title, isHindi);
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = isHindi ? 'hi-IN' : 'en-US';
-    utter.rate = 0.98;
-    window.speechSynthesis.speak(utter);
-  }, []);
-
-  const toggleVoiceExplain = useCallback(() => {
-    if (voiceExplainActive) {
-      stopVoiceNarration();
-      setVoiceExplainActive(false);
-      return;
-    }
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setErrorNotice('Voice narration requires browser Speech Synthesis support.');
-      return;
-    }
-    setErrorNotice(null);
-    setVoiceExplainActive(true);
-    const active = projectRef.current;
-    const pos = resolveFramePosition(active.scenes, timeRef.current);
-    lastSpokenSceneRef.current = pos.scene.id;
-    speakSceneText(pos.scene, active.title);
-    if (!isPlaying) setIsPlaying(true);
-  }, [voiceExplainActive, stopVoiceNarration, speakSceneText, isPlaying]);
-
-  useEffect(() => {
-    if (!voiceExplainActive || !isPlaying || exportingFormat) {
-      if (!isPlaying || exportingFormat) {
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-          window.speechSynthesis.cancel();
-        }
-      }
-      return;
-    }
-    const pos = resolveFramePosition(project.scenes, currentTimeSec);
-    if (lastSpokenSceneRef.current !== pos.scene.id) {
-      lastSpokenSceneRef.current = pos.scene.id;
-      speakSceneText(pos.scene, project.title);
-    }
-  }, [voiceExplainActive, isPlaying, exportingFormat, currentTimeSec, project, speakSceneText]);
-
   useEffect(() => {
     return () => {
       musicSessionRef.current?.stop();
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
     };
   }, []);
 
@@ -781,19 +724,6 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                   >
                     {musicPreviewActive ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
                     <span>{musicPreviewActive ? 'Music Playing' : 'Preview Music'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!!exportingFormat}
-                    onClick={toggleVoiceExplain}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
-                      voiceExplainActive
-                        ? 'border-[#D97757] bg-[#D97757]/12 text-[#C66242] dark:text-[#E59275]'
-                        : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'
-                    }`}
-                  >
-                    <Music className="h-3.5 w-3.5" />
-                    <span>{voiceExplainActive ? 'Voice On' : 'Voice Explain'}</span>
                   </button>
                   <button
                     type="button"

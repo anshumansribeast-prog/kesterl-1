@@ -89,13 +89,13 @@ const SHOWCASE_TABS: Array<{
     id: 'hindi',
     label: 'Hindi & Bilingual',
     caption:
-      'Fluent Devanagari Hindi, Hinglish, and English with persistent Memory Notes and natural Indian speech.',
+      'Fluent Devanagari Hindi, Hinglish, and English with persistent Memory Notes and live internet lookup.',
     prompt:
       'नमस्ते वेस्पर! मेरा नाम राहुल है और मैं React और TypeScript सीख रहा हूँ।',
     replyTitle: 'Vesper Bilingual Engine',
     replyBody:
       'नमस्ते राहुल! बहुत अच्छा लगा आपसे बात करके। मैंने आपके Memory Notes में सहेज लिया है कि आप React और TypeScript सीख रहे हैं — आगे आप हिंदी, Hinglish या English में कभी भी पूछ सकते हैं।',
-    meta: 'Auto-detected: Hindi (hi) · Memory saved · Natural voice output',
+    meta: 'Auto-detected: Hindi (hi) · Memory saved',
   },
   {
     id: 'code',
@@ -154,7 +154,7 @@ const CORE_BENEFITS = [
     num: '03.',
     title: 'Hindi, Hinglish & English',
     description:
-      'Detects Devanagari Hindi, Hinglish, and English naturally across text chat, Memory Notes, and live two-way voice conversations.',
+      'Detects Devanagari Hindi, Hinglish, and English naturally across text chat, Memory Notes, and live web-grounded answers.',
     icon: Languages,
   },
   {

@@ -222,10 +222,18 @@ export function needsLiveWebEvidenceQuery(
     return false;
   }
 
-  // Only scrape live Wikipedia/RSS evidence when the prompt clearly asks about current/external facts, people, places, specs, or references
-  return /\b(latest|today|yesterday|news|score|weather|price|stock|release|version|changelog|who is|who was|when did|where is|history of|population of|capital of|founded|biography|election|president|prime minister|nasa|isro|rfc|documentation|docs)\b/i.test(
-    q,
-  );
+  // Trigger live internet lookup whenever the prompt is a factual/informational query outside the local DB
+  if (
+    /\b(latest|today|yesterday|news|score|weather|price|stock|release|version|changelog|who is|who was|when did|where is|history of|population of|capital of|founded|biography|election|president|prime minister|nasa|isro|rfc|documentation|docs|explain|what is|what are|how does|compare|difference between|consensus|protocol|spec|standard)\b/i.test(
+      q,
+    )
+  ) {
+    return true;
+  }
+
+  // Also check the internet for substantive out-of-database questions (3+ words or ending with ?)
+  const wordCount = q.split(/\s+/).filter(Boolean).length;
+  return q.includes('?') || wordCount >= 3;
 }
 
 export function scoreVerifiedFactMatch(

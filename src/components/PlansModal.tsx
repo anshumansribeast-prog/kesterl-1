@@ -1073,7 +1073,7 @@ export function PlansModal({
               Vesper Workspace Plans &amp; Billing
             </h2>
             <p className="mt-1 text-xs text-[#6E6B63] dark:text-[#A39F95]">
-              Free ($0 · 15 msgs &amp; 2 images/day) or Pro ($9/mo · 250 msgs, 40 images, Deep Think, HD exports &amp; Live Voice).
+              Free ($0 · 15 msgs &amp; 2 images / 5h) or Pro ($9/mo · 250 msgs, 40 images, Deep Think, HD exports &amp; Internet Lookup).
             </p>
           </div>
           <button

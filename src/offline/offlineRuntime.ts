@@ -76,6 +76,11 @@ import {
   KESTREL_SUBSCRIPTION_PLANS,
 } from '../utils/subscriptionPlans.ts';
 import {
+  computeWindowResetAt,
+  isWindowExpired,
+  USAGE_WINDOW_HOURS,
+} from '../utils/usageWindow.ts';
+import {
   buildOfflineAuditReport,
   createDefaultProjectProfiles,
   detectFeedProjectDataIntent,
@@ -172,7 +177,10 @@ export interface OfflineStoreData {
   subscriptions: Record<string, UserSubscription>;
   subscriptionLedger: SubscriptionLedgerEntry[];
   paymentMethods: PaymentMethodRecord[];
-  dailyUsage: Record<string, { dateUtc: string; messagesUsed: number; imagesUsed: number }>;
+  dailyUsage: Record<
+    string,
+    { dateUtc: string; windowStartedAt?: string; messagesUsed: number; imagesUsed: number }
+  >;
   preferences: Record<string, UserKestrelPreferences>;
   customAgents: AgentDefinition[];
   agentInstances: AgentInstance[];
@@ -537,12 +545,9 @@ function getOfflinePreferences(
     userId,
     preferredLanguage: 'auto',
     autoDetectLanguage: true,
-    voiceInputEnabled: true,
+    internetLookupEnabled: true,
+    voiceInputEnabled: false,
     voiceOutputEnabled: false,
-    voiceProfile: 'indian-bilingual-warm',
-    voicePersona: 'Kore',
-    voiceRate: 0.96,
-    voicePitch: 1.02,
     preferredModelProvider: 'auto',
     preferredModelId: 'kestrel-autonomous-v2',
     requireApprovalForSensitiveTools: true,
@@ -604,16 +609,23 @@ function getOfflineDailyUsage(
   planId: SubscriptionTierId,
   isAdmin: boolean,
 ): UsageQuotaStatus {
-  const dateUtc = new Date().toISOString().slice(0, 10);
-  const existing = store.dailyUsage[`${userId}:${dateUtc}`];
-  const messagesUsed = existing?.dateUtc === dateUtc ? existing.messagesUsed : 0;
-  const imagesUsed = existing?.dateUtc === dateUtc ? existing.imagesUsed : 0;
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const existing = store.dailyUsage[userId];
+  const validWindow =
+    existing?.windowStartedAt && !isWindowExpired(existing.windowStartedAt, nowMs);
+  const windowStartedAt = validWindow ? existing.windowStartedAt! : nowIso;
+  const messagesUsed = validWindow ? existing.messagesUsed : 0;
+  const imagesUsed = validWindow ? existing.imagesUsed : 0;
   const plan = getPlanDefinition(planId);
   const messagesLimit = isAdmin ? null : plan.maxDailyMessages;
   const imagesLimit = isAdmin ? null : plan.maxDailyImages;
   return {
     planId,
-    dateUtc,
+    dateUtc: windowStartedAt.slice(0, 10),
+    windowStartedAt,
+    windowResetAt: computeWindowResetAt(windowStartedAt),
+    windowDurationHours: USAGE_WINDOW_HOURS,
     messagesUsed,
     messagesLimit,
     imagesUsed,
@@ -650,9 +662,10 @@ function consumeOfflineDailyQuota(
       return { allowed: false, usage: current };
     }
   }
-  const key = `${userId}:${current.dateUtc}`;
-  store.dailyUsage[key] = {
-    dateUtc: current.dateUtc,
+  const windowStartedAt = current.windowStartedAt || new Date().toISOString();
+  store.dailyUsage[userId] = {
+    dateUtc: windowStartedAt.slice(0, 10),
+    windowStartedAt,
     messagesUsed: current.messagesUsed + (kind === 'message' ? 1 : 0),
     imagesUsed: current.imagesUsed + (kind === 'image' ? 1 : 0),
   };
@@ -1509,8 +1522,8 @@ export async function handleOfflineApiRequest(
       return jsonResponse(
         {
           error: isImageRequest
-            ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo).'
-            : 'Daily message limit (15/day) reached on Free plan. Upgrade to Pro ($9/mo).',
+            ? 'Your 5-hour image limit (2 images) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).'
+            : 'Your 5-hour message limit (15 messages) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).',
           code: 'FREE_LIMIT_REACHED',
           usage: quota.usage,
         },
@@ -2435,7 +2448,7 @@ export async function handleOfflineApiRequest(
     if (!quota.allowed) {
       return jsonResponse(
         {
-          error: 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo).',
+          error: 'Your 5-hour image limit (2 images) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).',
           code: 'FREE_LIMIT_REACHED',
           usage: quota.usage,
         },
@@ -3029,6 +3042,12 @@ export async function handleOfflineApiRequest(
       evaluation: computeOfflineEvaluationSummary(store),
       proposals: store.improvementProposals,
       subscription: getOfflineSubscription(store, authUser.id),
+      usage: getOfflineDailyUsage(
+        store,
+        authUser.id,
+        getOfflineSubscription(store, authUser.id).planId,
+        authUser.role === 'admin',
+      ),
       plans: KESTREL_SUBSCRIPTION_PLANS,
       ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
     });
@@ -3044,23 +3063,8 @@ export async function handleOfflineApiRequest(
       ...(typeof body.autoDetectLanguage === 'boolean'
         ? { autoDetectLanguage: body.autoDetectLanguage }
         : {}),
-      ...(typeof body.voiceInputEnabled === 'boolean'
-        ? { voiceInputEnabled: body.voiceInputEnabled }
-        : {}),
-      ...(typeof body.voiceOutputEnabled === 'boolean'
-        ? { voiceOutputEnabled: body.voiceOutputEnabled }
-        : {}),
-      ...(typeof body.voiceProfile === 'string'
-        ? { voiceProfile: body.voiceProfile as UserKestrelPreferences['voiceProfile'] }
-        : {}),
-      ...(typeof body.voicePersona === 'string'
-        ? { voicePersona: body.voicePersona as UserKestrelPreferences['voicePersona'] }
-        : {}),
-      ...(typeof body.voiceRate === 'number' && Number.isFinite(body.voiceRate)
-        ? { voiceRate: Math.max(0.75, Math.min(1.25, body.voiceRate)) }
-        : {}),
-      ...(typeof body.voicePitch === 'number' && Number.isFinite(body.voicePitch)
-        ? { voicePitch: Math.max(0.8, Math.min(1.25, body.voicePitch)) }
+      ...(typeof body.internetLookupEnabled === 'boolean'
+        ? { internetLookupEnabled: body.internetLookupEnabled }
         : {}),
       ...(typeof body.preferredModelProvider === 'string'
         ? { preferredModelProvider: body.preferredModelProvider }
@@ -3078,13 +3082,6 @@ export async function handleOfflineApiRequest(
     return jsonResponse({
       preferences: updated,
       snapshot: buildSnapshotForUser(store, authUser),
-    });
-  }
-
-  if (method === 'POST' && pathname === '/api/voice/synthesize') {
-    return jsonResponse({
-      available: false,
-      engine: 'indian-web-speech',
     });
   }
 

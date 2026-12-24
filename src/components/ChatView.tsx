@@ -20,16 +20,12 @@ import {
   Layout,
   Loader2,
   Maximize2,
-  Mic,
-  MicOff,
   Paperclip,
   Pencil,
-  PhoneCall,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
-  Volume2,
   Wand2,
   X,
 } from 'lucide-react';
@@ -37,62 +33,31 @@ import type {
   ChatMessage,
   ImageArtifact,
   ImageAspectRatio,
-  IndianVoicePersonaId,
-  IndianVoiceProfileId,
   LanguageCode,
   MultimodalAttachment,
   PipelineTrace,
   ReasoningEffort,
   SubscriptionTierId,
   TrainingLoopState,
-  UsageQuotaStatus,
-  UserKestrelPreferences,
   VerifiedFact,
   WebsiteArtifact,
 } from '../types/assistant';
-import {
-  DEFAULT_VOICE_PERSONA_ID,
-  DEFAULT_VOICE_PROFILE_ID,
-  resolveIndianBcp47,
-  speakWithIndianVoicePipeline,
-  stopIndianSpeechPlayback,
-} from '../utils/indianSpeechEngine';
 import { sanitizeAccountDisplayName } from '../utils/greetingsCatalog';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
+import { WEBSITE_TEMPLATES } from '../utils/websiteTemplates';
 import { VesperMark } from './Sidebar';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
-import { LiveVoiceCallPane } from './LiveVoiceCallPane';
 
 export type ForceRouteMode = 'auto' | 'website_builder' | 'image';
-
-interface SpeechRecognitionInstance {
-  lang: string;
-  interimResults: boolean;
-  maxAlternatives: number;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-}
 
 interface ChatViewProps {
   isAdmin: boolean;
   userName: string;
   currentPlanId?: SubscriptionTierId;
-  usage?: UsageQuotaStatus;
   messages: ChatMessage[];
   trainingState?: TrainingLoopState;
   verifiedFactCount?: number;
   preferredLanguage?: LanguageCode;
-  voiceOutputEnabled?: boolean;
-  voiceProfile?: IndianVoiceProfileId;
-  voicePersona?: IndianVoicePersonaId;
-  voiceRate?: number;
-  voicePitch?: number;
-  onVoicePreferencesChange?: (
-    patch: Partial<Omit<UserKestrelPreferences, 'userId' | 'updatedAt'>>,
-  ) => void;
   isSending: boolean;
   pendingUserText?: string | null;
   streamingReplyText?: string | null;
@@ -100,7 +65,6 @@ interface ChatViewProps {
   errorCode?: string | null;
   canRetry?: boolean;
   onRetry?: () => void;
-  onOpenPlansModal?: () => void;
   onStopGenerating?: () => void;
   onRegenerateLast?: (options?: {
     reasoningMode?: ReasoningEffort;
@@ -116,7 +80,6 @@ interface ChatViewProps {
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
     options?: {
-      voiceMode?: boolean;
       reasoningMode?: ReasoningEffort;
       imageAspectRatio?: ImageAspectRatio;
     },
@@ -528,21 +491,12 @@ export function ChatView({
   messages,
   trainingState,
   verifiedFactCount = 0,
-  preferredLanguage = 'auto',
-  voiceOutputEnabled = false,
-  voiceProfile = DEFAULT_VOICE_PROFILE_ID,
-  voicePersona = DEFAULT_VOICE_PERSONA_ID,
-  voiceRate,
-  voicePitch,
-  onVoicePreferencesChange,
   isSending,
   pendingUserText,
   streamingReplyText,
   errorMessage,
-  errorCode,
   canRetry,
   onRetry,
-  onOpenPlansModal,
   onStopGenerating,
   onRegenerateLast,
   onEditAndResend,
@@ -555,8 +509,6 @@ export function ChatView({
   const [reasoningMode, setReasoningMode] = useState<ReasoningEffort>('balanced');
   const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>('1:1');
   const [attachments, setAttachments] = useState<MultimodalAttachment[]>([]);
-  const [isRecording, setIsRecording] = useState(false);
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
   const [savedNoteId, setSavedNoteId] = useState<string | null>(null);
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
@@ -566,13 +518,10 @@ export function ChatView({
     null,
   );
   const [zoomedImage, setZoomedImage] = useState<ImageArtifact | null>(null);
-  const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [proHint, setProHint] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const lastAutoSpokenIdRef = useRef<string | null>(null);
 
   const isPaidOrAdmin = isAdmin || currentPlanId === 'pro' || currentPlanId === 'max';
 
@@ -602,49 +551,6 @@ export function ChatView({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [zoomedImage]);
-
-  const speakText = (msgId: string, text: string, bcp47?: string) => {
-    stopIndianSpeechPlayback();
-    if (speakingMessageId === msgId) {
-      setSpeakingMessageId(null);
-      return;
-    }
-    setSpeakingMessageId(msgId);
-    void speakWithIndianVoicePipeline({
-      text,
-      authFetch,
-      preferNeuralTts: !voiceOutputEnabled,
-      options: {
-        profileId: voiceProfile,
-        personaId: voicePersona,
-        preferredLanguage,
-        hintedBcp47: bcp47,
-        rateOverride: voiceRate,
-        pitchOverride: voicePitch,
-        lexiconEnabled: true,
-        bilingualSegmentSwitch: true,
-        fastCadence: voiceOutputEnabled,
-        ttsTimeoutMs: 1450,
-      },
-      onEnd: () =>
-        setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
-      onError: () =>
-        setSpeakingMessageId((curr) => (curr === msgId ? null : curr)),
-    });
-  };
-
-  useEffect(() => {
-    if (!voiceOutputEnabled || voiceCallOpen) return;
-    const last = messages[messages.length - 1];
-    if (
-      last?.role === 'assistant' &&
-      last.id !== lastAutoSpokenIdRef.current &&
-      !isSending
-    ) {
-      lastAutoSpokenIdRef.current = last.id;
-      speakText(last.id, last.content, last.detectedLanguage?.bcp47);
-    }
-  }, [messages, voiceOutputEnabled, voiceCallOpen, isSending]);
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -689,53 +595,9 @@ export function ChatView({
     }
   };
 
-  const toggleVoiceInput = () => {
-    if (typeof window === 'undefined') return;
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionInstance;
-      webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
-    };
-    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
-    if (isRecording && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsRecording(false);
-      return;
-    }
-
-    const recognition = new SpeechRec();
-    recognition.lang = resolveIndianBcp47(
-      preferredLanguage === 'hi' ? 'hi-IN' : 'en-IN',
-      preferredLanguage,
-    );
-    recognition.interimResults = false;
-    recognition.maxAlternatives = 1;
-    recognition.onresult = (event) => {
-      const first = event.results?.[0]?.[0]?.transcript;
-      if (first) {
-        setDraft((prev) => (prev.trim() ? `${prev.trim()} ${first}` : first));
-      }
-    };
-    recognition.onerror = () => setIsRecording(false);
-    recognition.onend = () => setIsRecording(false);
-    recognitionRef.current = recognition;
-    setIsRecording(true);
-    recognition.start();
-  };
-
-  const speechInputSupported =
-    typeof window !== 'undefined' &&
-    Boolean(
-      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
-        .SpeechRecognition ||
-        (window as unknown as { webkitSpeechRecognition?: unknown })
-          .webkitSpeechRecognition,
-    );
-
   const handleSubmit = async (
     textOverride?: string,
-    sendOptions?: { voiceMode?: boolean; forceRouteOverride?: ForceRouteMode },
+    sendOptions?: { forceRouteOverride?: ForceRouteMode },
   ) => {
     const raw = (textOverride ?? draft).trim();
     const pendingFiles = textOverride ? [] : attachments;
@@ -758,14 +620,12 @@ export function ChatView({
         : isAdmin
           ? forceRoute
           : 'auto');
-    const useVoice = Boolean(sendOptions?.voiceMode || voiceOutputEnabled);
 
     await onSendMessage(
       text,
       routeToUse,
       pendingFiles.length > 0 ? pendingFiles : undefined,
       {
-        ...(useVoice ? { voiceMode: true } : {}),
         reasoningMode,
         imageAspectRatio,
       },
@@ -894,10 +754,7 @@ export function ChatView({
               </div>
             ) : (
               <div className="space-y-6 pb-4">
-                <div className="flex items-center justify-between border-b border-[#E6E3DA] pb-2.5 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]">
-                  <span>
-                    {messages.length} message{messages.length === 1 ? '' : 's'}
-                  </span>
+                <div className="flex items-center justify-end border-b border-[#E6E3DA] pb-2.5 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]">
                   <button
                     type="button"
                     onClick={handleExportMarkdown}
@@ -1132,30 +989,6 @@ export function ChatView({
                                 >
                                   <RefreshCw className="h-3.5 w-3.5" />
                                   <span>Regenerate</span>
-                                </button>
-                              )}
-
-                              {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    speakText(
-                                      msg.id,
-                                      msg.content,
-                                      msg.detectedLanguage?.bcp47,
-                                    )
-                                  }
-                                  aria-label="Read response aloud"
-                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6] whitespace-nowrap"
-                                >
-                                  <Volume2
-                                    className={`h-3.5 w-3.5 ${
-                                      speakingMessageId === msg.id ? 'text-[#D97757]' : ''
-                                    }`}
-                                  />
-                                  <span>
-                                    {speakingMessageId === msg.id ? 'Stop' : 'Speak'}
-                                  </span>
                                 </button>
                               )}
 
@@ -1479,6 +1312,29 @@ export function ChatView({
               </div>
             </div>
 
+            {forceRoute === 'website_builder' && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#D97757]/30 bg-[#D97757]/8 p-2 text-xs">
+                <span className="font-semibold text-[#D97757] flex items-center gap-1">
+                  <Layout className="h-3.5 w-3.5" />
+                  <span>Template Starter Layouts:</span>
+                </span>
+                {WEBSITE_TEMPLATES.map((tmpl) => (
+                  <button
+                    key={tmpl.id}
+                    type="button"
+                    onClick={() => {
+                      setDraft(tmpl.prompt);
+                      void handleSubmit(tmpl.prompt, { forceRouteOverride: 'website_builder' });
+                    }}
+                    className="rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1 text-xs font-medium text-[#1A1918] transition-colors hover:border-[#D97757] hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                    title={tmpl.description}
+                  >
+                    {tmpl.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {proHint && (
               <div className="mb-2 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
                 {proHint}
@@ -1540,20 +1396,6 @@ export function ChatView({
 
               <button
                 type="button"
-                onClick={() => setVoiceCallOpen((prev) => !prev)}
-                aria-label="Toggle Live Voice Call"
-                title="Start live 2-way voice conversation in Hindi or English"
-                className={`rounded-xl p-2 transition-colors ${
-                  voiceCallOpen
-                    ? 'bg-[#D97757] text-white'
-                    : 'text-[#6E6B63] hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#3A3832] dark:hover:text-[#F0EEE6]'
-                }`}
-              >
-                <PhoneCall className="h-4 w-4" />
-              </button>
-
-              <button
-                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="Attach files or screenshots"
                 title="Attach images, logs, docs, or source files"
@@ -1561,26 +1403,6 @@ export function ChatView({
               >
                 <Paperclip className="h-4 w-4" />
               </button>
-
-              {speechInputSupported && (
-                <button
-                  type="button"
-                  onClick={toggleVoiceInput}
-                  aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
-                  title="Speak in English, Hindi, Hinglish, or 17+ languages"
-                  className={`rounded-xl p-2 transition-colors ${
-                    isRecording
-                      ? 'bg-red-600 text-white hover:bg-red-700'
-                      : 'text-[#6E6B63] hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#3A3832] dark:hover:text-[#F0EEE6]'
-                  }`}
-                >
-                  {isRecording ? (
-                    <MicOff className="h-4 w-4" />
-                  ) : (
-                    <Mic className="h-4 w-4" />
-                  )}
-                </button>
-              )}
 
               <textarea
                 rows={2}
@@ -1666,25 +1488,6 @@ export function ChatView({
             </div>
           </div>
         </div>
-      )}
-
-      {voiceCallOpen && (
-        <LiveVoiceCallPane
-          isOpen={voiceCallOpen}
-          onClose={() => setVoiceCallOpen(false)}
-          onSendMessage={async (text, opts) => {
-            await handleSubmit(text, opts);
-          }}
-          lastAssistantMessage={messages[messages.length - 1]}
-          isSending={isSending}
-          preferredLanguage={preferredLanguage}
-          voiceProfile={voiceProfile}
-          voicePersona={voicePersona}
-          voiceRate={voiceRate}
-          voicePitch={voicePitch}
-          authFetch={authFetch}
-          onVoicePreferencesChange={onVoicePreferencesChange}
-        />
       )}
     </div>
   );

@@ -42,6 +42,11 @@ import {
   getSubscriptionPlanById,
   isValidSubscriptionTier,
 } from '../src/utils/subscriptionPlans.ts';
+import {
+  computeWindowResetAt,
+  isWindowExpired,
+  USAGE_WINDOW_HOURS,
+} from '../src/utils/usageWindow.ts';
 
 let dbInstance: DatabaseSync | null = null;
 let currentDbPath: string | null = null;
@@ -380,6 +385,21 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 6,
+    name: 'five_hour_usage_window_and_internet_lookup',
+    sql: `
+      CREATE TABLE IF NOT EXISTS usage_window_counters (
+        user_id TEXT PRIMARY KEY,
+        window_started_at TEXT NOT NULL,
+        messages_used INTEGER NOT NULL DEFAULT 0,
+        images_used INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      ALTER TABLE user_preferences ADD COLUMN internet_lookup_enabled INTEGER NOT NULL DEFAULT 1;
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -475,6 +495,7 @@ export function getDatabaseDiagnostics(): {
 
   const tableNames = [
     'user_subscriptions',
+    'usage_window_counters',
     'daily_usage_counters',
     'payment_methods',
     'projects',
@@ -754,15 +775,11 @@ export function listSubscriptionLedger(userId: string): SubscriptionLedgerEntry[
   }));
 }
 
-// --- Daily Usage Quotas (Free / Pro / Max enforcement) ---
-
-function currentUtcDate(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+// --- Rolling 5-Hour Usage Quotas (Free / Pro enforcement) ---
 
 function buildUsageStatus(input: {
   planId: SubscriptionTierId;
-  dateUtc: string;
+  windowStartedAt: string;
   messagesUsed: number;
   imagesUsed: number;
   isAdmin: boolean;
@@ -771,9 +788,13 @@ function buildUsageStatus(input: {
   const unlimited = input.isAdmin || (plan.maxDailyMessages === null && plan.maxDailyImages === null);
   const messagesLimit = input.isAdmin ? null : plan.maxDailyMessages;
   const imagesLimit = input.isAdmin ? null : plan.maxDailyImages;
+  const windowResetAt = computeWindowResetAt(input.windowStartedAt);
   return {
     planId: input.planId,
-    dateUtc: input.dateUtc,
+    dateUtc: input.windowStartedAt.slice(0, 10),
+    windowStartedAt: input.windowStartedAt,
+    windowResetAt,
+    windowDurationHours: USAGE_WINDOW_HOURS,
     messagesUsed: input.messagesUsed,
     messagesLimit,
     imagesUsed: input.imagesUsed,
@@ -792,18 +813,31 @@ export function getDailyUsage(
   isAdmin: boolean = false,
 ): UsageQuotaStatus {
   const db = getDb();
-  const dateUtc = currentUtcDate();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const row = db
     .prepare(
-      'SELECT messages_used, images_used FROM daily_usage_counters WHERE user_id = ? AND date_utc = ?',
+      'SELECT window_started_at, messages_used, images_used FROM usage_window_counters WHERE user_id = ?',
     )
-    .get(userId, dateUtc) as { messages_used?: number; images_used?: number } | undefined;
+    .get(userId) as
+    | { window_started_at?: string; messages_used?: number; images_used?: number }
+    | undefined;
+
+  if (!row?.window_started_at || isWindowExpired(row.window_started_at, nowMs)) {
+    return buildUsageStatus({
+      planId,
+      windowStartedAt: nowIso,
+      messagesUsed: 0,
+      imagesUsed: 0,
+      isAdmin,
+    });
+  }
 
   return buildUsageStatus({
     planId,
-    dateUtc,
-    messagesUsed: Number(row?.messages_used ?? 0),
-    imagesUsed: Number(row?.images_used ?? 0),
+    windowStartedAt: String(row.window_started_at),
+    messagesUsed: Number(row.messages_used ?? 0),
+    imagesUsed: Number(row.images_used ?? 0),
     isAdmin,
   });
 }
@@ -815,25 +849,36 @@ export function consumeDailyQuota(
   kind: 'message' | 'image',
 ): { allowed: boolean; usage: UsageQuotaStatus } {
   const db = getDb();
-  const dateUtc = currentUtcDate();
-  const now = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const plan = getSubscriptionPlanById(planId);
 
   db.exec('BEGIN TRANSACTION;');
   try {
-    db.prepare(
-      `INSERT OR IGNORE INTO daily_usage_counters (user_id, date_utc, messages_used, images_used, updated_at)
-       VALUES (?, ?, 0, 0, ?)`,
-    ).run(userId, dateUtc, now);
-
-    const row = db
+    const existing = db
       .prepare(
-        'SELECT messages_used, images_used FROM daily_usage_counters WHERE user_id = ? AND date_utc = ?',
+        'SELECT window_started_at, messages_used, images_used FROM usage_window_counters WHERE user_id = ?',
       )
-      .get(userId, dateUtc) as { messages_used: number; images_used: number };
+      .get(userId) as
+      | { window_started_at?: string; messages_used?: number; images_used?: number }
+      | undefined;
 
-    const msgUsed = Number(row?.messages_used ?? 0);
-    const imgUsed = Number(row?.images_used ?? 0);
+    let windowStartedAt = existing?.window_started_at
+      ? String(existing.window_started_at)
+      : nowIso;
+    let msgUsed = Number(existing?.messages_used ?? 0);
+    let imgUsed = Number(existing?.images_used ?? 0);
+
+    if (!existing?.window_started_at || isWindowExpired(windowStartedAt, nowMs)) {
+      windowStartedAt = nowIso;
+      msgUsed = 0;
+      imgUsed = 0;
+      db.prepare(
+        `INSERT INTO usage_window_counters (user_id, window_started_at, messages_used, images_used, updated_at)
+         VALUES (?, ?, 0, 0, ?)
+         ON CONFLICT(user_id) DO UPDATE SET window_started_at = excluded.window_started_at, messages_used = 0, images_used = 0, updated_at = excluded.updated_at`,
+      ).run(userId, windowStartedAt, nowIso);
+    }
 
     if (!isAdmin) {
       if (kind === 'message' && plan.maxDailyMessages !== null && msgUsed >= plan.maxDailyMessages) {
@@ -842,7 +887,7 @@ export function consumeDailyQuota(
           allowed: false,
           usage: buildUsageStatus({
             planId,
-            dateUtc,
+            windowStartedAt,
             messagesUsed: msgUsed,
             imagesUsed: imgUsed,
             isAdmin,
@@ -855,7 +900,7 @@ export function consumeDailyQuota(
           allowed: false,
           usage: buildUsageStatus({
             planId,
-            dateUtc,
+            windowStartedAt,
             messagesUsed: msgUsed,
             imagesUsed: imgUsed,
             isAdmin,
@@ -867,17 +912,17 @@ export function consumeDailyQuota(
     const nextMsgUsed = kind === 'message' ? msgUsed + 1 : msgUsed;
     const nextImgUsed = kind === 'image' ? imgUsed + 1 : imgUsed;
     db.prepare(
-      `UPDATE daily_usage_counters
+      `UPDATE usage_window_counters
        SET messages_used = ?, images_used = ?, updated_at = ?
-       WHERE user_id = ? AND date_utc = ?`,
-    ).run(nextMsgUsed, nextImgUsed, now, userId, dateUtc);
+       WHERE user_id = ?`,
+    ).run(nextMsgUsed, nextImgUsed, nowIso, userId);
 
     db.exec('COMMIT;');
     return {
       allowed: true,
       usage: buildUsageStatus({
         planId,
-        dateUtc,
+        windowStartedAt,
         messagesUsed: nextMsgUsed,
         imagesUsed: nextImgUsed,
         isAdmin,
@@ -1021,7 +1066,8 @@ export function getUserPreferences(userId: string): UserKestrelPreferences {
       userId,
       preferredLanguage: 'auto',
       autoDetectLanguage: true,
-      voiceInputEnabled: true,
+      internetLookupEnabled: true,
+      voiceInputEnabled: false,
       voiceOutputEnabled: false,
       voiceProfile: 'indian-bilingual-warm',
       voicePersona: 'Kore',
@@ -1033,13 +1079,14 @@ export function getUserPreferences(userId: string): UserKestrelPreferences {
       updatedAt: now,
     };
     db.prepare(
-      `INSERT INTO user_preferences (user_id, preferred_language, auto_detect_language, voice_input_enabled, voice_output_enabled, voice_profile, voice_persona, voice_rate, voice_pitch, preferred_model_provider, preferred_model_id, require_approval_for_sensitive_tools, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO user_preferences (user_id, preferred_language, auto_detect_language, internet_lookup_enabled, voice_input_enabled, voice_output_enabled, voice_profile, voice_persona, voice_rate, voice_pitch, preferred_model_provider, preferred_model_id, require_approval_for_sensitive_tools, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       defaults.userId,
       defaults.preferredLanguage,
       1,
       1,
+      0,
       0,
       defaults.voiceProfile ?? 'indian-bilingual-warm',
       defaults.voicePersona ?? 'Kore',
@@ -1057,8 +1104,10 @@ export function getUserPreferences(userId: string): UserKestrelPreferences {
     userId: String(row.user_id),
     preferredLanguage: String(row.preferred_language) as LanguageCode,
     autoDetectLanguage: Boolean(row.auto_detect_language),
-    voiceInputEnabled: Boolean(row.voice_input_enabled),
-    voiceOutputEnabled: Boolean(row.voice_output_enabled),
+    internetLookupEnabled:
+      row.internet_lookup_enabled === undefined ? true : Boolean(row.internet_lookup_enabled),
+    voiceInputEnabled: false,
+    voiceOutputEnabled: false,
     voiceProfile: (row.voice_profile
       ? String(row.voice_profile)
       : 'indian-bilingual-warm') as IndianVoiceProfileId,
@@ -1097,18 +1146,13 @@ export function updateUserPreferences(
   getDb()
     .prepare(
       `UPDATE user_preferences
-       SET preferred_language = ?, auto_detect_language = ?, voice_input_enabled = ?, voice_output_enabled = ?, voice_profile = ?, voice_persona = ?, voice_rate = ?, voice_pitch = ?, preferred_model_provider = ?, preferred_model_id = ?, require_approval_for_sensitive_tools = ?, updated_at = ?
+       SET preferred_language = ?, auto_detect_language = ?, internet_lookup_enabled = ?, voice_input_enabled = 0, voice_output_enabled = 0, preferred_model_provider = ?, preferred_model_id = ?, require_approval_for_sensitive_tools = ?, updated_at = ?
        WHERE user_id = ?`,
     )
     .run(
       merged.preferredLanguage,
       merged.autoDetectLanguage ? 1 : 0,
-      merged.voiceInputEnabled ? 1 : 0,
-      merged.voiceOutputEnabled ? 1 : 0,
-      merged.voiceProfile ?? 'indian-bilingual-warm',
-      merged.voicePersona ?? 'Kore',
-      typeof merged.voiceRate === 'number' ? merged.voiceRate : 0.96,
-      typeof merged.voicePitch === 'number' ? merged.voicePitch : 1.02,
+      merged.internetLookupEnabled === false ? 0 : 1,
       merged.preferredModelProvider,
       merged.preferredModelId,
       merged.requireApprovalForSensitiveTools ? 1 : 0,

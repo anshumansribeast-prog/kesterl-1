@@ -95,7 +95,7 @@ test('chatOrchestrator falls back to Wikipedia/News evidence when topic is not i
   const res = await executeKestrelChatTurn({
     authUser: TEST_USER,
     conversationId: `conv-test-wiki-${Date.now()}`,
-    userText: 'Tell me about the Atacama Cosmology Telescope survey',
+    userText: 'Tell me about the XJ9 Robotic Protocol and Wakeman labs',
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
@@ -115,7 +115,7 @@ test('chatOrchestrator falls back to Wikipedia/News evidence when topic is not i
 
   assert.equal(res.assistantMessage.providerUsed, 'kestrel-native');
   assert.equal(res.assistantMessage.verificationStatus, 'verified_web');
-  assert.match(res.assistantMessage.content, /Atacama Cosmology Telescope|Cerro Toco/i);
+  assert.match(res.assistantMessage.content, /XJ9 Robotic Protocol|Wakeman/i);
   assert.equal(res.assistantMessage.sources?.length, 1);
 });
 
@@ -140,7 +140,6 @@ test('chatOrchestrator answers general Computer Science questions in English & H
     authUser: TEST_USER,
     conversationId: `conv-test-cs-en-${Date.now()}`,
     userText: 'what is computer science',
-    voiceMode: true,
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
@@ -156,7 +155,6 @@ test('chatOrchestrator answers general Computer Science questions in English & H
     authUser: TEST_USER,
     conversationId: `conv-test-cs-hi-${Date.now()}`,
     userText: 'कंप्यूटर साइंस क्या है और यह कैसे काम करता है?',
-    voiceMode: true,
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
@@ -169,38 +167,37 @@ test('chatOrchestrator answers general Computer Science questions in English & H
   assert.doesNotMatch(csHi.assistantMessage.content, /how can i help you/i);
 });
 
-test('chatOrchestrator skips unnecessary Google Search and blocking embeddings for voiceMode general queries', async () => {
-  let embedCalled = false;
+test('chatOrchestrator enables live internet lookup for out-of-database general queries', async () => {
   let receivedEnableGoogleSearch: boolean | undefined;
-  let receivedVoiceMode: boolean | undefined;
+  let receivedNeedsWeb: boolean | undefined;
 
   const res = await executeKestrelChatTurn({
     authUser: TEST_USER,
-    conversationId: `conv-test-voice-fast-${Date.now()}`,
-    userText: 'Explain what an operating system does',
-    voiceMode: true,
+    conversationId: `conv-test-internet-lookup-${Date.now()}`,
+    userText: 'What are the latest developments in operating system architecture today?',
     deps: {
       hasGeminiKey: () => true,
-      embed: async () => {
-        embedCalled = true;
-        return [0.1, 0.2];
-      },
+      embed: async () => undefined,
       generateReply: async (input) => {
         receivedEnableGoogleSearch = input.enableGoogleSearch;
-        receivedVoiceMode = input.voiceMode;
+        receivedNeedsWeb = input.needsWebEvidence;
         return {
           text: 'An operating system manages CPU, memory, storage, and hardware devices so applications can run safely.',
           modelUsed: 'gemini-2.5-flash',
-          groundedFromGoogle: false,
-          sources: [],
+          groundedFromGoogle: true,
+          sources: [
+            {
+              title: 'Operating System Overview',
+              uri: 'https://en.wikipedia.org/wiki/Operating_system',
+            },
+          ],
         };
       },
     },
   });
 
-  assert.equal(embedCalled, false);
-  assert.equal(receivedEnableGoogleSearch, false);
-  assert.equal(receivedVoiceMode, true);
+  assert.equal(receivedEnableGoogleSearch, true);
+  assert.equal(receivedNeedsWeb, true);
   assert.match(res.assistantMessage.content, /operating system/i);
 });
 

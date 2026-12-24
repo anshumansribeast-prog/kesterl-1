@@ -140,16 +140,6 @@ export function Sidebar({
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  const isUnlimited = Boolean(usage?.unlimited || currentPlanId === 'max' || isAdmin);
-  const messagesLimit = usage?.messagesLimit ?? (currentPlanId === 'pro' ? 250 : 15);
-  const remainingMsgs = usage?.remainingMessages ?? messagesLimit;
-  const imagesLimit = usage?.imagesLimit ?? (currentPlanId === 'pro' ? 40 : 2);
-  const remainingImgs = usage?.remainingImages ?? imagesLimit;
-  const msgFillPct =
-    messagesLimit && messagesLimit > 0
-      ? Math.max(4, Math.min(100, Math.round(((usage?.messagesUsed ?? 0) / messagesLimit) * 100)))
-      : 0;
-
   const content = (
     <aside
       aria-label="Workspace navigation"
@@ -273,7 +263,7 @@ export function Sidebar({
         </ul>
       </div>
 
-      {/* Plan & Daily Quota Meter */}
+      {/* Plan & Single Upgrade Action (usage timer lives only in Settings) */}
       <div className="px-3 pb-2">
         <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3 text-xs dark:border-[#3A3832] dark:bg-[#292824]">
           <div className="flex items-center justify-between gap-2">
@@ -297,19 +287,6 @@ export function Sidebar({
               </button>
             )}
           </div>
-          <div className="mt-1.5 font-mono text-[11px] text-[#6E6B63] dark:text-[#A39F95] tabular-nums whitespace-nowrap">
-            {isUnlimited
-              ? 'Unlimited messages & images'
-              : `${remainingMsgs}/${messagesLimit} msgs · ${remainingImgs}/${imagesLimit} imgs`}
-          </div>
-          {!isUnlimited && (
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#E6E3DA] dark:bg-[#3A3832]">
-              <div
-                className="h-full rounded-full bg-[#D97757] transition-all duration-300"
-                style={{ width: `${msgFillPct}%` }}
-              />
-            </div>
-          )}
         </div>
       </div>
 

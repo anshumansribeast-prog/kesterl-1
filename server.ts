@@ -34,27 +34,16 @@ import {
 } from './server/toolExecutor.ts';
 import {
   pgDeleteModelProviderConfig,
-  pgDeleteVoiceProviderConfig,
   pgExportSanitizedBackup,
   pgGetAgentHealthStats,
   pgGetSystemAdminMetrics,
-  pgGetVoiceSettings,
   pgListModelProviderConfigs,
   pgListRecentSystemLogs,
-  pgListVoiceProviderConfigs,
   pgSeedAgentDefinitions,
   pgUpsertConversationAndMessages,
   pgUpsertModelProviderConfig,
-  pgUpsertVoiceProviderConfig,
-  pgUpsertVoiceSettings,
   pingPostgres,
 } from './src/db/postgresRepo.ts';
-import {
-  getVoiceProviderCatalog,
-  synthesizeWithVoiceProvider,
-  testVoiceProvider,
-  type VoiceProviderId,
-} from './server/voiceProviderService.ts';
 import {
   embedText,
   hasGeminiApiKey,
@@ -172,13 +161,6 @@ import {
   isValidSubscriptionTier,
 } from './src/utils/subscriptionPlans.ts';
 import { SUPPORTED_LANGUAGES } from './src/utils/multilingualEngine.ts';
-import {
-  getSpeechPersona,
-  getSpeechProfile,
-  INDIAN_VOICE_PERSONAS,
-  INDIAN_VOICE_PROFILES,
-  resolveIndianBcp47,
-} from './src/utils/indianSpeechEngine.ts';
 import type {
   AgentCategory,
   AuditRecommendationFocus,
@@ -187,8 +169,6 @@ import type {
   GreetingCategory,
   GreetingQuote,
   ImageAspectRatio,
-  IndianVoicePersonaId,
-  IndianVoiceProfileId,
   LanguageCode,
   MemoryCategory,
   MultimodalAttachment,
@@ -498,25 +478,7 @@ async function createApp() {
     });
   });
 
-  // (Model router & agent health routes removed; Gemini powers Knowledge Center & Chat internally)
-
-  app.get('/api/health/voice', async (_req, res) => {
-    const catalog = await getVoiceProviderCatalog();
-    const configured = catalog.filter((p) => p.configured && p.id !== 'browser');
-    res.json({
-      status: configured.length > 0 ? 'ok' : 'degraded',
-      timestamp: new Date().toISOString(),
-      configuredNeuralCount: configured.length,
-      activeProviders: configured.map((p) => p.id),
-      recommendedProvider: configured.some((p) => p.id === 'elevenlabs')
-        ? 'elevenlabs'
-        : configured.some((p) => p.id === 'azure')
-          ? 'azure'
-          : configured.some((p) => p.id === 'gemini')
-            ? 'gemini'
-            : 'browser',
-    });
-  });
+  // (Model router, agent health & voice routes removed; Gemini powers chat internally)
 
   // Real Admin Metrics, Logs & Backup Endpoints
   app.get('/api/admin/metrics', requireAdmin, async (_req, res) => {
@@ -1006,7 +968,6 @@ async function createApp() {
     const {
       conversationId,
       message,
-      voiceMode,
       extraVerifiedFacts,
       extraGreetingQuotes,
       attachments,
@@ -1056,8 +1017,8 @@ async function createApp() {
     if (!quota.allowed) {
       res.status(429).json({
         error: isImageRequest
-          ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images & HD studio export.'
-          : 'Daily message limit (15/day) reached on Free. Use Upgrade in the sidebar for Pro ($9/mo).',
+          ? 'Your 5-hour image limit (2 images) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).'
+          : 'Your 5-hour message limit (15 messages) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).',
         code: 'FREE_LIMIT_REACHED',
         usage: quota.usage,
       });
@@ -1099,7 +1060,6 @@ async function createApp() {
         forceRoute: safeForceRoute,
         reasoningMode: safeReasoningMode,
         imageAspectRatio: safeAspectRatio,
-        voiceMode: Boolean(voiceMode),
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
@@ -1172,7 +1132,6 @@ async function createApp() {
     const {
       conversationId,
       message,
-      voiceMode,
       extraVerifiedFacts,
       extraGreetingQuotes,
       attachments,
@@ -1222,8 +1181,8 @@ async function createApp() {
     if (!quota.allowed) {
       res.status(429).json({
         error: isImageRequest
-          ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images & HD studio export.'
-          : 'Daily message limit (15/day) reached on Free. Use Upgrade in the sidebar for Pro ($9/mo).',
+          ? 'Your 5-hour image limit (2 images) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).'
+          : 'Your 5-hour message limit (15 messages) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).',
         code: 'FREE_LIMIT_REACHED',
         usage: quota.usage,
       });
@@ -1283,7 +1242,6 @@ async function createApp() {
         forceRoute: safeForceRoute,
         reasoningMode: safeReasoningMode,
         imageAspectRatio: safeAspectRatio,
-        voiceMode: Boolean(voiceMode),
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
@@ -1340,7 +1298,7 @@ async function createApp() {
       // For fast local/native turns (greetings, math, offline fallback), emit content over SSE if no upstream chunks arrived
       if (streamedDeltaChunks === 0 && outcome.assistantMessage.content) {
         const fullText = outcome.assistantMessage.content;
-        const stepSize = voiceMode ? Math.max(120, Math.ceil(fullText.length / 4)) : 96;
+        const stepSize = 96;
         for (let i = 0; i < fullText.length; i += stepSize) {
           if (clientDisconnected) break;
           res.write(
@@ -2100,7 +2058,7 @@ async function createApp() {
     if (!quota.allowed) {
       res.status(429).json({
         error:
-          'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images.',
+          'Your 5-hour image limit (2 images) is reached on Free. Check Settings for your reset timer or upgrade to Pro ($9/mo).',
         code: 'FREE_LIMIT_REACHED',
         usage: quota.usage,
       });
@@ -2573,13 +2531,20 @@ async function createApp() {
     '/api/settings/kestrel',
     requireAuth,
     (req: AuthenticatedRequest, res) => {
+      const subscription = getUserSubscription(req.authUser!.id);
+      const usage = getDailyUsage(
+        req.authUser!.id,
+        subscription.planId,
+        req.authUser!.role === 'admin',
+      );
       res.json({
         preferences: getUserPreferences(req.authUser!.id),
         languages: SUPPORTED_LANGUAGES,
         database: getDatabaseDiagnostics(),
         evaluation: getEvaluationSummary(),
         proposals: listImprovementProposals(),
-        subscription: getUserSubscription(req.authUser!.id),
+        subscription,
+        usage,
         plans: KESTREL_SUBSCRIPTION_PLANS,
         ledger: listSubscriptionLedger(req.authUser!.id),
       });
@@ -2593,33 +2558,11 @@ async function createApp() {
       const {
         preferredLanguage,
         autoDetectLanguage,
-        voiceInputEnabled,
-        voiceOutputEnabled,
-        voiceProfile,
-        voicePersona,
-        voiceRate,
-        voicePitch,
+        internetLookupEnabled,
         preferredModelProvider,
         preferredModelId,
         requireApprovalForSensitiveTools,
       } = req.body ?? {};
-
-      const validProfile =
-        typeof voiceProfile === 'string' && voiceProfile in INDIAN_VOICE_PROFILES
-          ? (voiceProfile as IndianVoiceProfileId)
-          : undefined;
-      const validPersona =
-        typeof voicePersona === 'string' && voicePersona in INDIAN_VOICE_PERSONAS
-          ? (voicePersona as IndianVoicePersonaId)
-          : undefined;
-      const validRate =
-        typeof voiceRate === 'number' && Number.isFinite(voiceRate)
-          ? Math.max(0.75, Math.min(1.25, Number(voiceRate.toFixed(2))))
-          : undefined;
-      const validPitch =
-        typeof voicePitch === 'number' && Number.isFinite(voicePitch)
-          ? Math.max(0.8, Math.min(1.25, Number(voicePitch.toFixed(2))))
-          : undefined;
 
       const updated = updateUserPreferences(req.authUser!.id, {
         ...(typeof preferredLanguage === 'string'
@@ -2628,16 +2571,9 @@ async function createApp() {
         ...(typeof autoDetectLanguage === 'boolean'
           ? { autoDetectLanguage }
           : {}),
-        ...(typeof voiceInputEnabled === 'boolean'
-          ? { voiceInputEnabled }
+        ...(typeof internetLookupEnabled === 'boolean'
+          ? { internetLookupEnabled }
           : {}),
-        ...(typeof voiceOutputEnabled === 'boolean'
-          ? { voiceOutputEnabled }
-          : {}),
-        ...(validProfile ? { voiceProfile: validProfile } : {}),
-        ...(validPersona ? { voicePersona: validPersona } : {}),
-        ...(validRate !== undefined ? { voiceRate: validRate } : {}),
-        ...(validPitch !== undefined ? { voicePitch: validPitch } : {}),
         ...(typeof preferredModelProvider === 'string'
           ? { preferredModelProvider }
           : {}),
@@ -2651,291 +2587,6 @@ async function createApp() {
         preferences: updated,
         snapshot: getSnapshotForUser(req.authUser!),
       });
-    },
-  );
-
-  const VALID_VOICE_PROVIDERS = new Set<VoiceProviderId>([
-    'gemini',
-    'elevenlabs',
-    'openai',
-    'azure',
-    'google-cloud',
-    'browser',
-  ]);
-
-  app.get(
-    '/api/voice/providers',
-    requireAuth,
-    async (_req: AuthenticatedRequest, res) => {
-      try {
-        const providers = await getVoiceProviderCatalog();
-        const defaultProvider =
-          providers.find((p) => p.id === 'gemini' && p.configured)?.id ||
-          providers.find((p) => p.configured && p.id !== 'browser')?.id ||
-          'browser';
-        res.json({
-          providers,
-          defaultProvider,
-        });
-      } catch (err) {
-        logger.error('voice.providers_failed', err instanceof Error ? err.message : 'Failed to load voice providers');
-        res.status(500).json({ error: 'Unable to load voice providers.' });
-      }
-    },
-  );
-
-  app.get(
-    '/api/voice/settings',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      try {
-        const settings = await pgGetVoiceSettings(req.authUser!.id);
-        const providers = await getVoiceProviderCatalog();
-        res.json({ settings, providers });
-      } catch (err) {
-        res.status(500).json({
-          error: err instanceof Error ? err.message : 'Failed to load voice settings.',
-        });
-      }
-    },
-  );
-
-  app.put(
-    '/api/voice/settings',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      try {
-        const body = req.body ?? {};
-        const provider =
-          typeof body.provider === 'string' && VALID_VOICE_PROVIDERS.has(body.provider as VoiceProviderId)
-            ? (body.provider as VoiceProviderId)
-            : undefined;
-        const language =
-          typeof body.language === 'string' && ['auto', 'en', 'hi', 'hi-Latn'].includes(body.language)
-            ? (body.language as 'auto' | 'en' | 'hi' | 'hi-Latn')
-            : undefined;
-        const updated = await pgUpsertVoiceSettings(
-          req.authUser!.id,
-          {
-            ...(provider ? { provider } : {}),
-            ...(typeof body.voiceId === 'string' ? { voiceId: body.voiceId } : {}),
-            ...(language ? { language } : {}),
-            ...(typeof body.autoDetectLanguage === 'boolean'
-              ? { autoDetectLanguage: body.autoDetectLanguage }
-              : {}),
-            ...(typeof body.speakingSpeed === 'number' ? { speakingSpeed: body.speakingSpeed } : {}),
-            ...(typeof body.pitch === 'number' ? { pitch: body.pitch } : {}),
-            ...(typeof body.voiceEnabled === 'boolean' ? { voiceEnabled: body.voiceEnabled } : {}),
-            ...(typeof body.micDeviceId === 'string' ? { micDeviceId: body.micDeviceId } : {}),
-            ...(typeof body.bargeInEnabled === 'boolean' ? { bargeInEnabled: body.bargeInEnabled } : {}),
-            ...(typeof body.vadSensitivity === 'number' ? { vadSensitivity: body.vadSensitivity } : {}),
-            ...(typeof body.fallbackToBrowser === 'boolean'
-              ? { fallbackToBrowser: body.fallbackToBrowser }
-              : {}),
-          },
-          req.authUser!,
-        );
-        // Keep legacy preferences synchronized for voiceOutputEnabled/autoDetectLanguage
-        updateUserPreferences(req.authUser!.id, {
-          voiceOutputEnabled: updated.voiceEnabled,
-          autoDetectLanguage: updated.autoDetectLanguage,
-        });
-        res.json({ settings: updated });
-      } catch (err) {
-        logger.error('voice.settings_save_failed', err instanceof Error ? err.message : 'Save failed');
-        res.status(500).json({
-          error: err instanceof Error ? err.message : 'Failed to save voice settings.',
-        });
-      }
-    },
-  );
-
-  app.post(
-    '/api/voice/synthesize',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const {
-        text,
-        provider: requestedProvider,
-        voiceId,
-        language,
-        preferredLanguage,
-        speakingSpeed,
-        pitch,
-        timeoutMs,
-      } = req.body ?? {};
-      if (typeof text !== 'string' || !text.trim()) {
-        res.status(400).json({ ok: false, available: false, error: 'Text for voice synthesis is required.' });
-        return;
-      }
-
-      const userSettings = await pgGetVoiceSettings(req.authUser!.id);
-      const chosenProvider: VoiceProviderId =
-        typeof requestedProvider === 'string' && VALID_VOICE_PROVIDERS.has(requestedProvider as VoiceProviderId)
-          ? (requestedProvider as VoiceProviderId)
-          : userSettings.provider;
-
-      const resolvedLanguage =
-        typeof language === 'string' && ['auto', 'en', 'hi', 'hi-Latn'].includes(language)
-          ? language
-          : typeof preferredLanguage === 'string' && ['auto', 'en', 'hi', 'hi-Latn'].includes(preferredLanguage)
-            ? preferredLanguage
-            : userSettings.autoDetectLanguage
-              ? 'auto'
-              : userSettings.language;
-
-      const synth = await synthesizeWithVoiceProvider({
-        text,
-        provider: chosenProvider,
-        voiceId: typeof voiceId === 'string' && voiceId.trim() ? voiceId.trim() : userSettings.voiceId,
-        language: resolvedLanguage,
-        speakingSpeed: typeof speakingSpeed === 'number' ? speakingSpeed : userSettings.speakingSpeed,
-        pitch: typeof pitch === 'number' ? pitch : userSettings.pitch,
-        timeoutMs: typeof timeoutMs === 'number' ? timeoutMs : 8500,
-      });
-
-      if (!synth.ok) {
-        res.status(502).json({
-          ...synth,
-          available: false,
-          engine: synth.provider,
-        });
-        return;
-      }
-
-      if (synth.provider === 'browser') {
-        res.json({
-          ...synth,
-          available: false,
-          engine: 'browser',
-        });
-        return;
-      }
-
-      res.json({
-        ...synth,
-        available: true,
-        engine: synth.provider,
-      });
-    },
-  );
-
-  app.post(
-    '/api/voice/test',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { provider, voiceId, language } = req.body ?? {};
-      const chosenProvider: VoiceProviderId =
-        typeof provider === 'string' && VALID_VOICE_PROVIDERS.has(provider as VoiceProviderId)
-          ? (provider as VoiceProviderId)
-          : 'gemini';
-      const testLang: 'en' | 'hi' = language === 'hi' ? 'hi' : 'en';
-      const result = await testVoiceProvider({
-        provider: chosenProvider,
-        voiceId: typeof voiceId === 'string' ? voiceId : undefined,
-        language: testLang,
-      });
-      res.status(result.ok ? 200 : 502).json({
-        ...result,
-        byteLength: result.audioBase64 ? Buffer.from(result.audioBase64, 'base64').byteLength : 0,
-      });
-    },
-  );
-
-  app.get(
-    '/api/voice/provider-configs',
-    requireAdmin,
-    async (_req: AuthenticatedRequest, res) => {
-      try {
-        const rows = await pgListVoiceProviderConfigs();
-        res.json({
-          configs: rows.map((r) => ({
-            id: r.id,
-            provider: r.provider,
-            displayName: r.displayName,
-            region: r.region,
-            defaultVoiceId: r.defaultVoiceId,
-            isEnabled: r.isEnabled,
-            hasEncryptedKey: Boolean(r.encryptedApiKey),
-            maskedKey: r.encryptedApiKey ? '•••••••• (encrypted)' : null,
-            lastTestStatus: r.lastTestStatus,
-            lastTestLatencyMs: r.lastTestLatencyMs,
-            lastTestedAt: r.lastTestedAt ? r.lastTestedAt.toISOString() : null,
-            updatedAt: r.updatedAt.toISOString(),
-          })),
-        });
-      } catch (err) {
-        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list configs.' });
-      }
-    },
-  );
-
-  app.post(
-    '/api/voice/provider-configs',
-    requireAdmin,
-    async (req: AuthenticatedRequest, res) => {
-      try {
-        const { provider, displayName, apiKey, region, defaultVoiceId, isEnabled } = req.body ?? {};
-        if (typeof provider !== 'string' || !VALID_VOICE_PROVIDERS.has(provider as VoiceProviderId) || provider === 'browser') {
-          res.status(400).json({ error: 'Valid neural voice provider is required.' });
-          return;
-        }
-        const id = `vcfg-${provider}`;
-        const encryptedApiKey =
-          typeof apiKey === 'string' && apiKey.trim()
-            ? encryptSecret(apiKey.trim())
-            : undefined;
-        const saved = await pgUpsertVoiceProviderConfig({
-          id,
-          provider,
-          displayName: typeof displayName === 'string' && displayName.trim() ? displayName.trim() : provider,
-          encryptedApiKey,
-          region: typeof region === 'string' ? region.trim() || null : null,
-          defaultVoiceId:
-            typeof defaultVoiceId === 'string' && defaultVoiceId.trim()
-              ? defaultVoiceId.trim()
-              : provider === 'azure'
-                ? 'hi-IN-SwaraNeural'
-                : provider === 'elevenlabs'
-                  ? 'EXAVITQu4vr4xnSDxMaL'
-                  : provider === 'openai'
-                    ? 'coral'
-                    : provider === 'google-cloud'
-                      ? 'hi-IN-Neural2-D'
-                      : 'Zephyr',
-          isEnabled: typeof isEnabled === 'boolean' ? isEnabled : true,
-        });
-        res.json({
-          config: saved
-            ? {
-                id: saved.id,
-                provider: saved.provider,
-                displayName: saved.displayName,
-                region: saved.region,
-                defaultVoiceId: saved.defaultVoiceId,
-                isEnabled: saved.isEnabled,
-                hasEncryptedKey: Boolean(saved.encryptedApiKey),
-                maskedKey: saved.encryptedApiKey ? '•••••••• (encrypted)' : null,
-                updatedAt: saved.updatedAt.toISOString(),
-              }
-            : null,
-        });
-      } catch (err) {
-        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save voice provider config.' });
-      }
-    },
-  );
-
-  app.delete(
-    '/api/voice/provider-configs/:id',
-    requireAdmin,
-    async (req: AuthenticatedRequest, res) => {
-      const removed = await pgDeleteVoiceProviderConfig(req.params.id);
-      if (!removed) {
-        res.status(404).json({ error: 'Voice provider config not found.' });
-        return;
-      }
-      res.json({ ok: true });
     },
   );
 

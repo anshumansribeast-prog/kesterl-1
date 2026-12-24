@@ -117,6 +117,9 @@ export interface UsageQuotaStatus {
   remainingMessages: number | null;
   remainingImages: number | null;
   unlimited: boolean;
+  windowStartedAt?: string;
+  windowResetAt?: string;
+  windowDurationHours?: number;
 }
 
 export interface ImageArtifact {
@@ -280,6 +283,7 @@ export interface UserKestrelPreferences {
   preferredModelProvider: string;
   preferredModelId: string;
   requireApprovalForSensitiveTools: boolean;
+  internetLookupEnabled?: boolean;
   updatedAt: string;
 }
 

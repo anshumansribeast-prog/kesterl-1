@@ -151,7 +151,6 @@ export async function executeKestrelChatTurn(input: {
   forceRoute?: 'auto' | 'website_builder' | 'image';
   reasoningMode?: ReasoningEffort;
   imageAspectRatio?: ImageAspectRatio;
-  voiceMode?: boolean;
   extraVerifiedFacts?: VerifiedFact[];
   extraGreetingQuotes?: GreetingQuote[];
   attachments?: MultimodalAttachment[];
@@ -197,6 +196,7 @@ export async function executeKestrelChatTurn(input: {
 
   const ownerMemories = listMemoryNotesForOwner(input.authUser.id);
   const userPrefs = getUserPreferences(input.authUser.id);
+  const internetLookupEnabled = userPrefs.internetLookupEnabled !== false;
   const currentProjects = isAdmin ? listProjectProfiles() : [];
 
   const updatedProjectsMap = new Map<string, ProjectWebsiteProfile>();
@@ -623,6 +623,60 @@ export async function executeKestrelChatTurn(input: {
       });
     }
 
+    // If local DB had no strong match and the query isn't a local handler/greeting, check the internet pipeline
+    const nativeTopScore = result.contextChunksUsed[0]?.score ?? 0;
+    const isGenericOfflineReply =
+      Boolean(result.usedFallback) ||
+      /not sure about that specific topic yet/i.test(result.replyText);
+    if (
+      !isSpecialLocalHandled &&
+      internetLookupEnabled &&
+      !result.artifact &&
+      isGenericOfflineReply &&
+      nativeTopScore < 0.45 &&
+      needsLiveWebEvidenceQuery(trimmed, nativeTopScore, {
+        shouldSearchLiveWeb: detectNewsOrTimeSensitiveIntent(trimmed),
+      })
+    ) {
+      const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
+      const evidence = await fetchEvidence(trimmed).catch(() => ({
+        contextText: '',
+        sources: [] as GroundingSource[],
+      }));
+      const synthesized = formatLiveEvidenceAnswer(
+        trimmed,
+        evidence.contextText,
+        (result.detectedLanguage || detectedLanguage)?.code,
+      );
+      if (synthesized && evidence.sources.length > 0) {
+        steps.push({
+          label: 'Internet Lookup Pipeline',
+          detail: `Verified ${evidence.sources.length} live web source(s) for out-of-database query.`,
+          status: 'done',
+        });
+        return finalizeTurn({
+          startedAt,
+          authUser: input.authUser,
+          conversationId: input.conversationId,
+          userText: trimmed,
+          history,
+          replyText: synthesized,
+          route: 'google_search',
+          verificationStatus: 'verified_web',
+          providerUsed: 'kestrel-native',
+          modelUsed: 'vesper-internet-lookup-v1',
+          retrievedFromInternet: true,
+          sources: evidence.sources,
+          memoryNotesUsedCount: result.memoryNotesUsed.length,
+          contextChunksUsed: result.contextChunksUsed,
+          extractedMemories: result.extractedMemories.map((m) => m.content),
+          detectedLanguage: result.detectedLanguage || detectedLanguage,
+          attachments: input.attachments,
+          steps,
+        });
+      }
+    }
+
     const auditSources: GroundingSource[] =
       preFetchedAudits
         ?.filter((a) => a.report.reachable)
@@ -874,18 +928,16 @@ export async function executeKestrelChatTurn(input: {
       (d) => Array.isArray(d.embedding) && d.embedding.length > 0,
     );
 
-  const queryEmbedding = input.voiceMode
-    ? undefined
-    : input.deps?.embed
-      ? await input.deps.embed(trimmed)
-      : hasStoredEmbeddings
-        ? await Promise.race([
-            embedText(trimmed),
-            new Promise<undefined>((resolve) =>
-              setTimeout(() => resolve(undefined), 850),
-            ),
-          ])
-        : undefined;
+  const queryEmbedding = input.deps?.embed
+    ? await input.deps.embed(trimmed)
+    : hasStoredEmbeddings
+      ? await Promise.race([
+          embedText(trimmed),
+          new Promise<undefined>((resolve) =>
+            setTimeout(() => resolve(undefined), 850),
+          ),
+        ])
+      : undefined;
   const contextChunksUsed = retrieveContextChunks({
     query: trimmed,
     verifiedFacts: combinedVerifiedFacts,
@@ -921,9 +973,6 @@ export async function executeKestrelChatTurn(input: {
     .join('\n\n');
 
   const basePrompt = loadSystemPrompt();
-  const voiceDirective = input.voiceMode
-    ? 'VOICE CONVERSATION MODE: Speak naturally and warmly like a modern, friendly human companion in 2–4 crisp, smooth, easy-to-speak sentences. Match the user language seamlessly (English, Hindi in Devanagari, or natural Hinglish). Avoid markdown symbols, bullet lists, tables, raw URLs, or stiff robotic filler unless the user explicitly asks for lists or code.'
-    : '';
 
   const fullSystemInstruction = [
     buildSystemInstructionWithContext({
@@ -936,7 +985,6 @@ export async function executeKestrelChatTurn(input: {
       : detectedLanguage.code === 'hi-Latn'
         ? 'LANGUAGE DIRECTIVE: Reply naturally in conversational Hinglish.'
         : '',
-    voiceDirective,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -982,16 +1030,16 @@ export async function executeKestrelChatTurn(input: {
   }
 
   const topRagScore = contextChunksUsed[0]?.score ?? 0;
-  const shouldSearchLiveWeb = detectNewsOrTimeSensitiveIntent(trimmed);
-  const needsWebEvidence = needsLiveWebEvidenceQuery(trimmed, topRagScore, {
-    shouldSearchLiveWeb,
-    voiceMode: input.voiceMode,
-  });
-  const outerTimeoutMs = input.voiceMode
-    ? 8000
-    : shouldSearchLiveWeb || needsWebEvidence
-      ? 22000
-      : 18500;
+  const shouldSearchLiveWeb =
+    internetLookupEnabled && detectNewsOrTimeSensitiveIntent(trimmed);
+  const needsWebEvidence =
+    internetLookupEnabled &&
+    needsLiveWebEvidenceQuery(trimmed, topRagScore, {
+      shouldSearchLiveWeb,
+    });
+  const enableGoogleSearchForTurn =
+    internetLookupEnabled && (shouldSearchLiveWeb || needsWebEvidence);
+  const outerTimeoutMs = enableGoogleSearchForTurn ? 22000 : 18500;
 
   let streamedDeltaCount = 0;
   try {
@@ -1009,10 +1057,8 @@ export async function executeKestrelChatTurn(input: {
         history,
         userText: trimmed,
         attachments: input.attachments,
-        enableGoogleSearch:
-          shouldSearchLiveWeb && (isAdmin || plan.allowWebGrounding),
+        enableGoogleSearch: enableGoogleSearchForTurn,
         needsWebEvidence,
-        voiceMode: input.voiceMode,
         reasoningMode: effectiveReasoningMode,
         maxContextTurns: effectiveMaxTurns,
         onDelta: onDeltaWrapper,
@@ -1071,12 +1117,14 @@ export async function executeKestrelChatTurn(input: {
         status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
       },
       {
-        label: 'Live Internet & Search Grounding',
+        label: 'Internet Lookup Pipeline',
         detail: geminiReply.groundedFromGoogle
           ? `Verified live from authoritative web sources (${geminiReply.sources.length} source${
               geminiReply.sources.length === 1 ? '' : 's'
             }).`
-          : 'Answered directly via model reasoning.',
+          : internetLookupEnabled
+            ? 'Answered directly from local database & model reasoning.'
+            : 'Internet lookup is disabled in Settings.',
         status: geminiReply.groundedFromGoogle ? 'done' : 'skipped',
       },
     ];
@@ -1171,12 +1219,13 @@ export async function executeKestrelChatTurn(input: {
         trimmed,
       ) && trimmed.split(/\s+/).length <= 9;
     const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
-    const evidence = isAmbiguousRef
-      ? { contextText: '', sources: [] as GroundingSource[] }
-      : await fetchEvidence(trimmed).catch(() => ({
-          contextText: '',
-          sources: [] as GroundingSource[],
-        }));
+    const evidence =
+      !internetLookupEnabled || isAmbiguousRef
+        ? { contextText: '', sources: [] as GroundingSource[] }
+        : await fetchEvidence(trimmed).catch(() => ({
+            contextText: '',
+            sources: [] as GroundingSource[],
+          }));
     const synthesized = formatLiveEvidenceAnswer(
       trimmed,
       evidence.contextText,
@@ -1206,10 +1255,10 @@ export async function executeKestrelChatTurn(input: {
       attachments: input.attachments,
       steps: [
         {
-          label: 'Reference Retrieval',
+          label: 'Internet Lookup Pipeline',
           detail: hasWebEvidence
-            ? `Retrieved ${evidence.sources.length} live Wikipedia & news source(s).`
-            : 'Completed via Kestrel autonomous fallback engine.',
+            ? `Retrieved ${evidence.sources.length} live web & reference source(s).`
+            : 'Completed via Vesper autonomous fallback engine.',
           status: 'done',
         },
       ],

@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Archive,
   Check,
   Code2,
   Copy,
   Download,
   Eye,
   Film,
+  Globe,
   Maximize2,
   Minimize2,
   Monitor,
@@ -15,6 +17,9 @@ import {
 import { useNavigate } from 'react-router-dom';
 import type { WebsiteArtifact } from '../types/assistant';
 import { formatHtmlDocument } from '../utils/codeFormatter';
+import { downloadWebsiteProjectZip } from '../utils/websiteZipExporter';
+import { splitArtifactCodeFiles, highlightCode } from '../utils/codeHighlighter';
+import { SeoMetaEditorModal } from './SeoMetaEditorModal';
 
 interface WebsitePreviewPaneProps {
   artifact: WebsiteArtifact;
@@ -27,18 +32,44 @@ export function WebsitePreviewPane({
 }: WebsitePreviewPaneProps) {
   const navigate = useNavigate();
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
+  const [codeFile, setCodeFile] = useState<'html' | 'css' | 'js'>('html');
+  const [currentHtml, setCurrentHtml] = useState(artifact.html);
+  const [showSeoModal, setShowSeoModal] = useState(false);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [isExpanded, setIsExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [exportedZip, setExportedZip] = useState(false);
   const isVideoArtifact = artifact.html.includes('data-kestrel-artifact="video"');
+
+  useEffect(() => {
+    setCurrentHtml(artifact.html);
+  }, [artifact.html]);
+
   const formattedHtml = useMemo(
-    () => formatHtmlDocument(artifact.html) || artifact.html,
-    [artifact.html],
+    () => formatHtmlDocument(currentHtml) || currentHtml,
+    [currentHtml],
+  );
+
+  const splitFiles = useMemo(
+    () => splitArtifactCodeFiles(formattedHtml),
+    [formattedHtml],
+  );
+
+  const activeCodeContent =
+    codeFile === 'html'
+      ? splitFiles.html
+      : codeFile === 'css'
+        ? splitFiles.css
+        : splitFiles.js;
+
+  const highlightedHtml = useMemo(
+    () => highlightCode(activeCodeContent, codeFile === 'js' ? 'javascript' : codeFile),
+    [activeCodeContent, codeFile],
   );
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(formattedHtml);
+      await navigator.clipboard.writeText(activeCodeContent);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -47,7 +78,14 @@ export function WebsitePreviewPane({
   };
 
   const handleDownload = () => {
-    const blob = new Blob([formattedHtml], { type: 'text/html;charset=utf-8' });
+    const content =
+      codeFile === 'html'
+        ? formattedHtml
+        : codeFile === 'css'
+          ? splitFiles.css
+          : splitFiles.js;
+    const extension = codeFile === 'html' ? 'html' : codeFile === 'css' ? 'css' : 'js';
+    const blob = new Blob([content], { type: `text/${extension};charset=utf-8` });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const safeName = artifact.title
@@ -55,9 +93,15 @@ export function WebsitePreviewPane({
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
     a.href = url;
-    a.download = `${safeName || 'website'}.html`;
+    a.download = `${safeName || 'website'}.${extension}`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportZip = () => {
+    downloadWebsiteProjectZip(formattedHtml, artifact.title);
+    setExportedZip(true);
+    setTimeout(() => setExportedZip(false), 2000);
   };
 
   return (
@@ -164,7 +208,8 @@ export function WebsitePreviewPane({
           <button
             type="button"
             onClick={handleCopy}
-            aria-label="Copy generated HTML code"
+            aria-label="Copy active code"
+            title="Copy active code to clipboard"
             className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             {copied ? (
@@ -174,10 +219,46 @@ export function WebsitePreviewPane({
             )}
           </button>
 
+          {!isVideoArtifact && (
+            <button
+              type="button"
+              onClick={() => setShowSeoModal(true)}
+              aria-label="Edit SEO and OpenGraph meta tags"
+              title="Customize SEO page title, description, and social preview image"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:border-[#D97757] hover:text-[#D97757] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 whitespace-nowrap"
+            >
+              <Globe className="h-3.5 w-3.5 text-[#D97757]" />
+              <span>SEO</span>
+            </button>
+          )}
+
+          {!isVideoArtifact && (
+            <button
+              type="button"
+              onClick={handleExportZip}
+              aria-label="Export project as ZIP archive"
+              title="Download ZIP containing index.html, styles.css, and script.js"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#D97757] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#C66242] whitespace-nowrap"
+            >
+              {exportedZip ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Exported</span>
+                </>
+              ) : (
+                <>
+                  <Archive className="h-3.5 w-3.5" />
+                  <span>Export ZIP</span>
+                </>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleDownload}
-            aria-label="Download HTML file"
+            aria-label="Download current file"
+            title="Download active file"
             className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             <Download className="h-3.5 w-3.5" />
@@ -194,6 +275,49 @@ export function WebsitePreviewPane({
         </div>
       </div>
 
+      {tab === 'code' && (
+        <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50 px-4 py-1.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCodeFile('html')}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                codeFile === 'html'
+                  ? 'bg-zinc-200 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100 font-semibold'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              index.html
+            </button>
+            <button
+              type="button"
+              onClick={() => setCodeFile('css')}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                codeFile === 'css'
+                  ? 'bg-zinc-200 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100 font-semibold'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              styles.css
+            </button>
+            <button
+              type="button"
+              onClick={() => setCodeFile('js')}
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                codeFile === 'js'
+                  ? 'bg-zinc-200 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100 font-semibold'
+                  : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+              }`}
+            >
+              script.js
+            </button>
+          </div>
+          <div className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+            {codeFile === 'html' ? 'HTML5 markup' : codeFile === 'css' ? 'Cascading Stylesheets' : 'Client JavaScript'}
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 overflow-auto bg-zinc-100 p-3 dark:bg-zinc-950">
         {tab === 'preview' ? (
           <div
@@ -203,17 +327,27 @@ export function WebsitePreviewPane({
           >
             <iframe
               title={artifact.title}
-              srcDoc={artifact.html}
+              srcDoc={currentHtml}
               sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
               className="h-full w-full bg-white"
             />
           </div>
         ) : (
-          <pre className="h-full overflow-auto rounded-lg border border-zinc-200 bg-zinc-900 p-4 font-mono text-xs leading-relaxed text-zinc-100 whitespace-pre dark:border-zinc-800">
-            <code className="whitespace-pre">{formattedHtml}</code>
+          <pre className="h-full overflow-auto rounded-lg border border-zinc-200 bg-[#272822] p-4 font-mono text-xs leading-relaxed text-zinc-100 dark:border-zinc-800">
+            <code
+              className={`language-${codeFile === 'js' ? 'javascript' : codeFile}`}
+              dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+            />
           </pre>
         )}
       </div>
+
+      <SeoMetaEditorModal
+        isOpen={showSeoModal}
+        htmlContent={currentHtml}
+        onClose={() => setShowSeoModal(false)}
+        onSave={(updated) => setCurrentHtml(updated)}
+      />
     </section>
   );
 }

@@ -319,12 +319,12 @@ test('offline workspace endpoints, Hindi bilingual chat, image studio, quota gat
   const settingsPut = await handleOfflineApiRequest('/api/settings/kestrel', {
     method: 'PUT',
     headers: authHeader,
-    body: JSON.stringify({ preferredLanguage: 'hi', voiceOutputEnabled: true }),
+    body: JSON.stringify({ preferredLanguage: 'hi', internetLookupEnabled: false }),
   });
   assert.equal(settingsPut.status, 200);
   const settingsJson = await settingsPut.json();
   assert.equal(settingsJson.preferences.preferredLanguage, 'hi');
-  assert.equal(settingsJson.preferences.voiceOutputEnabled, true);
+  assert.equal(settingsJson.preferences.internetLookupEnabled, false);
 });
 
 

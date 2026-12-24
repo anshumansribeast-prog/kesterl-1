@@ -1,37 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Database, Globe, ShieldCheck, Sparkles, Volume2 } from 'lucide-react';
+import { Check, Clock, Database, Globe, ShieldCheck, Sparkles } from 'lucide-react';
 import type {
   EvaluationMetricSummary,
   ImprovementProposal,
-  IndianVoicePersonaId,
-  IndianVoiceProfileId,
   LanguageCode,
   LanguageDefinition,
   PaymentMethodRecord,
   StripeBillingStatus,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
+  UsageQuotaStatus,
   UserKestrelPreferences,
   UserSubscription,
 } from '../types/assistant';
-import {
-  DEFAULT_VOICE_PERSONA_ID,
-  DEFAULT_VOICE_PROFILE_ID,
-  getSpeechProfile,
-  INDIAN_VOICE_PERSONA_LIST,
-  INDIAN_VOICE_PROFILE_LIST,
-  speakWithIndianVoicePipeline,
-} from '../utils/indianSpeechEngine';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
+import {
+  formatHumanRemainingWindow,
+  formatRemainingCountdown,
+  USAGE_WINDOW_HOURS,
+} from '../utils/usageWindow';
 import {
   type NewPaymentMethodInput,
   type PlanCheckoutOptions,
   PlansGrid,
 } from './PlansModal';
-import { VoiceSettingsPanel } from './VoiceSettingsPanel';
+import { DeploymentModal } from './DeploymentModal';
 
 interface SettingsViewProps {
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  usage?: UsageQuotaStatus;
   paymentMethods?: PaymentMethodRecord[];
   stripeStatus?: StripeBillingStatus | null;
   onSelectPlan: (
@@ -50,6 +47,7 @@ interface SettingsViewProps {
 
 export function SettingsView({
   authFetch,
+  usage: externalUsage,
   paymentMethods: externalPaymentMethods,
   stripeStatus,
   onSelectPlan,
@@ -63,6 +61,8 @@ export function SettingsView({
   const [prefs, setPrefs] = useState<UserKestrelPreferences | null>(null);
   const [languages, setLanguages] = useState<LanguageDefinition[]>([]);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const [localUsage, setLocalUsage] = useState<UsageQuotaStatus | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [ledger, setLedger] = useState<SubscriptionLedgerEntry[]>([]);
   const [localPaymentMethods, setLocalPaymentMethods] = useState<PaymentMethodRecord[]>([]);
   const [dbInfo, setDbInfo] = useState<{
@@ -75,6 +75,7 @@ export function SettingsView({
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showDeployModal, setShowDeployModal] = useState(false);
 
   const loadSettings = useCallback(async () => {
     setError(null);
@@ -87,6 +88,7 @@ export function SettingsView({
         preferences?: UserKestrelPreferences;
         languages?: LanguageDefinition[];
         subscription?: UserSubscription;
+        usage?: UsageQuotaStatus;
         ledger?: SubscriptionLedgerEntry[];
         database?: { engine: string; migrationVersion: number; tables: Record<string, number> };
         evaluation?: EvaluationMetricSummary;
@@ -99,6 +101,7 @@ export function SettingsView({
       if (data.preferences) setPrefs(data.preferences);
       setLanguages(data.languages || []);
       if (data.subscription) setSubscription(data.subscription);
+      if (data.usage) setLocalUsage(data.usage);
       setLedger(data.ledger || []);
       if (data.database) setDbInfo(data.database);
       if (data.evaluation) setEvaluation(data.evaluation);
@@ -121,7 +124,24 @@ export function SettingsView({
     void loadSettings();
   }, [loadSettings]);
 
+  const activeUsage = externalUsage ?? localUsage;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const paymentMethods = externalPaymentMethods ?? localPaymentMethods;
+  const msgPct =
+    activeUsage && activeUsage.messagesLimit && activeUsage.messagesLimit > 0
+      ? Math.min(100, Math.round((activeUsage.messagesUsed / activeUsage.messagesLimit) * 100))
+      : 0;
+  const imgPct =
+    activeUsage && activeUsage.imagesLimit && activeUsage.imagesLimit > 0
+      ? Math.min(100, Math.round((activeUsage.imagesUsed / activeUsage.imagesLimit) * 100))
+      : 0;
 
   const updatePref = async (
     patch: Partial<Omit<UserKestrelPreferences, 'userId' | 'updatedAt'>>,
@@ -213,10 +233,10 @@ export function SettingsView({
       <div className="mx-auto max-w-6xl space-y-8">
         <div className="border-b border-[#E6E3DA] pb-5 dark:border-[#3A3832]">
           <h1 className="font-display text-2xl font-bold tracking-tight text-[#1A1918] dark:text-[#F0EEE6]">
-            Settings, Billing &amp; Voice
+            Settings &amp; Billing
           </h1>
           <p className="mt-1 text-sm text-[#6E6B63] dark:text-[#A39F95]">
-            Manage your Free ($0) or Pro ($9/mo) plan, saved payment methods, 20-language intelligence, voice output, and workspace diagnostics.
+            Manage your Free ($0) or Pro ($9/mo) plan, 5-hour usage reset timer, saved payment methods, internet lookup pipeline, and 20-language intelligence.
           </p>
         </div>
 
@@ -281,17 +301,89 @@ export function SettingsView({
           />
         </section>
 
-        {/* Next-Gen Modular Voice Provider & Audio Settings */}
-        <VoiceSettingsPanel authFetch={authFetch} />
+        {/* Usage & 5-Hour Reset Timer (kept strictly inside Settings, hidden in Chat) */}
+        <section className="space-y-4 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-[#D97757]" />
+              <div>
+                <h2 className="font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                  Usage Window &amp; {USAGE_WINDOW_HOURS}-Hour Reset Timer
+                </h2>
+                <p className="text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                  Private to Settings — hidden from the chat interface. Quotas automatically reset every {USAGE_WINDOW_HOURS} hours.
+                </p>
+              </div>
+            </div>
+            {activeUsage?.unlimited ? (
+              <span className="rounded-lg bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                Unlimited
+              </span>
+            ) : activeUsage?.windowResetAt ? (
+              <div className="text-right">
+                <div className="font-mono text-lg font-bold tracking-tight text-[#D97757] tabular-nums">
+                  {formatRemainingCountdown(activeUsage.windowResetAt, nowMs)}
+                </div>
+                <div className="text-[10px] text-[#6E6B63] dark:text-[#A39F95]">
+                  {formatHumanRemainingWindow(activeUsage.windowResetAt, nowMs)}
+                </div>
+              </div>
+            ) : null}
+          </div>
 
-        {/* Multilingual, Voice & Safety Settings */}
+          {activeUsage && !activeUsage.unlimited && (
+            <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
+              <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 dark:border-[#3A3832] dark:bg-[#21201D]">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                    Chat Messages ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h window)
+                  </span>
+                  <span className="font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                    {activeUsage.messagesUsed} / {activeUsage.messagesLimit ?? '∞'}
+                  </span>
+                </div>
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E6E3DA] dark:bg-[#3A3832]">
+                  <div
+                    className="h-full rounded-full bg-[#D97757] transition-all"
+                    style={{ width: `${msgPct}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                  {activeUsage.remainingMessages ?? 0} remaining before reset
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 dark:border-[#3A3832] dark:bg-[#21201D]">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                    Generated Images ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h window)
+                  </span>
+                  <span className="font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                    {activeUsage.imagesUsed} / {activeUsage.imagesLimit ?? '∞'}
+                  </span>
+                </div>
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E6E3DA] dark:bg-[#3A3832]">
+                  <div
+                    className="h-full rounded-full bg-[#D97757] transition-all"
+                    style={{ width: `${imgPct}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                  {activeUsage.remainingImages ?? 0} remaining before reset
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Multilingual, Internet Lookup & Safety Settings */}
         {prefs && (
           <section className="grid grid-cols-1 gap-5 md:grid-cols-2">
             <div className="space-y-4 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
               <div className="flex items-center gap-2">
                 <Globe className="h-4 w-4 text-[#D97757]" />
                 <h3 className="font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
-                  Multilingual Intelligence (20 Languages)
+                  Language &amp; Internet Lookup Pipeline
                 </h3>
               </div>
 
@@ -330,156 +422,25 @@ export function SettingsView({
                 />
               </label>
 
-              <label className="flex items-center justify-between gap-3 text-xs">
-                <span className="flex items-center gap-1.5 text-[#1A1918] dark:text-[#F0EEE6]">
-                  <Volume2 className="h-3.5 w-3.5 text-[#6E6B63] dark:text-[#A39F95]" />
-                  <span>Auto-Speak Assistant Replies (Indian Bilingual)</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={prefs.voiceOutputEnabled}
-                  onChange={(e) =>
-                    updatePref({ voiceOutputEnabled: e.target.checked })
-                  }
-                  className="h-4 w-4 accent-[#D97757]"
-                />
-              </label>
-
-              <div className="space-y-3 border-t border-[#E6E3DA] pt-3 dark:border-[#3A3832]">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
-                    Indian Accent &amp; Cadence Tuning
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const activeProf =
-                        prefs.voiceProfile ?? DEFAULT_VOICE_PROFILE_ID;
-                      const profDef = getSpeechProfile(activeProf);
-                      void speakWithIndianVoicePipeline({
-                        text: 'नमस्ते! मैं वेस्पर हूँ — I speak fluent Hindi and natural Indian English with warm Indian cadence.',
-                        authFetch,
-                        preferNeuralTts: true,
-                        options: {
-                          profileId: activeProf,
-                          personaId:
-                            prefs.voicePersona ?? DEFAULT_VOICE_PERSONA_ID,
-                          preferredLanguage: prefs.preferredLanguage,
-                          rateOverride: prefs.voiceRate ?? profDef.baseRate,
-                          pitchOverride: prefs.voicePitch ?? profDef.basePitch,
-                          lexiconEnabled: true,
-                          bilingualSegmentSwitch: true,
-                        },
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#D97757]/40 bg-[#D97757]/10 px-2.5 py-1 text-[11px] font-medium text-[#D97757] hover:bg-[#D97757]/20"
-                  >
-                    <Volume2 className="h-3 w-3" />
-                    <span>Test Indian Voice</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="border-t border-[#E6E3DA] pt-3 dark:border-[#3A3832]">
+                <label className="flex items-start justify-between gap-3 text-xs">
                   <div>
-                    <label
-                      htmlFor="settings-voice-profile"
-                      className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]"
-                    >
-                      Accent &amp; Cadence Profile
-                    </label>
-                    <select
-                      id="settings-voice-profile"
-                      disabled={saving}
-                      value={prefs.voiceProfile ?? DEFAULT_VOICE_PROFILE_ID}
-                      onChange={(e) => {
-                        const nextId = e.target.value as IndianVoiceProfileId;
-                        const profDef = getSpeechProfile(nextId);
-                        void updatePref({
-                          voiceProfile: nextId,
-                          voiceRate: profDef.baseRate,
-                          voicePitch: profDef.basePitch,
-                        });
-                      }}
-                      className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-2.5 py-1.5 text-xs text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]"
-                    >
-                      {INDIAN_VOICE_PROFILE_LIST.map((profile) => (
-                        <option key={profile.id} value={profile.id}>
-                          {profile.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="settings-voice-persona"
-                      className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]"
-                    >
-                      Voice Persona
-                    </label>
-                    <select
-                      id="settings-voice-persona"
-                      disabled={saving}
-                      value={prefs.voicePersona ?? DEFAULT_VOICE_PERSONA_ID}
-                      onChange={(e) =>
-                        updatePref({
-                          voicePersona: e.target.value as IndianVoicePersonaId,
-                        })
-                      }
-                      className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-2.5 py-1.5 text-xs text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]"
-                    >
-                      {INDIAN_VOICE_PERSONA_LIST.map((persona) => (
-                        <option key={persona.id} value={persona.id}>
-                          {persona.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
-                      <label htmlFor="settings-voice-rate">Cadence Pace</label>
-                      <span className="font-mono tabular-nums">
-                        {(prefs.voiceRate ?? 0.96).toFixed(2)}x
-                      </span>
+                    <div className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                      Internet Lookup Pipeline (Out-of-Database Queries)
                     </div>
-                    <input
-                      id="settings-voice-rate"
-                      type="range"
-                      min={0.78}
-                      max={1.2}
-                      step={0.02}
-                      value={prefs.voiceRate ?? 0.96}
-                      onChange={(e) =>
-                        updatePref({ voiceRate: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D97757]"
-                    />
+                    <p className="mt-0.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                      When a question isn&apos;t covered in the local database, automatically check live web sources (Search, Wikipedia, MDN, news) and reply with citations.
+                    </p>
                   </div>
-
-                  <div>
-                    <div className="mb-1 flex justify-between text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
-                      <label htmlFor="settings-voice-pitch">Pitch Modulation</label>
-                      <span className="font-mono tabular-nums">
-                        {(prefs.voicePitch ?? 1.02).toFixed(2)}
-                      </span>
-                    </div>
-                    <input
-                      id="settings-voice-pitch"
-                      type="range"
-                      min={0.85}
-                      max={1.2}
-                      step={0.01}
-                      value={prefs.voicePitch ?? 1.02}
-                      onChange={(e) =>
-                        updatePref({ voicePitch: Number(e.target.value) })
-                      }
-                      className="w-full accent-[#D97757]"
-                    />
-                  </div>
-                </div>
+                  <input
+                    type="checkbox"
+                    checked={prefs.internetLookupEnabled !== false}
+                    onChange={(e) =>
+                      updatePref({ internetLookupEnabled: e.target.checked })
+                    }
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#D97757]"
+                  />
+                </label>
               </div>
             </div>
 
@@ -618,7 +579,34 @@ export function SettingsView({
             </div>
           )}
         </section>
+
+        {/* Deployment & Hosting Center */}
+        <section className="space-y-4 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Globe className="h-4 w-4 text-[#D97757]" />
+              <h3 className="font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                Deployment &amp; Hosting Center
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowDeployModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D97757] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#C66242]"
+            >
+              <span>Open Deployment Guide</span>
+            </button>
+          </div>
+          <p className="text-xs text-[#6E6B63] dark:text-[#A39F95] leading-relaxed">
+            Publish Kestrel to Vercel or Netlify with automated build configurations, config generator (`vercel.json`, `netlify.toml`), and environment secret guidance.
+          </p>
+        </section>
       </div>
+
+      <DeploymentModal
+        isOpen={showDeployModal}
+        onClose={() => setShowDeployModal(false)}
+      />
     </div>
   );
 }
