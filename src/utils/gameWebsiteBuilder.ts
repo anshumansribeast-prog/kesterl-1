@@ -13,13 +13,30 @@ export function buildPlayableGameWebsite(
 ): string {
   const rawQ = intent.rawPrompt.toLowerCase();
   let defaultMode = 'space';
-  if (/\b(snake|serpent|nibbler)\b/i.test(rawQ)) {
+  if (/\b(maze|labyrinth|dungeon|escape|fps|first[- ]person|raycast|3d shooter|corridor|wolfenstein|doom)\b/i.test(rawQ)) {
+    defaultMode = 'maze3d';
+  } else if (/\b(3d|race|racer|racing|car|drive|driving|highway|tunnel|drift|voxel|3d runner)\b/i.test(rawQ) && !/\b(snake|brick|breaker|math)\b/i.test(rawQ)) {
+    defaultMode = 'racer3d';
+  } else if (/\b(snake|serpent|nibbler)\b/i.test(rawQ)) {
     defaultMode = 'snake';
   } else if (/\b(brick|breaker|breakout|arkanoid|pong|paddle)\b/i.test(rawQ)) {
     defaultMode = 'breaker';
   } else if (/\b(math|algebra|arithmetic|equation)\b/i.test(rawQ)) {
     defaultMode = 'math';
   }
+
+  const initialDesc =
+    defaultMode === 'racer3d'
+      ? '3D Perspective Racer: steer with A/D or Left/Right, hold W/Up to accelerate, Space for Nitro Boost, dodge oncoming traffic!'
+      : defaultMode === 'maze3d'
+        ? '3D First-Person Raycast Escape: W/S or Up/Down to walk, A/D or Left/Right to turn, collect glowing orbs and reach the exit portal!'
+        : defaultMode === 'snake'
+          ? 'Use arrow keys or WASD to steer the cyber snake, eat glowing data nodes, and avoid colliding with walls or yourself.'
+          : defaultMode === 'breaker'
+            ? 'Move the paddle with arrow keys or A/D to smash all neon bricks with the bouncing energy ball.'
+            : defaultMode === 'math'
+              ? 'Solve algebra equations before the timer runs out by clicking the correct answer tile.'
+              : 'Use arrow keys or WASD to navigate, Spacebar to shoot, and dodge enemy fire.';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -384,16 +401,18 @@ export function buildPlayableGameWebsite(
     <section class="arcade-cabinet" id="game-cabinet">
       <div class="cabinet-header">
         <div class="mode-tabs" role="tablist">
-          <button type="button" class="mode-tab ${defaultMode === 'space' ? 'active' : ''}" data-mode="space">🚀 Space Arcade</button>
-          <button type="button" class="mode-tab ${defaultMode === 'snake' ? 'active' : ''}" data-mode="snake">🐍 Cyber Snake</button>
-          <button type="button" class="mode-tab ${defaultMode === 'breaker' ? 'active' : ''}" data-mode="breaker">🧱 Brick Breaker</button>
-          <button type="button" class="mode-tab ${defaultMode === 'math' ? 'active' : ''}" data-mode="math">⚡ Math Blitz</button>
+          <button type="button" class="mode-tab ${defaultMode === 'racer3d' ? 'active' : ''}" data-mode="racer3d">🏎 3D Racer</button>
+          <button type="button" class="mode-tab ${defaultMode === 'maze3d' ? 'active' : ''}" data-mode="maze3d">🧭 3D Maze</button>
+          <button type="button" class="mode-tab ${defaultMode === 'space' ? 'active' : ''}" data-mode="space">🚀 Space</button>
+          <button type="button" class="mode-tab ${defaultMode === 'snake' ? 'active' : ''}" data-mode="snake">🐍 Snake</button>
+          <button type="button" class="mode-tab ${defaultMode === 'breaker' ? 'active' : ''}" data-mode="breaker">🧱 Breaker</button>
+          <button type="button" class="mode-tab ${defaultMode === 'math' ? 'active' : ''}" data-mode="math">⚡ Math</button>
         </div>
         <div class="hud-bar">
           <div class="hud-item"><span class="hud-label">Score</span><span class="hud-val" id="hud-score">0</span></div>
           <div class="hud-item"><span class="hud-label">Multiplier</span><span class="hud-val" id="hud-mult">1x</span></div>
           <div class="hud-item"><span class="hud-label">Lives</span><span class="hud-val" id="hud-lives">♥♥♥</span></div>
-          <div class="hud-item"><span class="hud-label">Wave</span><span class="hud-val" id="hud-wave">1</span></div>
+          <div class="hud-item"><span class="hud-label">Level</span><span class="hud-val" id="hud-wave">1</span></div>
         </div>
       </div>
 
@@ -401,8 +420,8 @@ export function buildPlayableGameWebsite(
         <canvas id="game-canvas" width="800" height="480"></canvas>
         <div class="overlay-screen" id="overlay-screen">
           <h1 class="overlay-title" id="overlay-heading">${title}</h1>
-          <p class="overlay-subtitle" id="overlay-desc">Use arrow keys or WASD to navigate, Spacebar to shoot, and dodge enemy fire.</p>
-          <button type="button" class="btn-start" id="btn-start-play">LAUNCH MISSION</button>
+          <p class="overlay-subtitle" id="overlay-desc">${initialDesc}</p>
+          <button type="button" class="btn-start" id="btn-start-play">${defaultMode === 'racer3d' ? 'START 3D RACE' : defaultMode === 'maze3d' ? 'ENTER 3D MAZE' : 'LAUNCH MISSION'}</button>
         </div>
       </div>
 
@@ -432,6 +451,8 @@ export function buildPlayableGameWebsite(
       <section class="panel" id="scores">
         <h2>🏆 Session Leaderboard</h2>
         <div class="score-list" id="score-records">
+          <div class="score-item"><span>🏎 3D Neon Racer Record</span><strong id="rec-racer3d">0</strong></div>
+          <div class="score-item"><span>🧭 3D Maze Escape Record</span><strong id="rec-maze3d">0</strong></div>
           <div class="score-item"><span>🚀 Space Arcade Record</span><strong id="rec-space">0</strong></div>
           <div class="score-item"><span>🐍 Cyber Snake Record</span><strong id="rec-snake">0</strong></div>
           <div class="score-item"><span>🧱 Brick Breaker Record</span><strong id="rec-breaker">0</strong></div>
@@ -442,7 +463,7 @@ export function buildPlayableGameWebsite(
   </main>
 
   <footer>
-    ${title} · Powered by Vesper Interactive 2D Game Studio
+    ${title} · Powered by Vesper Interactive 2D &amp; 3D Game Studio
   </footer>
 
   <script>
@@ -624,7 +645,7 @@ export function buildPlayableGameWebsite(
         updateRecordsUI();
       }
       function updateRecordsUI() {
-        ['space', 'snake', 'breaker', 'math'].forEach(function(m) {
+        ['racer3d', 'maze3d', 'space', 'snake', 'breaker', 'math'].forEach(function(m) {
           const el = document.getElementById('rec-' + m);
           if (el) el.textContent = String(getHigh(m));
         });
@@ -1226,17 +1247,458 @@ export function buildPlayableGameWebsite(
         }
       });
 
+      // ==========================================
+      // GAME 5: 3D NEON HIGHWAY RACER (Perspective 3D Projection)
+      // ==========================================
+      const Racer3DGame = {
+        zDist: 0,
+        playerX: 0,
+        speed: 140,
+        nitro: 100,
+        curvePhase: 0,
+        traffic: [],
+        rings: [],
+        sparks: [],
+        spawnT: 0,
+        invuln: 0,
+        init: function() {
+          this.zDist = 0;
+          this.playerX = 0;
+          this.speed = 145;
+          this.nitro = 100;
+          this.curvePhase = 0;
+          this.traffic = [];
+          this.rings = [];
+          this.sparks = [];
+          this.spawnT = 0;
+          this.invuln = 0;
+          for (let i = 0; i < 4; i++) {
+            this.traffic.push({ lane: [-0.65, 0, 0.65][i % 3], z: 320 + i * 240, color: i % 2 === 0 ? '#f43f5e' : '#f59e0b' });
+          }
+          for (let j = 0; j < 3; j++) {
+            this.rings.push({ lane: [-0.62, 0.62, 0][j % 3], z: 220 + j * 310 });
+          }
+        },
+        project: function(wx, wy, wz, curveOffset) {
+          const fov = 340;
+          const scale = fov / Math.max(20, wz);
+          const cx = canvas.width * 0.5 + curveOffset * (wz * 0.0022) * (wz * 0.11);
+          const horizon = canvas.height * 0.42;
+          return { x: cx + wx * scale, y: horizon + wy * scale, scale: scale };
+        },
+        update: function(dt) {
+          const s = dt / 16.67;
+          if (this.invuln > 0) this.invuln -= s;
+          const accel = keys['ArrowUp'] || keys['KeyW'];
+          const brake = keys['ArrowDown'] || keys['KeyS'];
+          const boost = keys['Space'] && this.nitro > 4;
+
+          if (boost) {
+            this.speed = Math.min(340, this.speed + 5.2 * s);
+            this.nitro = Math.max(0, this.nitro - 1.4 * s);
+          } else {
+            this.nitro = Math.min(100, this.nitro + 0.35 * s);
+            if (accel) this.speed = Math.min(250, this.speed + 2.4 * s);
+            else if (brake) this.speed = Math.max(85, this.speed - 3.6 * s);
+            else this.speed += (165 + wave * 10 - this.speed) * 0.04 * s;
+          }
+
+          if (keys['ArrowLeft'] || keys['KeyA']) this.playerX -= 0.048 * s;
+          if (keys['ArrowRight'] || keys['KeyD']) this.playerX += 0.048 * s;
+          this.playerX = Math.max(-0.92, Math.min(0.92, this.playerX));
+
+          const dz = this.speed * 0.08 * s;
+          this.zDist += dz;
+          this.curvePhase += 0.008 * s * (this.speed / 160);
+          score += Math.floor(dz * 0.25);
+          wave = 1 + Math.floor(this.zDist / 2600);
+
+          const self = this;
+          for (let i = 0; i < this.traffic.length; i++) {
+            const c = this.traffic[i];
+            c.z -= dz * 0.85;
+            if (c.z < 52 && c.z > 20 && Math.abs(c.lane - this.playerX) < 0.36 && this.invuln <= 0) {
+              AudioSys.explosion();
+              lives -= 1;
+              this.invuln = 70;
+              this.speed = 95;
+              multiplier = 1;
+              for (let p = 0; p < 18; p++) {
+                this.sparks.push({ x: canvas.width * 0.5 + this.playerX * 140, y: canvas.height * 0.82, vx: (Math.random() - 0.5) * 10, vy: -Math.random() * 8 - 2, life: 28 });
+              }
+              c.z = 950 + Math.random() * 350;
+              c.lane = [-0.65, 0, 0.65][Math.floor(Math.random() * 3)];
+              if (lives <= 0) { AudioSys.gameOver(); gameOver(); return; }
+            }
+            if (c.z < 12) {
+              c.z = 980 + Math.random() * 300;
+              c.lane = [-0.65, 0, 0.65][Math.floor(Math.random() * 3)];
+              c.color = Math.random() > 0.5 ? '#f43f5e' : '#f59e0b';
+            }
+          }
+
+          for (let j = 0; j < this.rings.length; j++) {
+            const r = this.rings[j];
+            r.z -= dz;
+            if (r.z < 58 && r.z > 20 && Math.abs(r.lane - this.playerX) < 0.42) {
+              AudioSys.pickup();
+              score += 120 * multiplier;
+              multiplier = Math.min(8, multiplier + 1);
+              self.nitro = Math.min(100, self.nitro + 22);
+              r.z = 920 + Math.random() * 240;
+              r.lane = [-0.62, 0, 0.62][Math.floor(Math.random() * 3)];
+            } else if (r.z < 10) {
+              r.z = 920 + Math.random() * 240;
+              r.lane = [-0.62, 0, 0.62][Math.floor(Math.random() * 3)];
+            }
+          }
+
+          for (let k = this.sparks.length - 1; k >= 0; k--) {
+            const sp = this.sparks[k];
+            sp.x += sp.vx; sp.y += sp.vy; sp.vy += 0.35; sp.life -= s;
+            if (sp.life <= 0) this.sparks.splice(k, 1);
+          }
+        },
+        draw: function() {
+          const w = canvas.width, h = canvas.height;
+          const horizon = h * 0.42;
+          const curve = Math.sin(this.curvePhase) * 2.2;
+
+          // Synthwave sky gradient
+          const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+          sky.addColorStop(0, '#070319');
+          sky.addColorStop(0.55, '#1e1040');
+          sky.addColorStop(1, '#7c2d72');
+          ctx.fillStyle = sky;
+          ctx.fillRect(0, 0, w, horizon);
+
+          // Glowing retro sun
+          const sunX = w * 0.5 - curve * 14, sunY = horizon - 46;
+          const sunGrad = ctx.createLinearGradient(0, sunY - 62, 0, sunY + 58);
+          sunGrad.addColorStop(0, '#fde047');
+          sunGrad.addColorStop(0.55, '#fb7185');
+          sunGrad.addColorStop(1, '#c026d3');
+          ctx.fillStyle = sunGrad;
+          ctx.beginPath(); ctx.arc(sunX, sunY, 58, 0, Math.PI * 2); ctx.fill();
+
+          // Horizon mountains
+          ctx.fillStyle = '#110a29';
+          ctx.beginPath();
+          ctx.moveTo(0, horizon);
+          const pts = [0, 90, 175, 280, 390, 485, 595, 700, 800];
+          const alts = [0, -34, -18, -46, -16, -52, -26, -40, 0];
+          for (let i = 0; i < pts.length; i++) ctx.lineTo(pts[i], horizon + alts[i]);
+          ctx.lineTo(w, horizon); ctx.closePath(); ctx.fill();
+
+          // Ground grid base
+          ctx.fillStyle = '#09071a';
+          ctx.fillRect(0, horizon, w, h - horizon);
+
+          // Perspective road strips
+          const slices = 42;
+          for (let i = slices; i >= 1; i--) {
+            const zNear = 28 + (i - 1) * 24;
+            const zFar = 28 + i * 24;
+            const p1 = this.project(-140, 110, zNear, curve);
+            const p2 = this.project(140, 110, zNear, curve);
+            const p3 = this.project(140, 110, zFar, curve);
+            const p4 = this.project(-140, 110, zFar, curve);
+            const stripe = Math.floor((zNear + this.zDist) / 48) % 2 === 0;
+
+            ctx.fillStyle = stripe ? '#14172b' : '#1b203a';
+            ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y); ctx.closePath(); ctx.fill();
+
+            // Neon shoulder edges
+            ctx.strokeStyle = stripe ? '#06b6d4' : '#f43f5e';
+            ctx.lineWidth = Math.max(1.2, p1.scale * 2.4);
+            ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p4.x, p4.y); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.stroke();
+
+            // Dashed center lane guides
+            if (stripe) {
+              const l1 = this.project(-46, 110, zNear, curve), l2 = this.project(-46, 110, zFar, curve);
+              const r1 = this.project(46, 110, zNear, curve), r2 = this.project(46, 110, zFar, curve);
+              ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+              ctx.lineWidth = Math.max(1, p1.scale * 1.4);
+              ctx.beginPath(); ctx.moveTo(l1.x, l1.y); ctx.lineTo(l2.x, l2.y); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(r1.x, r1.y); ctx.lineTo(r2.x, r2.y); ctx.stroke();
+            }
+
+            // Roadside glowing pylons
+            if (i % 5 === 0) {
+              const pxL = this.project(-180, 110, zNear, curve);
+              const pxR = this.project(180, 110, zNear, curve);
+              const ph = Math.max(4, pxL.scale * 62);
+              ctx.fillStyle = stripe ? '#38bdf8' : '#e879f9';
+              ctx.fillRect(pxL.x - 2, pxL.y - ph, Math.max(2, pxL.scale * 6), ph);
+              ctx.fillRect(pxR.x - 2, pxR.y - ph, Math.max(2, pxR.scale * 6), ph);
+            }
+          }
+
+          // Collectibles (3D Energy Rings)
+          for (let j = 0; j < this.rings.length; j++) {
+            const r = this.rings[j];
+            const rp = this.project(r.lane * 115, 76, r.z, curve);
+            const rad = Math.max(4, rp.scale * 24);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = Math.max(2, rp.scale * 6);
+            ctx.beginPath(); ctx.arc(rp.x, rp.y, rad, 0, Math.PI * 2); ctx.stroke();
+          }
+
+          // Traffic vehicles (depth-sorted extruded 3D boxes)
+          const sorted = this.traffic.slice().sort(function(a, b) { return b.z - a.z; });
+          for (let c = 0; c < sorted.length; c++) {
+            const car = sorted[c];
+            const cp = this.project(car.lane * 115, 108, car.z, curve);
+            const cw = Math.max(10, cp.scale * 62);
+            const ch = Math.max(6, cp.scale * 34);
+            ctx.fillStyle = car.color;
+            ctx.fillRect(cp.x - cw / 2, cp.y - ch, cw, ch);
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(cp.x - cw * 0.34, cp.y - ch * 1.38, cw * 0.68, ch * 0.44);
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(cp.x - cw * 0.4, cp.y - ch * 0.45, cw * 0.16, ch * 0.22);
+            ctx.fillRect(cp.x + cw * 0.24, cp.y - ch * 0.45, cw * 0.16, ch * 0.22);
+          }
+
+          // Player futuristic hover-car
+          if (this.invuln <= 0 || Math.floor(this.invuln / 5) % 2 === 0) {
+            const px = w * 0.5 + this.playerX * 220;
+            const py = h * 0.88;
+            ctx.fillStyle = 'rgba(0,0,0,0.45)';
+            ctx.beginPath(); ctx.ellipse(px, py + 16, 46, 12, 0, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = '#0ea5e9';
+            ctx.beginPath();
+            ctx.moveTo(px - 44, py + 10);
+            ctx.lineTo(px - 32, py - 18);
+            ctx.lineTo(px + 32, py - 18);
+            ctx.lineTo(px + 44, py + 10);
+            ctx.closePath(); ctx.fill();
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(px - 22, py - 28, 44, 14);
+            // Twin neon thrusters
+            const flame = keys['Space'] && this.nitro > 4 ? 18 : 8;
+            ctx.fillStyle = keys['Space'] && this.nitro > 4 ? '#fde047' : '#f43f5e';
+            ctx.fillRect(px - 26, py + 8, 12, flame);
+            ctx.fillRect(px + 14, py + 8, 12, flame);
+          }
+
+          // Crash sparks
+          for (let k = 0; k < this.sparks.length; k++) {
+            const sp = this.sparks[k];
+            ctx.fillStyle = '#fde047';
+            ctx.fillRect(sp.x, sp.y, 4, 4);
+          }
+
+          // Speed & Nitro HUD
+          ctx.fillStyle = 'rgba(9,13,22,0.75)';
+          ctx.fillRect(16, 14, 180, 44);
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 18px monospace';
+          ctx.fillText(Math.round(this.speed) + ' KM/H', 28, 34);
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(28, 42, 150, 8);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(28, 42, 1.5 * this.nitro, 8);
+        }
+      };
+
+      // ==========================================
+      // GAME 6: 3D FIRST-PERSON RAYCAST MAZE ESCAPE
+      // ==========================================
+      const Maze3DGame = {
+        map: [
+          [1,1,1,1,1,1,1,1,1,1],
+          [1,0,0,0,1,0,0,0,0,1],
+          [1,0,1,0,1,0,1,1,0,1],
+          [1,0,1,0,0,0,0,1,0,1],
+          [1,0,1,1,1,1,0,1,0,1],
+          [1,0,0,0,0,1,0,0,0,1],
+          [1,1,1,0,1,1,1,1,0,1],
+          [1,0,0,0,0,0,0,0,0,1],
+          [1,0,1,1,0,1,0,1,2,1],
+          [1,1,1,1,1,1,1,1,1,1]
+        ],
+        px: 1.5, py: 1.5, angle: 0,
+        orbs: [],
+        init: function() {
+          this.px = 1.5;
+          this.py = 1.5;
+          this.angle = 0.0;
+          this.orbs = [
+            { x: 3.5, y: 1.5, got: false },
+            { x: 5.5, y: 3.5, got: false },
+            { x: 7.5, y: 1.5, got: false },
+            { x: 2.5, y: 7.5, got: false },
+            { x: 6.5, y: 7.5, got: false }
+          ];
+        },
+        isWall: function(x, y) {
+          const mx = Math.floor(x), my = Math.floor(y);
+          if (my < 0 || my >= this.map.length || mx < 0 || mx >= this.map[0].length) return 1;
+          return this.map[my][mx];
+        },
+        update: function(dt) {
+          const s = dt / 16.67;
+          const rotSpeed = 0.048 * s;
+          const moveSpeed = 0.065 * s;
+          if (keys['ArrowLeft'] || keys['KeyA']) this.angle -= rotSpeed;
+          if (keys['ArrowRight'] || keys['KeyD']) this.angle += rotSpeed;
+          let dir = 0;
+          if (keys['ArrowUp'] || keys['KeyW']) dir = 1;
+          if (keys['ArrowDown'] || keys['KeyS']) dir = -1;
+          if (dir !== 0) {
+            const nx = this.px + Math.cos(this.angle) * moveSpeed * dir;
+            const ny = this.py + Math.sin(this.angle) * moveSpeed * dir;
+            if (this.isWall(nx, this.py) !== 1) this.px = nx;
+            if (this.isWall(this.px, ny) !== 1) this.py = ny;
+          }
+
+          for (let i = 0; i < this.orbs.length; i++) {
+            const o = this.orbs[i];
+            if (!o.got && Math.hypot(o.x - this.px, o.y - this.py) < 0.45) {
+              o.got = true;
+              AudioSys.pickup();
+              score += 250;
+              multiplier = Math.min(5, multiplier + 1);
+            }
+          }
+
+          if (this.isWall(this.px, this.py) === 2) {
+            AudioSys.pickup();
+            score += 1000;
+            wave += 1;
+            this.init();
+          }
+        },
+        draw: function() {
+          const w = canvas.width, h = canvas.height;
+          // Ceiling & floor gradients
+          const ceil = ctx.createLinearGradient(0, 0, 0, h * 0.5);
+          ceil.addColorStop(0, '#090d16');
+          ceil.addColorStop(1, '#1e293b');
+          ctx.fillStyle = ceil;
+          ctx.fillRect(0, 0, w, h * 0.5);
+
+          const floor = ctx.createLinearGradient(0, h * 0.5, 0, h);
+          floor.addColorStop(0, '#0f172a');
+          floor.addColorStop(1, '#020617');
+          ctx.fillStyle = floor;
+          ctx.fillRect(0, h * 0.5, w, h * 0.5);
+
+          const fov = Math.PI / 3;
+          const rays = 160;
+          const sliceW = w / rays;
+          const depthBuf = [];
+
+          for (let r = 0; r < rays; r++) {
+            const rayAngle = this.angle - fov * 0.5 + (r / rays) * fov;
+            const dx = Math.cos(rayAngle), dy = Math.sin(rayAngle);
+            let dist = 0, hit = 0, side = 0;
+            while (dist < 14 && hit === 0) {
+              dist += 0.04;
+              const rx = this.px + dx * dist;
+              const ry = this.py + dy * dist;
+              const cell = this.isWall(rx, ry);
+              if (cell > 0) {
+                hit = cell;
+                const fx = rx - Math.floor(rx), fy = ry - Math.floor(ry);
+                side = Math.min(fx, 1 - fx) < Math.min(fy, 1 - fy) ? 0 : 1;
+              }
+            }
+            const corr = Math.max(0.15, dist * Math.cos(rayAngle - this.angle));
+            depthBuf[r] = corr;
+            const wallH = Math.min(h * 1.4, (h * 0.85) / corr);
+            const shade = Math.max(0.18, 1 - corr / 11);
+            if (hit === 2) {
+              ctx.fillStyle = 'rgba(16, 185, 129, ' + shade.toFixed(2) + ')';
+            } else if (side === 0) {
+              ctx.fillStyle = 'rgba(56, 189, 248, ' + (shade * 0.92).toFixed(2) + ')';
+            } else {
+              ctx.fillStyle = 'rgba(14, 116, 144, ' + (shade * 0.72).toFixed(2) + ')';
+            }
+            ctx.fillRect(r * sliceW, (h - wallH) * 0.5, sliceW + 1, wallH);
+          }
+
+          // Render collectible orbs in 3D perspective
+          for (let i = 0; i < this.orbs.length; i++) {
+            const o = this.orbs[i];
+            if (o.got) continue;
+            const vx = o.x - this.px, vy = o.y - this.py;
+            const dist = Math.hypot(vx, vy);
+            let ang = Math.atan2(vy, vx) - this.angle;
+            while (ang > Math.PI) ang -= Math.PI * 2;
+            while (ang < -Math.PI) ang += Math.PI * 2;
+            if (Math.abs(ang) < fov * 0.6 && dist > 0.25) {
+              const sx = (0.5 + ang / fov) * w;
+              const col = Math.floor((sx / w) * rays);
+              if (col >= 0 && col < rays && dist < depthBuf[col]) {
+                const rad = Math.min(36, Math.max(5, 110 / dist));
+                ctx.fillStyle = '#fde047';
+                ctx.beginPath(); ctx.arc(sx, h * 0.5, rad, 0, Math.PI * 2); ctx.fill();
+              }
+            }
+          }
+
+          // Crisp 2D Radar Minimap (top-left)
+          const ms = 11, ox = 16, oy = 14;
+          ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
+          ctx.fillRect(ox - 4, oy - 4, this.map[0].length * ms + 8, this.map.length * ms + 8);
+          for (let my = 0; my < this.map.length; my++) {
+            for (let mx = 0; mx < this.map[my].length; mx++) {
+              const cell = this.map[my][mx];
+              if (cell === 1) ctx.fillStyle = '#334155';
+              else if (cell === 2) ctx.fillStyle = '#10b981';
+              else ctx.fillStyle = '#0f172a';
+              ctx.fillRect(ox + mx * ms, oy + my * ms, ms - 1, ms - 1);
+            }
+          }
+          for (let i = 0; i < this.orbs.length; i++) {
+            if (!this.orbs[i].got) {
+              ctx.fillStyle = '#fde047';
+              ctx.fillRect(ox + this.orbs[i].x * ms - 2, oy + this.orbs[i].y * ms - 2, 4, 4);
+            }
+          }
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath(); ctx.arc(ox + this.px * ms, oy + this.py * ms, 3, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#38bdf8';
+          ctx.beginPath(); ctx.moveTo(ox + this.px * ms, oy + this.py * ms);
+          ctx.lineTo(ox + (this.px + Math.cos(this.angle) * 1.1) * ms, oy + (this.py + Math.sin(this.angle) * 1.1) * ms);
+          ctx.stroke();
+
+          // Objective hint
+          const left = this.orbs.filter(function(o) { return !o.got; }).length;
+          ctx.fillStyle = 'rgba(2,6,23,0.72)';
+          ctx.fillRect(w - 196, 14, 180, 32);
+          ctx.fillStyle = '#fde047';
+          ctx.font = 'bold 13px monospace';
+          ctx.fillText('ORBS LEFT: ' + left + ' · EXIT GREEN', w - 186, 34);
+        }
+      };
+
       function initMode(mode) {
         score = 0;
         multiplier = 1;
         lives = 3;
         wave = 1;
-        if (mode === 'space') SpaceGame.init();
+        if (mode === 'racer3d') Racer3DGame.init();
+        else if (mode === 'maze3d') Maze3DGame.init();
+        else if (mode === 'space') SpaceGame.init();
         else if (mode === 'snake') SnakeGame.init();
         else if (mode === 'breaker') BreakerGame.init();
         else if (mode === 'math') MathGame.init();
+        drawCurrentMode();
         updateHUD();
         updateRecordsUI();
+      }
+
+      function drawCurrentMode() {
+        if (currentMode === 'racer3d') Racer3DGame.draw();
+        else if (currentMode === 'maze3d') Maze3DGame.draw();
+        else if (currentMode === 'space') SpaceGame.draw();
+        else if (currentMode === 'snake') SnakeGame.draw();
+        else if (currentMode === 'breaker') BreakerGame.draw();
+        else if (currentMode === 'math') MathGame.draw();
       }
 
       function startGame() {
@@ -1282,24 +1744,23 @@ export function buildPlayableGameWebsite(
         lastTime = now;
 
         if (state === 'playing') {
-          if (currentMode === 'space') { SpaceGame.update(dt); SpaceGame.draw(); }
-          else if (currentMode === 'snake') { SnakeGame.update(dt); SnakeGame.draw(); }
-          else if (currentMode === 'breaker') { BreakerGame.update(dt); BreakerGame.draw(); }
-          else if (currentMode === 'math') { MathGame.update(dt); MathGame.draw(); }
+          if (currentMode === 'racer3d') Racer3DGame.update(dt);
+          else if (currentMode === 'maze3d') Maze3DGame.update(dt);
+          else if (currentMode === 'space') SpaceGame.update(dt);
+          else if (currentMode === 'snake') SnakeGame.update(dt);
+          else if (currentMode === 'breaker') BreakerGame.update(dt);
+          else if (currentMode === 'math') MathGame.update(dt);
+          drawCurrentMode();
           updateHUD();
         } else if (state === 'menu' || state === 'gameover') {
-          if (currentMode === 'space') SpaceGame.draw();
-          else if (currentMode === 'snake') SnakeGame.draw();
-          else if (currentMode === 'breaker') BreakerGame.draw();
-          else if (currentMode === 'math') MathGame.draw();
+          drawCurrentMode();
         }
 
         animId = requestAnimationFrame(loop);
       }
 
-      // Initial draw
+      // Initial draw respects the requested 2D or 3D mode immediately
       initMode(currentMode);
-      SpaceGame.draw();
     })();
   </script>
 </body>

@@ -1,4 +1,5 @@
 import { formatHtmlDocument } from './codeFormatter.ts';
+import { buildCodingEducationWebsite } from './codingWebsiteBuilder.ts';
 import { buildPlayableGameWebsite } from './gameWebsiteBuilder.ts';
 import {
   buildPortfolioWebsite,
@@ -11,6 +12,7 @@ export type WebsiteDomainId =
   | 'automotive'
   | 'healthcare'
   | 'education'
+  | 'coding_education'
   | 'finance'
   | 'ecommerce'
   | 'culinary'
@@ -592,11 +594,55 @@ const DOMAIN_DEFINITIONS: Record<Exclude<WebsiteDomainId, 'custom_domain' | 'mat
       monoFont: '"IBM Plex Mono", Menlo, monospace',
     },
   },
+  coding_education: {
+    id: 'coding_education',
+    label: 'Coding & Programming Education',
+    keywords:
+      /\b(coding|code|programming|programmer|learn to code|computer science|python|javascript|typescript|html|css|java|c\+\+|cpp|rust|golang|sql|algorithms?|data structures?|dsa|web development|software development|debugging|git|कोडिंग|प्रोग्रामिंग)\b/i,
+    defaultPurpose: 'educational_platform',
+    defaultAudience: 'Students, beginners, and aspiring developers learning coding fundamentals and languages',
+    defaultTheme: 'dark',
+    coreConcepts: [
+      'variables',
+      'loops',
+      'functions',
+      'python',
+      'javascript',
+      'algorithms',
+      'data structures',
+      'sql',
+      'languages',
+      'debugging',
+    ],
+    irrelevantDriftTerms: [
+      'patient intake',
+      'clinical triage',
+      'black hole',
+      'autonomous vehicle powertrain',
+      'table reservation',
+    ],
+    identity: {
+      themeMode: 'dark',
+      bg: '#0a0f1c',
+      surface: '#111827',
+      surfaceAlt: '#1e293b',
+      border: '#273549',
+      textMain: '#f8fafc',
+      textMuted: '#94a3b8',
+      accent: '#38bdf8',
+      accentHover: '#0ea5e9',
+      accentSoft: 'rgba(56, 189, 248, 0.14)',
+      accentContrast: '#0a0f1c',
+      displayFont: '"Plus Jakarta Sans", "Inter", system-ui, sans-serif',
+      bodyFont: '"DM Sans", "Segoe UI", sans-serif',
+      monoFont: '"JetBrains Mono", Menlo, monospace',
+    },
+  },
   interactive_game: {
     id: 'interactive_game',
-    label: 'Interactive 2D Canvas & Arcade Game',
+    label: 'Interactive 2D & 3D Web Game',
     keywords:
-      /\b(game|arcade|shooter|space game|snake|brick breaker|breakout|arkanoid|pong|runner|platformer|puzzle game|canvas game|html5 game|2d game|games|गेम|खेल)\b/i,
+      /\b(game|3d game|3d racer|3d car|3d driving|3d maze|3d runner|3d shooter|3d tunnel|first person|fps|raycast|voxel|3d|arcade|shooter|space game|snake|brick breaker|breakout|arkanoid|pong|runner|platformer|puzzle game|canvas game|html5 game|2d game|games|गेम|खेल)\b/i,
     defaultPurpose: 'playable_canvas_game',
     defaultAudience: 'Gamers, players, and interactive web enthusiasts seeking immediate playable gameplay',
     defaultTheme: 'dark',
@@ -717,7 +763,7 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
 
   const clean = strippedDirectives
     .replace(
-      /\b(create|build|make|design|generate|code|write|craft|develop|launch|responsive|modern|professional|interactive|dark|light|mode|theme|website|web page|webpage|landing page|homepage|site|platform|portal|storefront|app|banao|a|an|the|for|me|with)\b/gi,
+      /\b(create|build|make|design|generate|code|write|craft|develop|launch|responsive|modern|professional|interactive|dark|light|mode|theme|website|web page|webpage|landing page|homepage|site|platform|portal|storefront|app|banao|a|an|the|for|me|with|on|about|regarding)\b/gi,
       ' ',
     )
     .replace(/(?:एक|मेरी|वेबसाइट|बनाओ|बनाइए|के लिए)/g, ' ')
@@ -781,7 +827,7 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
   const isMathGame = /\b(math|algebra|equation|arithmetic|class 7)\b/i.test(q) && /\b(game|quiz|challenge)\b/i.test(q);
   const isGameRequest =
     isMathGame ||
-    (/\b(game|arcade|shooter|space game|snake|brick breaker|breakout|arkanoid|pong|runner|platformer|puzzle game|canvas game|html5 game|2d game|games|गेम|खेल)\b/i.test(q) &&
+    (/\b(game|3d game|3d racer|3d car|3d driving|3d maze|3d runner|3d shooter|3d tunnel|first person|fps|raycast|voxel|arcade|shooter|space game|snake|brick breaker|breakout|arkanoid|pong|runner|platformer|puzzle game|canvas game|html5 game|2d game|games|गेम|खेल)\b/i.test(q) &&
       /(?:\b(?:create|build|make|design|generate|code|write|develop|craft|play|launch|banao|banaye)\b|बनाओ|बनाइए|बनाना|खेल|गेम)/i.test(q));
 
   // Score all known domains independently so multi-domain requests (e.g. "astronomy telescope store") are honored
@@ -793,11 +839,17 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
       if (def.id === 'interactive_game' && isGameRequest) {
         bonus += 8;
       }
+      if (def.id === 'coding_education') {
+        const isPortfolioOrResume = /\b(portfolio|resume|cv|hire me|freelancer|developer portfolio|saas)\b/i.test(q);
+        if (!isPortfolioOrResume && /\b(coding|code|programming|python|javascript|typescript|computer science|algorithms?|data structures?|learn)\b/i.test(q)) {
+          bonus += 7;
+        }
+      }
       if (def.id === 'portfolio' && /\b(portfolio|personal website|developer portfolio|resume website|cv website)\b/i.test(q)) {
-        bonus += 6;
+        bonus += 8;
       }
       if (def.id === 'saas' && /\b(saas|startup|landing page|developer tool|devtools|api platform)\b/i.test(q)) {
-        bonus += 5;
+        bonus += 6;
       }
       if (def.id === 'fitness' && /\b(fitness|gym|workout|crossfit|training|bodybuilding)\b/i.test(q)) {
         bonus += 5;
@@ -808,8 +860,8 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
       if (def.id === 'education' && /\b(online learning|learning platform|courses?|lessons?|lms)\b/i.test(q)) {
         bonus += 3;
       }
-      if (def.id === 'healthcare' && /\b(healthcare|medical|clinic|hospital|patient)\b/i.test(q)) {
-        bonus += 3;
+      if (def.id === 'healthcare' && /\b(healthcare|health care|medical|clinic|hospital|patient|mental health|dental|cardiology|diabetes|pediatrics)\b/i.test(q)) {
+        bonus += 5;
       }
       if (def.id === 'automotive' && /\b(autonomous vehicle|self-driving|automotive|lidar|adas)\b/i.test(q)) {
         bonus += 4;
@@ -985,6 +1037,13 @@ function getDomainNavLinks(domainId: WebsiteDomainId): { label: string; href: st
         { label: 'Curriculum', href: '#modules' },
         { label: 'Skill Check', href: '#assessment' },
         { label: 'Enroll', href: '#contact' },
+      ];
+    case 'coding_education':
+      return [
+        { label: 'Coding Basics', href: '#basics' },
+        { label: 'Languages', href: '#languages' },
+        { label: 'Code Lab', href: '#playground' },
+        { label: 'Quiz', href: '#quiz' },
       ];
     case 'ecommerce':
       return [
@@ -1561,11 +1620,13 @@ export function retrieveDomainKnowledgeAndArchitecture(
           ? 'Book Appointment'
           : intent.domainId === 'education'
             ? 'Start Learning'
-            : intent.domainId === 'astronomy'
-              ? 'Explore Cosmos'
-              : intent.domainId === 'automotive'
-                ? 'Inspect Autonomy Stack'
-                : 'Explore Details',
+            : intent.domainId === 'coding_education'
+              ? 'Try Code Lab'
+              : intent.domainId === 'astronomy'
+                ? 'Explore Cosmos'
+                : intent.domainId === 'automotive'
+                  ? 'Inspect Autonomy Stack'
+                  : 'Explore Details',
     primaryCtaHref: navigation[0]?.href || '#explorer',
   };
 }
@@ -1842,10 +1903,13 @@ function renderDomainWebsiteHtml(
     return buildAutomotiveWebsite(title, navHtml, v, plan);
   }
   if (intent.domainId === 'healthcare') {
-    return buildHealthcareWebsite(title, navHtml, v, plan);
+    return buildHealthcareWebsite(title, navHtml, v, plan, intent.rawPrompt);
   }
   if (intent.domainId === 'education') {
     return buildEducationWebsite(title, navHtml, v, plan);
+  }
+  if (intent.domainId === 'coding_education') {
+    return buildCodingEducationWebsite(title, navHtml, v, plan, intent, sharedBaseStyles(v));
   }
   if (intent.domainId === 'ecommerce') {
     return buildEcommerceWebsite(title, navHtml, v, plan, intent.rawPrompt);
@@ -2450,7 +2514,44 @@ function buildHealthcareWebsite(
   navHtml: string,
   v: DomainVisualIdentity,
   plan: WebsiteArchitecturePlan,
+  rawPrompt = '',
 ): string {
+  const q = rawPrompt.toLowerCase();
+  const isMental = /\b(mental|therapy|anxiety|stress|depression|counseling|mindfulness)\b/i.test(q);
+  const isDental = /\b(dental|dentist|teeth|orthodont|smile)\b/i.test(q);
+  const isPediatric = /\b(pediatric|child|kids|baby|maternity)\b/i.test(q);
+  const isCardiac = /\b(cardio|heart|blood pressure|vascular)\b/i.test(q);
+
+  const kicker = isMental
+    ? 'Confidential Mental Health & Therapy Support'
+    : isDental
+      ? 'Preventive & Restorative Dental Care'
+      : isPediatric
+        ? 'Pediatrics & Family Child Health'
+        : isCardiac
+          ? 'Cardiology & Heart Health Center'
+          : 'Trusted Patient Education & Care Navigation';
+
+  const heroHeading = isMental
+    ? 'Evidence-Based Therapy, Stress Support, and Guided Emotional Wellness'
+    : isDental
+      ? 'Gentle Preventive Dentistry, Clear Aligners, and Emergency Tooth Care'
+      : isPediatric
+        ? 'Compassionate Pediatric Checkups, Growth Milestones & Vaccinations'
+        : isCardiac
+          ? 'Heart Diagnostics, Blood Pressure Management & Preventive Cardiology'
+          : 'Clear Medical Guidance, Clinical Specialties, and Accessible Appointments';
+
+  const heroLead = isMental
+    ? 'Connect with licensed therapists, track daily mood and sleep habits, review calming strategies, and schedule private telehealth sessions.'
+    : isDental
+      ? 'Explore routine cleanings, root canal & whitening options, pediatric dental tips, and book your next chairside visit online.'
+      : isPediatric
+        ? 'Follow immunization schedules, newborn care checklists, school physical guidelines, and connect with board-certified pediatricians.'
+        : isCardiac
+          ? 'Learn heart-healthy nutrition, inspect ECG & lipid screening guides, spot urgent warning signs early, and request a cardiology visit.'
+          : 'Find evidence-based preventive care resources, check common symptom red flags, calculate wellness baselines, or request an in-clinic or telehealth consultation.';
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2466,6 +2567,14 @@ function buildHealthcareWebsite(
       font-size: 0.9rem;
       color: ${v.textMain};
     }
+    .bmi-result {
+      margin-top: 0.75rem;
+      padding: 0.75rem 0.95rem;
+      border-radius: 0.6rem;
+      background: ${v.surfaceAlt};
+      border-left: 3px solid ${v.accent};
+      font-size: 0.9rem;
+    }
   </style>
 </head>
 <body>
@@ -2478,18 +2587,18 @@ function buildHealthcareWebsite(
   <main>
     <section id="hero" class="hero-grid">
       <div class="hero-copy">
-        <div class="kicker">Trusted Patient Education &amp; Care Navigation</div>
-        <h1>Clear Medical Guidance, Clinical Specialties, and Accessible Appointments</h1>
-        <p>Find evidence-based preventive care resources, filter medical departments, prepare for laboratory screenings, or request an in-clinic or telehealth consultation.</p>
+        <div class="kicker">${kicker}</div>
+        <h1>${heroHeading}</h1>
+        <p>${heroLead}</p>
         <div class="hero-actions">
           <a href="#explorer" class="btn-primary">Browse Specialties</a>
-          <a href="#modules" class="btn-secondary">Patient Visit Guide</a>
+          <a href="#wellness-check" class="btn-secondary">Health Calculator</a>
         </div>
       </div>
       <div class="panel">
         <div class="clinic-banner">
           <strong>24/7 Urgent Nurse Advice Line</strong>
-          <p style="margin-top:0.35rem;color:${v.textMuted};">For life-threatening medical emergencies, call your local emergency dispatch immediately. Non-urgent appointments are confirmed within 2 hours.</p>
+          <p style="margin-top:0.35rem;color:${v.textMuted};">For chest pain, trouble breathing, stroke symptoms, or severe bleeding, call your local emergency dispatch immediately. Non-urgent visits confirm within 2 hours.</p>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-top:1rem;">
           <div style="background:${v.surfaceAlt};padding:0.85rem;border-radius:0.5rem;">
@@ -2518,10 +2627,23 @@ function buildHealthcareWebsite(
       <div class="card-grid" id="dept-grid"></div>
     </section>
 
+    <section id="wellness-check" class="panel">
+      <div class="section-head">
+        <h2>Quick BMI &amp; Preventive Wellness Self-Check</h2>
+        <p>Educational baseline check (not a medical diagnosis). Discuss results with your physician.</p>
+      </div>
+      <form id="bmi-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.75rem;align-items:end;">
+        <div><label style="display:block;font-size:0.78rem;color:${v.textMuted};margin-bottom:0.25rem;">Height (cm)</label><input id="bmi-height" type="number" min="80" max="250" value="170" required style="width:100%;" /></div>
+        <div><label style="display:block;font-size:0.78rem;color:${v.textMuted};margin-bottom:0.25rem;">Weight (kg)</label><input id="bmi-weight" type="number" min="20" max="300" step="0.1" value="68" required style="width:100%;" /></div>
+        <button type="submit" class="btn-primary">Calculate Baseline</button>
+      </form>
+      <div id="bmi-output" class="bmi-result">Enter your height and weight above to check your BMI category and suggested preventive next step.</div>
+    </section>
+
     <section id="modules">
       <div class="section-head">
-        <h2>Patient Preparation &amp; Wellness Guides</h2>
-        <p>Actionable clinical steps to make your appointment smooth and transparent.</p>
+        <h2>Patient Preparation &amp; Symptom Red Flags</h2>
+        <p>Practical clinical steps to make your appointment smooth and know when to seek urgent care.</p>
       </div>
       <div class="card-grid">
         <article class="panel">
@@ -2530,11 +2652,11 @@ function buildHealthcareWebsite(
         </article>
         <article class="panel">
           <h3>Preventive Screening Schedule</h3>
-          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Annual blood pressure checks, lipid panels, immunization boosters, and age-tailored metabolic screenings reviewed yearly.</p>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Annual blood pressure checks, lipid panels, HbA1c diabetes checks, immunization boosters, and age-tailored screenings reviewed yearly.</p>
         </article>
         <article class="panel">
-          <h3>Telehealth Visit Readiness</h3>
-          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Choose a quiet well-lit room, check your home thermometer or blood pressure cuff readings beforehand, and join 5 minutes early.</p>
+          <h3>When to Seek Immediate Care</h3>
+          <p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.92rem;">Sudden chest pressure, shortness of breath, facial drooping, slurred speech, confusion, or high persistent fever require urgent medical evaluation.</p>
         </article>
       </div>
     </section>
@@ -2550,6 +2672,8 @@ function buildHealthcareWebsite(
           <option value="Family Medicine">Family Medicine</option>
           <option value="Cardiology">Cardiology</option>
           <option value="Pediatrics">Pediatrics</option>
+          <option value="Mental Health & Therapy">Mental Health &amp; Therapy</option>
+          <option value="Dental Care">Dental Care</option>
           <option value="Diagnostics & Lab">Diagnostics &amp; Lab</option>
         </select>
         <input id="visit-date" type="date" required />
@@ -2566,6 +2690,8 @@ function buildHealthcareWebsite(
       { cat: 'primary', name: 'Family & Preventive Medicine', summary: 'Annual wellness exams, chronic hypertension/diabetes management, immunizations, and referrals.' },
       { cat: 'specialty', name: 'Cardiology & Vascular Health', summary: 'ECG evaluation, echocardiography, lipid optimization, and cardiac rehabilitation counseling.' },
       { cat: 'primary', name: 'Pediatrics & Adolescent Care', summary: 'Developmental milestones, school physicals, nutrition guidance, and childhood vaccination clinics.' },
+      { cat: 'specialty', name: 'Mental Health & Behavioral Care', summary: 'Evidence-based therapy, anxiety/stress management, sleep hygiene, and confidential telehealth visits.' },
+      { cat: 'specialty', name: 'Preventive & Restorative Dental', summary: 'Cleanings, enamel protection, gum health assessments, and urgent dental pain consultations.' },
       { cat: 'diagnostics', name: 'Radiology & Pathology Lab', summary: 'Fasting metabolic panels, ultrasound imaging, complete blood counts, and rapid portal turnaround.' }
     ];
     const grid = document.getElementById('dept-grid');
@@ -2583,6 +2709,20 @@ function buildHealthcareWebsite(
       });
     });
     renderDepts('all');
+
+    document.getElementById('bmi-form').addEventListener('submit', function(e) {
+      e.preventDefault();
+      const hCm = parseFloat(document.getElementById('bmi-height').value);
+      const wKg = parseFloat(document.getElementById('bmi-weight').value);
+      if (!hCm || !wKg) return;
+      const hM = hCm / 100;
+      const bmi = wKg / (hM * hM);
+      let cat = 'Healthy Range', tip = 'Maintain balanced nutrition, 150 min/week movement, and annual preventive checkups.';
+      if (bmi < 18.5) { cat = 'Underweight Range'; tip = 'Consider a nutrition consultation to evaluate calorie density and micronutrient balance.'; }
+      else if (bmi >= 25 && bmi < 30) { cat = 'Overweight Range'; tip = 'Track daily steps, fiber intake, and discuss blood pressure and lipid checks at your next visit.'; }
+      else if (bmi >= 30) { cat = 'Elevated Range'; tip = 'Schedule a primary care wellness review to build a sustainable, personalized health plan.'; }
+      document.getElementById('bmi-output').innerHTML = '<strong>BMI ' + bmi.toFixed(1) + ' — ' + cat + '</strong><br><span style="color:${v.textMuted};">' + tip + '</span>';
+    });
 
     document.getElementById('appt-form').addEventListener('submit', function(e) {
       e.preventDefault();
@@ -3711,7 +3851,10 @@ function buildWebsiteSummaryReply(
   report: DomainConsistencyReport,
 ): string {
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
-    return `I built a fully playable interactive HTML5 game for **${intent.siteTitle}** (${intent.domainLabel}) with a 60 FPS canvas loop, procedural audio synthesis, score tracking, and keyboard/touch controls—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the live preview pane. Have fun playing!`;
+    const is3d = /\b(3d|first person|fps|raycast|voxel)\b/i.test(intent.rawPrompt);
+    return is3d
+      ? `I built a playable browser **3D Web Game** for **${intent.siteTitle}** (${intent.domainLabel}) using a real-time perspective 3D engine (zero external downloads)—complete with a **3D Neon Highway Racer**, **3D First-Person Raycast Maze Escape** with live minimap, plus 2D arcade classics, procedural audio, and keyboard/touch controls. Note: browser games built in a single HTML file are lightweight indie/arcade 3D (not AAA open-world engines like GTA V), so it launches instantly in the preview pane!`
+      : `I built a fully playable interactive HTML5 game for **${intent.siteTitle}** (${intent.domainLabel}) with a 60 FPS canvas loop (including both 2D arcade games and playable 3D modes), procedural audio synthesis, score tracking, and keyboard/touch controls—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the live preview pane. Have fun playing!`;
   }
   const features = intent.requestedFeatures
     .slice(0, 3)

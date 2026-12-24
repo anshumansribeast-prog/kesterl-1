@@ -395,3 +395,50 @@ test('TEST 14: Validator accepts clean responsive AI HTML without requiring lite
   const check = validateDomainConsistency(candidate, intent, reqs);
   assert.equal(check.report.passed, true, JSON.stringify(check.report));
 });
+
+test('TEST 15: Coding website builds coding basics, language explorer, code simulator, and quiz without portfolio drift', () => {
+  const res = runUniversalWebsitePipeline({
+    prompt: 'Make a website on coding and programming languages',
+  });
+  assert.equal(res.intent.domainId, 'coding_education');
+  assert.equal(res.consistencyReport.passed, true);
+  assert.match(res.html, /6 Core Basics of Coding/i);
+  assert.match(res.html, /Python/i);
+  assert.match(res.html, /JavaScript \/ TypeScript/i);
+  assert.match(res.html, /Rust/i);
+  assert.match(res.html, /Interactive Code Output Simulator/i);
+  assert.doesNotMatch(res.html, /Full-Stack Systems Engineer|Get in Touch/i);
+});
+
+test('TEST 16: Healthcare website tailors sub-specialty copy and includes interactive BMI self-check calculator', () => {
+  const mental = runUniversalWebsitePipeline({
+    prompt: 'Make a healthcare website for mental health therapy',
+  });
+  assert.equal(mental.intent.domainId, 'healthcare');
+  assert.equal(mental.consistencyReport.passed, true);
+  assert.match(mental.html, /Mental Health & Therapy Support/i);
+  assert.match(mental.html, /id="bmi-form"/);
+  assert.match(mental.html, /When to Seek Immediate Care/i);
+  assert.doesNotMatch(mental.html, /Full-Stack Systems Engineer|Get in Touch/i);
+});
+
+test('TEST 17: 3D game prompts build playable 3D Neon Racer and 3D Raycast Maze Escape games', () => {
+  const racer = runUniversalWebsitePipeline({
+    prompt: 'Create a 3D car racing game',
+  });
+  assert.equal(racer.intent.domainId, 'interactive_game');
+  assert.equal(racer.consistencyReport.passed, true);
+  assert.match(racer.html, /Racer3DGame/);
+  assert.match(racer.html, /let currentMode = 'racer3d';/);
+  assert.match(racer.html, /3D Neon Racer Record/i);
+  assert.match(racer.replyText, /GTA V/i);
+
+  const maze = runUniversalWebsitePipeline({
+    prompt: 'Build a 3D first person maze escape game',
+  });
+  assert.equal(maze.intent.domainId, 'interactive_game');
+  assert.equal(maze.consistencyReport.passed, true);
+  assert.match(maze.html, /Maze3DGame/);
+  assert.match(maze.html, /let currentMode = 'maze3d';/);
+  assert.match(maze.html, /ORBS LEFT:/i);
+});

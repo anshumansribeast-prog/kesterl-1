@@ -20,9 +20,12 @@ import {
   ANIMATION_THEMES,
   ASPECT_RATIO_DIMENSIONS,
   buildDeterministicStoryboard,
+  buildSceneNarration,
   getExportDimensions,
   getTotalDurationSec,
+  inferMotifFromDirection,
   renderAnimationFrame,
+  resolveFramePosition,
   type AnimationAspectRatio,
   type AnimationProject,
   type AnimationResolution,
@@ -51,9 +54,9 @@ interface VideoStudioViewProps {
 }
 
 const EXAMPLE_PROMPTS = [
-  'How a CMMS automates factory preventive maintenance and reduces downtime',
+  'How 3D games render depth, lighting, and physics at 60 FPS',
   'How black holes warp space, light, and time across the universe',
-  'Inside multi-agent AI orchestration and grounded RAG memory',
+  'How coding works: variables, loops, functions, and top languages',
   'How compound growth and the Rule of 72 build long-term wealth',
   'How human DNA, sleep, and exercise drive cellular health',
   'अंतरिक्ष में तारों का जन्म और सौरमंडल की कहानी',
@@ -96,6 +99,7 @@ interface ExportArtifact {
 
 export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   const [prompt, setPrompt] = useState(EXAMPLE_PROMPTS[0]);
+  const [customDirection, setCustomDirection] = useState('');
   const [project, setProject] = useState<AnimationProject>(() =>
     buildDeterministicStoryboard(EXAMPLE_PROMPTS[0], {
       styleId: 'blueprint',
@@ -103,12 +107,14 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
       resolution: '720p',
       musicTrackId: 'corporate',
       sceneCount: 4,
+      showSubtitles: true,
     }),
   );
   const [selectedSceneId, setSelectedSceneId] = useState<string>('scene-1');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlaying, setIsPlaying] = useState(true);
   const [musicPreviewActive, setMusicPreviewActive] = useState(false);
+  const [voiceExplainActive, setVoiceExplainActive] = useState(false);
   const [currentTimeSec, setCurrentTimeSec] = useState(0.4);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
@@ -122,6 +128,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   const lastUiSyncRef = useRef<number>(0);
   const timeRef = useRef<number>(currentTimeSec);
   const musicSessionRef = useRef<MusicSession | null>(null);
+  const lastSpokenSceneRef = useRef<string | null>(null);
   const projectRef = useRef<AnimationProject>(project);
   projectRef.current = project;
 
@@ -192,9 +199,65 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [musicTrackId]);
 
+  const stopVoiceNarration = useCallback(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    lastSpokenSceneRef.current = null;
+  }, []);
+
+  const speakSceneText = useCallback((scene: AnimationScene, title: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const isHindi = /[\u0900-\u097F]/.test(scene.title + scene.subtitle + (scene.narration || ''));
+    const text = buildSceneNarration(scene, title, isHindi);
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = isHindi ? 'hi-IN' : 'en-US';
+    utter.rate = 0.98;
+    window.speechSynthesis.speak(utter);
+  }, []);
+
+  const toggleVoiceExplain = useCallback(() => {
+    if (voiceExplainActive) {
+      stopVoiceNarration();
+      setVoiceExplainActive(false);
+      return;
+    }
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setErrorNotice('Voice narration requires browser Speech Synthesis support.');
+      return;
+    }
+    setErrorNotice(null);
+    setVoiceExplainActive(true);
+    const active = projectRef.current;
+    const pos = resolveFramePosition(active.scenes, timeRef.current);
+    lastSpokenSceneRef.current = pos.scene.id;
+    speakSceneText(pos.scene, active.title);
+    if (!isPlaying) setIsPlaying(true);
+  }, [voiceExplainActive, stopVoiceNarration, speakSceneText, isPlaying]);
+
+  useEffect(() => {
+    if (!voiceExplainActive || !isPlaying || exportingFormat) {
+      if (!isPlaying || exportingFormat) {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      }
+      return;
+    }
+    const pos = resolveFramePosition(project.scenes, currentTimeSec);
+    if (lastSpokenSceneRef.current !== pos.scene.id) {
+      lastSpokenSceneRef.current = pos.scene.id;
+      speakSceneText(pos.scene, project.title);
+    }
+  }, [voiceExplainActive, isPlaying, exportingFormat, currentTimeSec, project, speakSceneText]);
+
   useEffect(() => {
     return () => {
       musicSessionRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
   }, []);
 
@@ -286,17 +349,33 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
             mode?: string;
           }>(res);
           if (data.project?.scenes?.length) {
+            const preferredMotif = customDirection.trim() ? inferMotifFromDirection(customDirection) : null;
+            const isHindi = /[\u0900-\u097F]/.test(clean);
+            const enrichedScenes = data.project.scenes.map((sc, idx) => {
+              const withMotif: AnimationScene = {
+                ...sc,
+                motif: preferredMotif && idx % 2 === 0 ? preferredMotif : sc.motif,
+              };
+              return {
+                ...withMotif,
+                narration: buildSceneNarration(withMotif, data.project!.title, isHindi),
+              };
+            });
             setProject({
               ...data.project,
+              scenes: enrichedScenes,
+              customAnimationDirection: customDirection.trim() || undefined,
+              showSubtitles: project.showSubtitles ?? true,
               resolution,
               musicVolume,
             });
-            setSelectedSceneId(data.project.scenes[0].id);
+            setSelectedSceneId(enrichedScenes[0].id);
+            lastSpokenSceneRef.current = null;
             timeRef.current = 0.25;
             setCurrentTimeSec(0.25);
             setIsPlaying(true);
             setStatusNotice(
-              `Generated ${data.project.scenes.length} multi-layout scenes (${data.mode === 'ai' ? 'AI-directed' : 'Vesper Story Director'}) with ${MUSIC_TRACKS[data.project.musicTrackId || 'ambient'].name} music.`,
+              `Generated ${enrichedScenes.length} narrated scenes (${data.mode === 'ai' ? 'AI-directed' : 'Vesper Story Director'}) with ${MUSIC_TRACKS[data.project.musicTrackId || 'ambient'].name} music & live captions.`,
             );
             return;
           }
@@ -306,27 +385,33 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
         aspectRatio: project.aspectRatio,
         resolution,
         sceneCount: 4,
+        customAnimationDirection: customDirection,
+        showSubtitles: project.showSubtitles ?? true,
       });
       setProject({ ...next, musicVolume });
       setSelectedSceneId(next.scenes[0].id);
+      lastSpokenSceneRef.current = null;
       timeRef.current = 0.25;
       setCurrentTimeSec(0.25);
       setIsPlaying(true);
       setStatusNotice(
-        `Generated ${next.scenes.length} multi-layout scenes (${next.category}) with ${ANIMATION_THEMES[next.styleId].name} theme & ${MUSIC_TRACKS[next.musicTrackId || 'ambient'].name} music.`,
+        `Generated ${next.scenes.length} narrated scenes (${next.category}) with ${ANIMATION_THEMES[next.styleId].name} theme, captions & ${MUSIC_TRACKS[next.musicTrackId || 'ambient'].name} music.`,
       );
     } catch {
       const next = buildDeterministicStoryboard(clean, {
         aspectRatio: project.aspectRatio,
         resolution,
         sceneCount: 4,
+        customAnimationDirection: customDirection,
+        showSubtitles: project.showSubtitles ?? true,
       });
       setProject({ ...next, musicVolume });
       setSelectedSceneId(next.scenes[0].id);
+      lastSpokenSceneRef.current = null;
       timeRef.current = 0.25;
       setCurrentTimeSec(0.25);
       setIsPlaying(true);
-      setStatusNotice(`Generated ${next.scenes.length} multi-layout animated scenes.`);
+      setStatusNotice(`Generated ${next.scenes.length} multi-layout narrated scenes.`);
     } finally {
       setIsGenerating(false);
     }
@@ -465,6 +550,34 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
     );
   };
 
+  const handleDownloadNarrationScript = () => {
+    const isHindi = /[\u0900-\u097F]/.test(project.prompt + project.title);
+    let cursor = 0;
+    const lines = [
+      `VESPER VIDEO STUDIO — EXPLANATION & NARRATION SCRIPT`,
+      `Title: ${project.title}`,
+      ...(project.customAnimationDirection
+        ? [`Animation Direction: ${project.customAnimationDirection}`]
+        : []),
+      `Duration: ${totalDurationSec.toFixed(1)}s`,
+      '',
+    ];
+    project.scenes.forEach((sc, idx) => {
+      const end = cursor + Math.max(1, Number(sc.durationSec) || 1);
+      lines.push(`[Scene ${idx + 1} · ${cursor.toFixed(1)}s – ${end.toFixed(1)}s] ${sc.title}`);
+      lines.push(`Visual Motif: ${sc.motif} | Layout: ${sc.layout || 'hero_split'}`);
+      lines.push(`Voice Explanation: ${buildSceneNarration(sc, project.title, isHindi)}`);
+      lines.push('');
+      cursor = end;
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    triggerBlobDownload(
+      blob,
+      `${project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-script`,
+      'txt' as unknown as 'mp4',
+    );
+  };
+
   const activeTrack = MUSIC_TRACKS[musicTrackId] || MUSIC_TRACKS.ambient;
   const activeTheme = ANIMATION_THEMES[project.styleId] || ANIMATION_THEMES.cosmic;
 
@@ -530,7 +643,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
             htmlFor="video-prompt"
             className="block text-xs font-semibold text-zinc-800 dark:text-zinc-200"
           >
-            Enter any topic (English or Hindi) — science, coding, history, finance, health, CMMS &amp; more
+            Enter any topic (English or Hindi) — science, coding, history, finance, health, 3D games &amp; more
           </label>
           <div className="flex flex-col gap-2 sm:flex-row">
             <input
@@ -553,6 +666,23 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               <Sparkles className="h-4 w-4" />
               <span>{isGenerating ? 'Directing…' : 'Generate Video'}</span>
             </button>
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="video-animation-direction"
+              className="block text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+            >
+              What should happen in the animation? (optional custom visual direction)
+            </label>
+            <input
+              id="video-animation-direction"
+              type="text"
+              value={customDirection}
+              onChange={(e) => setCustomDirection(e.target.value)}
+              placeholder="e.g. Glowing planets orbiting a star with golden rings, or neural data particles flowing fast"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-[#D97757] focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
@@ -651,6 +781,43 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                   >
                     {musicPreviewActive ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
                     <span>{musicPreviewActive ? 'Music Playing' : 'Preview Music'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!!exportingFormat}
+                    onClick={toggleVoiceExplain}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      voiceExplainActive
+                        ? 'border-[#D97757] bg-[#D97757]/12 text-[#C66242] dark:text-[#E59275]'
+                        : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <Music className="h-3.5 w-3.5" />
+                    <span>{voiceExplainActive ? 'Voice On' : 'Voice Explain'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setProject((prev) => ({
+                        ...prev,
+                        showSubtitles: prev.showSubtitles === false ? true : false,
+                      }))
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                      project.showSubtitles !== false
+                        ? 'border-[#D97757]/60 bg-[#D97757]/10 text-[#C66242] dark:text-[#E59275]'
+                        : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <span>{project.showSubtitles !== false ? 'Captions On' : 'Captions Off'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadNarrationScript}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Script (.txt)</span>
                   </button>
                 </div>
 
@@ -1147,6 +1314,20 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                     rows={2}
                     value={selectedScene.subtitle}
                     onChange={(e) => handleUpdateScene(selectedScene.id, { subtitle: e.target.value })}
+                    className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="scene-narration" className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Spoken Explanation &amp; Video Subtitle
+                  </label>
+                  <textarea
+                    id="scene-narration"
+                    rows={3}
+                    value={selectedScene.narration || ''}
+                    onChange={(e) => handleUpdateScene(selectedScene.id, { narration: e.target.value })}
+                    placeholder="What Vesper explains aloud and displays on-screen during this scene..."
                     className="w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                   />
                 </div>

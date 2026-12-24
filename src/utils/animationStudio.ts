@@ -66,6 +66,7 @@ export interface AnimationScene {
   statValue?: string;
   statLabel?: string;
   bulletFacts?: string[];
+  narration?: string;
   accentOverride?: string;
 }
 
@@ -88,6 +89,8 @@ export interface AnimationProject {
   summary?: string;
   keyTakeaways?: string[];
   topicDossier?: TopicDossier;
+  customAnimationDirection?: string;
+  showSubtitles?: boolean;
   styleId: AnimationStyleId;
   aspectRatio: AnimationAspectRatio;
   resolution?: AnimationResolution;
@@ -962,6 +965,39 @@ export function buildTopicDossier(
   };
 }
 
+export function inferMotifFromDirection(direction: string): AnimationVisualMotif | null {
+  const q = direction.toLowerCase();
+  if (/\b(orbit|planet|space|galaxy|star|solar|ring|cosmos|moon)\b/i.test(q)) return 'orbit';
+  if (/\b(gear|engine|machine|mechanical|circuit|chip|blueprint|grid|block|3d)\b/i.test(q)) return 'grid';
+  if (/\b(wave|signal|sound|audio|ocean|water|radio|frequency)\b/i.test(q)) return 'wave';
+  if (/\b(bar|chart|graph|growth|finance|money|profit|revenue|metric)\b/i.test(q)) return 'bars';
+  if (/\b(neural|network|particle|ai|brain|node|data|dot|code|flow)\b/i.test(q)) return 'particles';
+  if (/\b(burst|explosion|energy|sun|light|fire|flash|power|starburst)\b/i.test(q)) return 'burst';
+  if (/\b(dna|helix|health|bio|cell|medical|medicine|life|spiral)\b/i.test(q)) return 'helix';
+  return null;
+}
+
+export function buildSceneNarration(
+  scene: AnimationScene,
+  projectTitle: string,
+  isHindi: boolean,
+): string {
+  if (scene.narration && scene.narration.trim()) return scene.narration.trim();
+  const facts = (scene.bulletFacts || []).filter(Boolean).slice(0, 2);
+  if (isHindi) {
+    return `${scene.title}। ${scene.subtitle}${facts.length ? ` मुख्य बिंदु: ${facts.join(', ')}।` : ''}`;
+  }
+  const parts = [`${scene.title}. ${scene.subtitle.replace(/\.$/, '')}.`];
+  if (scene.statValue) {
+    parts.push(`Key figure: ${scene.statValue} ${scene.statLabel || ''}.`.trim());
+  }
+  if (facts.length) {
+    parts.push(`Highlights include ${facts.join('; ')}.`);
+  }
+  const combined = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return combined || `Explaining ${projectTitle}.`;
+}
+
 export function buildDeterministicStoryboard(
   prompt: string,
   options?: {
@@ -970,15 +1006,20 @@ export function buildDeterministicStoryboard(
     resolution?: AnimationResolution;
     musicTrackId?: MusicTrackId;
     sceneCount?: number;
+    customAnimationDirection?: string;
+    showSubtitles?: boolean;
   },
 ): AnimationProject {
   const cleanPrompt = prompt.trim() || 'How Autonomous AI Agents Collaborate';
-  const styleId = options?.styleId ?? inferStyleFromPrompt(cleanPrompt);
+  const customDirection = (options?.customAnimationDirection || '').trim();
+  const directionForStyle = customDirection ? `${cleanPrompt} ${customDirection}` : cleanPrompt;
+  const styleId = options?.styleId ?? inferStyleFromPrompt(directionForStyle);
   const aspectRatio = options?.aspectRatio ?? '16:9';
   const resolution = options?.resolution ?? '720p';
-  const musicTrackId = options?.musicTrackId ?? inferMusicTrackFromPrompt(cleanPrompt);
+  const musicTrackId = options?.musicTrackId ?? inferMusicTrackFromPrompt(directionForStyle);
   const desiredCount = Math.max(3, Math.min(6, options?.sceneCount ?? 4));
   const theme = ANIMATION_THEMES[styleId];
+  const preferredMotif = customDirection ? inferMotifFromDirection(customDirection) : null;
   const keywords = extractKeywordsForStoryboard(cleanPrompt);
   const shortTitle =
     cleanPrompt.length <= 46
@@ -1144,11 +1185,19 @@ export function buildDeterministicStoryboard(
     scenes = fallbackScenes.slice(0, desiredCount);
   }
 
-  const finalScenes: AnimationScene[] = scenes.map((s, idx) => ({
-    ...s,
-    id: `scene-${idx + 1}`,
-    layout: s.layout || LAYOUT_CYCLE[idx % LAYOUT_CYCLE.length],
-  }));
+  const finalScenes: AnimationScene[] = scenes.map((s, idx) => {
+    const directedMotif = preferredMotif && idx % 2 === 0 ? preferredMotif : s.motif;
+    const baseScene: AnimationScene = {
+      ...s,
+      id: `scene-${idx + 1}`,
+      motif: directedMotif,
+      layout: s.layout || LAYOUT_CYCLE[idx % LAYOUT_CYCLE.length],
+    };
+    return {
+      ...baseScene,
+      narration: buildSceneNarration(baseScene, shortTitle, isHindi),
+    };
+  });
 
   const topicDossier = buildTopicDossier(cleanPrompt, category, shortTitle, finalScenes);
 
@@ -1160,6 +1209,8 @@ export function buildDeterministicStoryboard(
     summary,
     keyTakeaways,
     topicDossier,
+    customAnimationDirection: customDirection || undefined,
+    showSubtitles: options?.showSubtitles ?? true,
     styleId,
     aspectRatio,
     resolution,
@@ -1788,11 +1839,54 @@ export function renderAnimationFrame(
   ctx.font = `700 ${Math.max(12, Math.round(minDim * 0.019))}px "JetBrains Mono", ui-monospace, monospace`;
   ctx.fillStyle = `${theme.text}cc`;
   ctx.textBaseline = 'middle';
-  ctx.fillText((project.category || 'KESTREL MOTION STUDIO').toUpperCase(), padX, topY);
+  ctx.fillText((project.category || 'VESPER MOTION STUDIO').toUpperCase(), padX, topY);
 
   const counterText = `${String(sceneIndex + 1).padStart(2, '0')} / ${String(project.scenes.length).padStart(2, '0')}`;
   ctx.fillStyle = theme.muted;
   ctx.fillText(counterText, width - padX - ctx.measureText(counterText).width, topY);
+
+  // Burned-in animated explanation subtitle bar (synced to each scene)
+  if (project.showSubtitles !== false) {
+    const captionText = (scene.narration || `${scene.title}: ${scene.subtitle}`).trim();
+    if (captionText) {
+      const capFontSize = Math.max(12, Math.round(minDim * 0.023));
+      ctx.font = `500 ${capFontSize}px "DM Sans", -apple-system, sans-serif`;
+      const maxCapW = Math.min(width - padX * 2.2, Math.round(width * 0.86));
+      const capLines = wrapCanvasText(ctx, captionText, maxCapW - 28, 2);
+      const lineH = capFontSize * 1.32;
+      const boxH = capLines.length * lineH + 14;
+      const boxW = Math.min(
+        maxCapW,
+        Math.max(...capLines.map((l) => ctx.measureText(l).width), 160) + 32,
+      );
+      const boxX = (width - boxW) * 0.5;
+      const boxY = footY - boxH - 12;
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.15, opacity * 0.94);
+      ctx.fillStyle = isLightTheme ? 'rgba(255,255,255,0.88)' : 'rgba(2,6,23,0.78)';
+      ctx.strokeStyle = isLightTheme ? 'rgba(15,23,42,0.14)' : `${theme.primary}55`;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(boxX, boxY, boxW, boxH, 10);
+      } else {
+        ctx.rect(boxX, boxY, boxW, boxH);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isLightTheme ? '#0f172a' : '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      let ty = boxY + 8;
+      for (const ln of capLines) {
+        ctx.fillText(ln, width * 0.5, ty);
+        ty += lineH;
+      }
+      ctx.restore();
+    }
+  }
 
   const railW = width - padX * 2;
   const segGap = 6;
