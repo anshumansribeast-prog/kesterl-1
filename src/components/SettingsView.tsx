@@ -8,6 +8,7 @@ import type {
   LanguageCode,
   LanguageDefinition,
   PaymentMethodRecord,
+  StripeBillingStatus,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
   UserKestrelPreferences,
@@ -32,10 +33,13 @@ import { VoiceSettingsPanel } from './VoiceSettingsPanel';
 interface SettingsViewProps {
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
   paymentMethods?: PaymentMethodRecord[];
+  stripeStatus?: StripeBillingStatus | null;
   onSelectPlan: (
     planId: SubscriptionTierId,
     options?: PlanCheckoutOptions,
   ) => Promise<void>;
+  onStartStripeCheckout?: (billingCycle: 'monthly' | 'annual') => Promise<{ url: string }>;
+  onOpenStripePortal?: () => Promise<{ url: string }>;
   onAddPaymentMethod?: (
     input: NewPaymentMethodInput,
   ) => Promise<PaymentMethodRecord | void>;
@@ -47,7 +51,10 @@ interface SettingsViewProps {
 export function SettingsView({
   authFetch,
   paymentMethods: externalPaymentMethods,
+  stripeStatus,
   onSelectPlan,
+  onStartStripeCheckout,
+  onOpenStripePortal,
   onAddPaymentMethod,
   onSetDefaultPaymentMethod,
   onDeletePaymentMethod,
@@ -209,7 +216,7 @@ export function SettingsView({
             Settings, Billing &amp; Voice
           </h1>
           <p className="mt-1 text-sm text-[#6E6B63] dark:text-[#A39F95]">
-            Manage subscription plans ($0 Free / $9 Pro / $24 Max), saved payment methods, 20-language intelligence, voice output, and workspace diagnostics.
+            Manage your Free ($0) or Pro ($9/mo) plan, saved payment methods, 20-language intelligence, voice output, and workspace diagnostics.
           </p>
         </div>
 
@@ -234,7 +241,7 @@ export function SettingsView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
-                Vesper Subscription Plans ($0 Free · $9 Pro · $24 Max)
+                Vesper Subscription Plan ($0 Free · $9/mo Pro)
               </h2>
               <p className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
                 Current active tier:{' '}
@@ -254,7 +261,10 @@ export function SettingsView({
             subscription={subscription ?? undefined}
             ledger={ledger}
             paymentMethods={paymentMethods}
+            stripeStatus={stripeStatus}
             onSelectPlan={handlePlanChange}
+            onStartStripeCheckout={onStartStripeCheckout}
+            onOpenStripePortal={onOpenStripePortal}
             onAddPaymentMethod={async (input) => {
               const res = onAddPaymentMethod ? await onAddPaymentMethod(input) : undefined;
               await loadSettings();

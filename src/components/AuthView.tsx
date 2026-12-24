@@ -20,7 +20,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { AuthStatusResponse } from '../types/assistant';
-import { VESPER_SUBSCRIPTION_PLANS } from '../utils/subscriptionPlans';
+import { VESPER_VISIBLE_PLANS } from '../utils/subscriptionPlans';
 import { PWAInstallButton } from './PWAInstallButton';
 import { VesperMark } from './Sidebar';
 
@@ -82,7 +82,7 @@ const SHOWCASE_TABS: Array<{
       'Compare optimistic locking vs serializable transactions for high-contention inventory checkouts.',
     replyTitle: 'Deep Reasoning Engine',
     replyBody:
-      'Allocates extended reasoning budget on Pro and Max tiers with 24–32 turns of conversation memory, step-by-step trade-off tables, and production SQL/TypeScript fixes.',
+      'Allocates extended reasoning budget on Pro with 24 turns of conversation memory, step-by-step trade-off tables, and production SQL/TypeScript fixes.',
     meta: 'Fast · Balanced · Deep Think · Up to 32-turn memory',
   },
   {
@@ -401,7 +401,7 @@ export function AuthView({
                   <span aria-hidden="true">·</span>
                   <span>02. Inline Image Studio (/imagine)</span>
                   <span aria-hidden="true">·</span>
-                  <span>03. Pro ($9) &amp; Max ($24) with Deep Think</span>
+                  <span>03. Single Pro upgrade ($9/mo) with Deep Think</span>
                 </div>
               </div>
 
@@ -473,7 +473,7 @@ export function AuthView({
                     href="#pricing"
                     className="font-sans font-semibold text-[#D97757] hover:underline"
                   >
-                    Compare $0 / $9 / $24 Plans →
+                    Compare Free &amp; Pro Plans →
                   </a>
                 </div>
               </div>
@@ -1037,12 +1037,12 @@ export function AuthView({
                 Transparent Plans
               </p>
               <h2 className="font-display text-2xl font-semibold tracking-tight text-[#1A1918] sm:text-3xl dark:text-[#F0EEE6] [text-wrap:balance]">
-                Start free ($0) or unlock Pro ($9/mo) &amp; Max ($24/mo).
+                Start free ($0) or unlock Pro ($9/mo).
               </h2>
             </div>
 
-            <div className="mt-9 grid grid-cols-1 gap-5 md:grid-cols-3">
-              {VESPER_SUBSCRIPTION_PLANS.map((plan) => (
+            <div className="mt-9 grid grid-cols-1 gap-5 md:grid-cols-2">
+              {VESPER_VISIBLE_PLANS.map((plan) => (
                 <article
                   key={plan.id}
                   className={`flex flex-col justify-between rounded-2xl border p-6 transition-colors ${

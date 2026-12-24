@@ -137,10 +137,25 @@ import {
   listSubscriptionLedger,
   saveCategorizedMemory,
   setDefaultPaymentMethod,
+  findUserIdByStripeRefs,
+  getStripeIdsForUser,
+  hasProcessedStripeEvent,
+  markStripeEventProcessed,
+  setStripeIdsForUser,
   setUserSubscriptionPlan,
   updateUserPreferences,
   upsertSqlProject,
 } from './server/sqliteDb.ts';
+import {
+  createProCheckoutSession,
+  createStripePortalSession,
+  extractStripeEventAction,
+  getPublicStripeStatus,
+  getStripeConfig,
+  resolveAppOrigin,
+  retrieveCheckoutSession,
+  verifyStripeWebhookEvent,
+} from './server/stripeBilling.ts';
 import {
   computePlanChargeUsd,
   evaluateTurnEntitlements,
@@ -297,6 +312,94 @@ async function createApp() {
   initSqliteDb();
   const app = express();
   app.set('trust proxy', 1);
+
+  // Stripe Webhook MUST receive raw unparsed bytes before express.json()
+  app.post(
+    '/api/stripe/webhook',
+    express.raw({ type: 'application/json', limit: '2mb' }),
+    (req: Request, res: Response) => {
+      const stripeCfg = getStripeConfig();
+      if (!stripeCfg.configured || !stripeCfg.webhookConfigured) {
+        res.status(503).json({ error: 'Stripe webhook is not configured on the server.' });
+        return;
+      }
+      const sig = req.headers['stripe-signature'];
+      if (typeof sig !== 'string' || !sig.trim()) {
+        res.status(400).json({ error: 'Missing Stripe-Signature header.' });
+        return;
+      }
+      let event;
+      try {
+        event = verifyStripeWebhookEvent(req.body as Buffer, sig);
+      } catch (err) {
+        logger.error('stripe', `Webhook signature rejected: ${extractReadableError(err)}`);
+        res.status(400).json({ error: 'Invalid Stripe webhook signature.' });
+        return;
+      }
+
+      if (hasProcessedStripeEvent(event.id)) {
+        res.json({ received: true, duplicate: true });
+        return;
+      }
+
+      const action = extractStripeEventAction({
+        id: event.id,
+        type: event.type,
+        data: { object: (event.data?.object ?? {}) as unknown as Record<string, unknown> },
+      });
+
+      if (action.type === 'activate_pro') {
+        const rawObj = (event.data?.object ?? {}) as unknown as Record<string, unknown>;
+        const checkoutKey =
+          event.type === 'checkout.session.completed' && typeof rawObj.id === 'string'
+            ? `checkout:${rawObj.id}`
+            : null;
+        const targetUserId =
+          action.userId ||
+          findUserIdByStripeRefs({
+            stripeCustomerId: action.stripeCustomerId,
+            stripeSubscriptionId: action.stripeSubscriptionId,
+          });
+        if (targetUserId) {
+          setStripeIdsForUser(targetUserId, {
+            stripeCustomerId: action.stripeCustomerId,
+            stripeSubscriptionId: action.stripeSubscriptionId,
+          });
+          if (!checkoutKey || !hasProcessedStripeEvent(checkoutKey)) {
+            setUserSubscriptionPlan(targetUserId, 'pro', {
+              billingCycle: action.billingCycle,
+              amountChargedUsd: action.amountChargedUsd,
+              paymentMethodLabel: 'Stripe Checkout',
+              note: action.note,
+            });
+            if (checkoutKey) markStripeEventProcessed(checkoutKey, 'checkout.session.activated');
+          }
+        }
+      } else if (action.type === 'downgrade_free') {
+        const targetUserId =
+          action.userId ||
+          findUserIdByStripeRefs({
+            stripeCustomerId: action.stripeCustomerId,
+            stripeSubscriptionId: action.stripeSubscriptionId,
+          });
+        if (targetUserId) {
+          setStripeIdsForUser(targetUserId, {
+            stripeSubscriptionId: null,
+          });
+          setUserSubscriptionPlan(targetUserId, 'free', {
+            billingCycle: 'monthly',
+            amountChargedUsd: 0,
+            paymentMethodLabel: 'Stripe Billing',
+            note: action.note,
+          });
+        }
+      }
+
+      markStripeEventProcessed(event.id, event.type);
+      res.json({ received: true });
+    },
+  );
+
   app.use(express.json({ limit: '16mb' }));
 
   // Baseline security headers & strict CORS allowlist (never wildcard with auth)
@@ -954,7 +1057,7 @@ async function createApp() {
       res.status(429).json({
         error: isImageRequest
           ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images & HD studio export.'
-          : 'Daily message limit (15/day) reached on Free plan. Upgrade to Pro ($9/mo) or Max ($24/mo) to continue.',
+          : 'Daily message limit (15/day) reached on Free. Use Upgrade in the sidebar for Pro ($9/mo).',
         code: 'FREE_LIMIT_REACHED',
         usage: quota.usage,
       });
@@ -1120,7 +1223,7 @@ async function createApp() {
       res.status(429).json({
         error: isImageRequest
           ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images & HD studio export.'
-          : 'Daily message limit (15/day) reached on Free plan. Upgrade to Pro ($9/mo) or Max ($24/mo) to continue.',
+          : 'Daily message limit (15/day) reached on Free. Use Upgrade in the sidebar for Pro ($9/mo).',
         code: 'FREE_LIMIT_REACHED',
         usage: quota.usage,
       });
@@ -2093,6 +2196,189 @@ async function createApp() {
     },
   );
 
+  app.get('/api/stripe/status', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const ids = getStripeIdsForUser(authUser.id);
+    res.json(getPublicStripeStatus(Boolean(ids.stripeSubscriptionId)));
+  });
+
+  app.post(
+    '/api/stripe/create-checkout-session',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const cfg = getStripeConfig();
+      if (!cfg.configured) {
+        res.status(503).json({
+          error:
+            'Stripe is not configured yet. Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in your server environment.',
+          code: 'STRIPE_NOT_CONFIGURED',
+        });
+        return;
+      }
+
+      const billingCycle: BillingCycle =
+        req.body?.billingCycle === 'annual' ? 'annual' : 'monthly';
+      const returnOrigin = resolveAppOrigin({
+        appUrl: process.env.APP_URL,
+        originHeader: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+        hostHeader: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+        protocol: req.protocol,
+        allowedOrigins: configuredOrigins,
+      });
+
+      try {
+        const ids = getStripeIdsForUser(authUser.id);
+        const session = await createProCheckoutSession({
+          userId: authUser.id,
+          userEmail: authUser.email,
+          billingCycle,
+          returnOrigin,
+          stripeCustomerId: ids.stripeCustomerId,
+        });
+        res.json({
+          sessionId: session.sessionId,
+          url: session.url,
+          mode: cfg.mode,
+        });
+      } catch (err) {
+        logger.error('stripe', `Checkout session failed: ${extractReadableError(err)}`, {
+          userId: authUser.id,
+        });
+        res.status(502).json({
+          error: extractReadableError(err) || 'Could not start Stripe Checkout.',
+        });
+      }
+    },
+  );
+
+  app.post(
+    '/api/stripe/verify-session',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const cfg = getStripeConfig();
+      if (!cfg.configured) {
+        res.status(503).json({
+          error: 'Stripe is not configured on the server.',
+          code: 'STRIPE_NOT_CONFIGURED',
+        });
+        return;
+      }
+
+      const rawSessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+      if (!rawSessionId || !/^cs_[a-zA-Z0-9_]{8,200}$/.test(rawSessionId)) {
+        res.status(400).json({ error: 'Valid Stripe Checkout sessionId is required.' });
+        return;
+      }
+
+      try {
+        const session = await retrieveCheckoutSession(rawSessionId);
+        const sessionOwner =
+          session.metadata?.userId || session.client_reference_id || '';
+        if (!sessionOwner || sessionOwner !== authUser.id) {
+          res.status(403).json({ error: 'This checkout session belongs to a different account.' });
+          return;
+        }
+        if (session.payment_status !== 'paid' && session.payment_status !== 'no_payment_required') {
+          res.status(402).json({
+            error: 'Stripe payment has not completed yet.',
+            paymentStatus: session.payment_status,
+          });
+          return;
+        }
+
+        const eventKey = `checkout:${session.id}`;
+        const customerId =
+          typeof session.customer === 'string'
+            ? session.customer
+            : session.customer?.id || null;
+        const subscriptionId =
+          typeof session.subscription === 'string'
+            ? session.subscription
+            : session.subscription?.id || null;
+        const billingCycle: BillingCycle =
+          session.metadata?.billingCycle === 'annual' ? 'annual' : 'monthly';
+        const amountChargedUsd =
+          typeof session.amount_total === 'number'
+            ? Math.round((session.amount_total / 100) * 100) / 100
+            : computePlanChargeUsd('pro', billingCycle);
+
+        setStripeIdsForUser(authUser.id, {
+          stripeCustomerId: customerId,
+          stripeSubscriptionId: subscriptionId,
+        });
+
+        if (!hasProcessedStripeEvent(eventKey)) {
+          setUserSubscriptionPlan(authUser.id, 'pro', {
+            billingCycle,
+            amountChargedUsd,
+            paymentMethodLabel: 'Stripe Checkout',
+            note: `Activated Pro (${billingCycle === 'annual' ? 'Annual' : 'Monthly'}) via Stripe Checkout`,
+          });
+          markStripeEventProcessed(eventKey, 'checkout.session.verified');
+        }
+
+        const subscription = getUserSubscription(authUser.id);
+        res.json({
+          verified: true,
+          subscription,
+          ledger: listSubscriptionLedger(authUser.id),
+          stripeStatus: getPublicStripeStatus(Boolean(subscription.hasStripeSubscription)),
+          snapshot: getSnapshotForUser(authUser),
+        });
+      } catch (err) {
+        logger.error('stripe', `Session verify failed: ${extractReadableError(err)}`, {
+          userId: authUser.id,
+        });
+        res.status(502).json({
+          error: extractReadableError(err) || 'Could not verify Stripe Checkout session.',
+        });
+      }
+    },
+  );
+
+  app.post(
+    '/api/stripe/create-portal-session',
+    requireAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const cfg = getStripeConfig();
+      if (!cfg.configured) {
+        res.status(503).json({
+          error: 'Stripe is not configured on the server.',
+          code: 'STRIPE_NOT_CONFIGURED',
+        });
+        return;
+      }
+      const ids = getStripeIdsForUser(authUser.id);
+      if (!ids.stripeCustomerId) {
+        res.status(400).json({
+          error: 'No Stripe customer billing profile found for this account yet.',
+        });
+        return;
+      }
+      const returnOrigin = resolveAppOrigin({
+        appUrl: process.env.APP_URL,
+        originHeader: typeof req.headers.origin === 'string' ? req.headers.origin : undefined,
+        hostHeader: typeof req.headers.host === 'string' ? req.headers.host : undefined,
+        protocol: req.protocol,
+        allowedOrigins: configuredOrigins,
+      });
+      try {
+        const portal = await createStripePortalSession({
+          stripeCustomerId: ids.stripeCustomerId,
+          returnOrigin,
+        });
+        res.json({ url: portal.url });
+      } catch (err) {
+        res.status(502).json({
+          error: extractReadableError(err) || 'Could not open Stripe billing portal.',
+        });
+      }
+    },
+  );
+
   app.get('/api/subscription', requireAuth, (req: AuthenticatedRequest, res) => {
     const authUser = req.authUser!;
     const subscription = getUserSubscription(authUser.id);
@@ -2101,6 +2387,7 @@ async function createApp() {
       plans: KESTREL_SUBSCRIPTION_PLANS,
       ledger: listSubscriptionLedger(authUser.id),
       paymentMethods: listPaymentMethods(authUser.id),
+      stripeStatus: getPublicStripeStatus(Boolean(subscription.hasStripeSubscription)),
       usage: getDailyUsage(authUser.id, subscription.planId, authUser.role === 'admin'),
     });
   });
@@ -2125,6 +2412,15 @@ async function createApp() {
 
       const cycle: BillingCycle = billingCycle === 'annual' ? 'annual' : 'monthly';
       const chargeAmountUsd = computePlanChargeUsd(planId, cycle);
+
+      // When Stripe is configured, paid plan upgrades must complete via verified Stripe Checkout
+      if (chargeAmountUsd > 0 && getStripeConfig().configured) {
+        res.status(400).json({
+          error: 'Please complete your Pro upgrade securely through Stripe Checkout.',
+          code: 'USE_STRIPE_CHECKOUT',
+        });
+        return;
+      }
       let chosenPaymentMethod =
         typeof paymentMethodId === 'string' && paymentMethodId.trim()
           ? getPaymentMethodById(paymentMethodId.trim(), authUser.id)

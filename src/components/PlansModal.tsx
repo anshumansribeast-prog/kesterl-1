@@ -14,11 +14,12 @@ import type {
   BillingCycle,
   PaymentMethodRecord,
   PaymentMethodType,
+  StripeBillingStatus,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
   UserSubscription,
 } from '../types/assistant';
-import { VESPER_SUBSCRIPTION_PLANS } from '../utils/subscriptionPlans';
+import { VESPER_SUBSCRIPTION_PLANS, VESPER_VISIBLE_PLANS } from '../utils/subscriptionPlans';
 
 export interface NewPaymentMethodInput {
   type: PaymentMethodType;
@@ -43,10 +44,13 @@ interface PlansSectionProps {
   subscription?: UserSubscription;
   ledger?: SubscriptionLedgerEntry[];
   paymentMethods?: PaymentMethodRecord[];
+  stripeStatus?: StripeBillingStatus | null;
   onSelectPlan: (
     planId: SubscriptionTierId,
     options?: PlanCheckoutOptions,
   ) => Promise<void>;
+  onStartStripeCheckout?: (billingCycle: BillingCycle) => Promise<{ url: string }>;
+  onOpenStripePortal?: () => Promise<{ url: string }>;
   onAddPaymentMethod?: (
     input: NewPaymentMethodInput,
   ) => Promise<PaymentMethodRecord | void>;
@@ -81,12 +85,18 @@ export function PlansGrid({
   currentPlanId = 'free',
   subscription,
   paymentMethods = [],
+  stripeStatus,
   onSelectPlan,
+  onStartStripeCheckout,
+  onOpenStripePortal,
   onAddPaymentMethod,
   onSetDefaultPaymentMethod,
   onDeletePaymentMethod,
   compact = false,
 }: PlansSectionProps) {
+  const [stripeCheckoutUrl, setStripeCheckoutUrl] = useState<string | null>(null);
+  const [stripePortalUrl, setStripePortalUrl] = useState<string | null>(null);
+  const [stripeBusy, setStripeBusy] = useState(false);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(
     subscription?.billingCycle === 'annual' ? 'annual' : 'monthly',
   );
@@ -243,6 +253,67 @@ export function PlansGrid({
     }
   };
 
+  const isSafeStripeUrl = (raw?: string | null): boolean => {
+    if (!raw) return false;
+    try {
+      const parsed = new URL(raw);
+      return (
+        parsed.protocol === 'https:' &&
+        (parsed.hostname === 'checkout.stripe.com' ||
+          parsed.hostname === 'billing.stripe.com')
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const handleLaunchStripeCheckout = async () => {
+    if (!onStartStripeCheckout || stripeBusy) return;
+    setError(null);
+    setStripeCheckoutUrl(null);
+    setStripeBusy(true);
+    try {
+      const { url } = await onStartStripeCheckout(billingCycle);
+      if (!isSafeStripeUrl(url)) {
+        throw new Error('Unexpected checkout redirect URL received from server.');
+      }
+      setStripeCheckoutUrl(url);
+      // Outside an iframe, proceed smoothly to Stripe's hosted page; inside an iframe, let the user click the _top link.
+      if (typeof window !== 'undefined' && window.self === window.top) {
+        window.location.assign(url);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to start Stripe Checkout.',
+      );
+    } finally {
+      setStripeBusy(false);
+    }
+  };
+
+  const handleLaunchStripePortal = async () => {
+    if (!onOpenStripePortal || stripeBusy) return;
+    setError(null);
+    setStripePortalUrl(null);
+    setStripeBusy(true);
+    try {
+      const { url } = await onOpenStripePortal();
+      if (!isSafeStripeUrl(url)) {
+        throw new Error('Unexpected billing portal URL received from server.');
+      }
+      setStripePortalUrl(url);
+      if (typeof window !== 'undefined' && window.self === window.top) {
+        window.location.assign(url);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to open Stripe billing portal.',
+      );
+    } finally {
+      setStripeBusy(false);
+    }
+  };
+
   const pendingPlan = VESPER_SUBSCRIPTION_PLANS.find(
     (p) => p.id === confirmPlanId,
   );
@@ -285,9 +356,68 @@ export function PlansGrid({
         </div>
 
         <span className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
-          Switch anytime · Instant capacity unlock
+          {stripeStatus?.configured
+            ? `Stripe Checkout active (${stripeStatus.mode === 'live' ? 'Live' : 'Test mode'})`
+            : 'Stripe ready — connect keys on your server to take live payments'}
         </span>
       </div>
+
+      {stripeStatus?.configured && stripeStatus.hasStripeSubscription && onOpenStripePortal && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6E3DA] bg-[#FFFFFF] px-4 py-3 text-xs dark:border-[#3A3832] dark:bg-[#292824]">
+          <span className="text-[#1A1918] dark:text-[#F0EEE6]">
+            Your Pro subscription is billed securely through Stripe.
+          </span>
+          <div className="flex items-center gap-2">
+            {stripePortalUrl ? (
+              <a
+                href={stripePortalUrl}
+                target="_top"
+                rel="noopener noreferrer"
+                className="rounded-lg bg-[#D97757] px-3 py-1.5 font-semibold text-white hover:bg-[#C66242]"
+              >
+                Open Stripe Portal →
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled={stripeBusy}
+                onClick={() => void handleLaunchStripePortal()}
+                className="rounded-lg border border-[#E6E3DA] px-3 py-1.5 font-medium text-[#1A1918] hover:border-[#D97757]/60 hover:text-[#D97757] dark:border-[#3A3832] dark:text-[#F0EEE6]"
+              >
+                {stripeBusy ? 'Loading...' : 'Manage billing in Stripe'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!stripeStatus?.configured && (
+        <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-4 py-3 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]">
+          <span className="font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+            Stripe setup:
+          </span>{' '}
+          Add <code className="font-mono text-[11px]">STRIPE_SECRET_KEY</code> and{' '}
+          <code className="font-mono text-[11px]">STRIPE_WEBHOOK_SECRET</code> in your
+          server environment to accept real card payments. Secret keys stay strictly on
+          the server.
+        </div>
+      )}
+
+      {stripeCheckoutUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D97757] bg-[#FFFFFF] px-4 py-3 text-xs dark:bg-[#292824]">
+          <span className="text-[#1A1918] dark:text-[#F0EEE6]">
+            Your secure Stripe Checkout session is ready.
+          </span>
+          <a
+            href={stripeCheckoutUrl}
+            target="_top"
+            rel="noopener noreferrer"
+            className="rounded-lg bg-[#D97757] px-3.5 py-1.5 font-semibold text-white hover:bg-[#C66242]"
+          >
+            Continue to Stripe Checkout →
+          </a>
+        </div>
+      )}
 
       {error && (
         <div
@@ -307,10 +437,10 @@ export function PlansGrid({
 
       <div
         className={`grid grid-cols-1 gap-5 ${
-          compact ? 'lg:grid-cols-3' : 'md:grid-cols-3'
+          compact ? 'lg:grid-cols-2' : 'md:grid-cols-2'
         }`}
       >
-        {VESPER_SUBSCRIPTION_PLANS.map((plan) => {
+        {VESPER_VISIBLE_PLANS.map((plan) => {
           const isCurrent = plan.id === currentPlanId;
           const displayPrice =
             billingCycle === 'annual'
@@ -406,9 +536,14 @@ export function PlansGrid({
               <div className="mt-6 pt-2">
                 <button
                   type="button"
-                  disabled={isCurrent || submitting}
+                  disabled={isCurrent || submitting || stripeBusy}
                   onClick={() => {
                     setError(null);
+                    setStripeCheckoutUrl(null);
+                    if (plan.id === 'pro' && stripeStatus?.configured && onStartStripeCheckout) {
+                      void handleLaunchStripeCheckout();
+                      return;
+                    }
                     setConfirmPlanId(plan.id);
                   }}
                   className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
@@ -893,10 +1028,13 @@ interface PlansModalProps {
   subscription?: UserSubscription;
   ledger?: SubscriptionLedgerEntry[];
   paymentMethods?: PaymentMethodRecord[];
+  stripeStatus?: StripeBillingStatus | null;
   onSelectPlan: (
     planId: SubscriptionTierId,
     options?: PlanCheckoutOptions,
   ) => Promise<void>;
+  onStartStripeCheckout?: (billingCycle: BillingCycle) => Promise<{ url: string }>;
+  onOpenStripePortal?: () => Promise<{ url: string }>;
   onAddPaymentMethod?: (
     input: NewPaymentMethodInput,
   ) => Promise<PaymentMethodRecord | void>;
@@ -911,7 +1049,10 @@ export function PlansModal({
   subscription,
   ledger = [],
   paymentMethods = [],
+  stripeStatus,
   onSelectPlan,
+  onStartStripeCheckout,
+  onOpenStripePortal,
   onAddPaymentMethod,
   onSetDefaultPaymentMethod,
   onDeletePaymentMethod,
@@ -932,7 +1073,7 @@ export function PlansModal({
               Vesper Workspace Plans &amp; Billing
             </h2>
             <p className="mt-1 text-xs text-[#6E6B63] dark:text-[#A39F95]">
-              Free ($0 · 15 msgs &amp; 2 images/day), Pro ($9/mo · 250 msgs, 40 images, Deep Think &amp; Live Voice), or Max ($24/mo · unlimited &amp; HD Video Studio).
+              Free ($0 · 15 msgs &amp; 2 images/day) or Pro ($9/mo · 250 msgs, 40 images, Deep Think, HD exports &amp; Live Voice).
             </p>
           </div>
           <button
@@ -949,7 +1090,10 @@ export function PlansModal({
           currentPlanId={currentPlanId}
           subscription={subscription}
           paymentMethods={paymentMethods}
+          stripeStatus={stripeStatus}
           onSelectPlan={onSelectPlan}
+          onStartStripeCheckout={onStartStripeCheckout}
+          onOpenStripePortal={onOpenStripePortal}
           onAddPaymentMethod={onAddPaymentMethod}
           onSetDefaultPaymentMethod={onSetDefaultPaymentMethod}
           onDeletePaymentMethod={onDeletePaymentMethod}

@@ -30,10 +30,15 @@ const STOPWORDS = new Set([
   'can', 'may', 'might', 'what', 'which', 'who', 'whom', 'this', 'that', 'these',
   'those', 'it', 'its', 'my', 'your', 'our', 'about', 'me', 'tell', 'explain',
   'please', 'more', 'how', 'why', 'write', 'code', 'example',
+  'meaning', 'mean', 'means', 'definition', 'define', 'word', 'words', 'phrase',
+  'sentence', 'say', 'said', 'saying', 'thing', 'things', 'something', 'anything',
+  'everything', 'understand', 'want', 'need', 'know', 'like', 'just', 'really',
+  'good', 'bad', 'here', 'there', 'now', 'then', 'also', 'well', 'much', 'many',
+  'very', 'too', 'give', 'show', 'help', 'explain', 'detail', 'details',
   'क्या', 'कैसे', 'क्यों', 'कौन', 'कहाँ', 'कब', 'है', 'हैं', 'था', 'थे', 'का',
   'की', 'के', 'को', 'में', 'से', 'पर', 'और', 'या', 'यह', 'वह', 'इस', 'उस',
   'एक', 'बताओ', 'बताइए', 'समझाओ', 'करता', 'करते', 'होता', 'होती', 'होते', 'काम',
-  'लिखो', 'लिखें', 'दिखाओ', 'बारे',
+  'लिखो', 'लिखें', 'दिखाओ', 'बारे', 'मतलब', 'अर्थ',
 ]);
 
 export const BILINGUAL_CONCEPT_PAIRS: ReadonlyArray<readonly [string, string[]]> = [

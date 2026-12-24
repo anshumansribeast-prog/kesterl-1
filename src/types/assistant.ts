@@ -66,8 +66,16 @@ export interface UserSubscription {
   billingCycle?: BillingCycle;
   status: 'active' | 'cancelled';
   maxConcurrentAgents: number;
+  hasStripeSubscription?: boolean;
   startedAt?: string;
   updatedAt: string;
+}
+
+export interface StripeBillingStatus {
+  configured: boolean;
+  mode: 'test' | 'live' | 'unconfigured';
+  webhookConfigured: boolean;
+  hasStripeSubscription: boolean;
 }
 
 export interface SubscriptionLedgerEntry {

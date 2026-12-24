@@ -22,16 +22,16 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
       '2 Image generations per day (1:1 aspect ratio, 1K PNG)',
       'Fast & Balanced chat in English, Hindi & Hinglish',
       'Personal Memory Notes & code syntax formatting',
-      'Upgrade anytime for Deep Think & unlimited capacity',
+      'Interactive Website & 2D/3D Game Builder',
     ],
   },
   {
     id: 'pro',
     name: 'Pro',
-    tagline: 'Power workspace with Deep Think, Image Studio & Voice',
+    tagline: 'Everything unlocked — your single upgrade plan',
     priceMonthlyUsd: 9,
     priceAnnualUsd: 86,
-    maxConcurrentAgents: 8,
+    maxConcurrentAgents: 12,
     maxDailyTasks: 250,
     maxDailyMessages: 250,
     maxDailyImages: 40,
@@ -46,14 +46,14 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
       '250 AI messages per day with 24-turn deep conversation memory',
       '40 Image generations per day across all 5 ratios (16:9, 9:16, 4:3, 3:4, 1:1) + 2K PNG',
       'Deep Think reasoning toggle for architecture, math & debugging',
-      'Live Web Search grounding, Live Voice Call & Markdown chat export',
-      'Interactive Website Builder split-pane preview & Projects',
+      'Live Web Search grounding, Live Voice Call & HD Video Studio export',
+      'Interactive Website Builder, 2D/3D Games & Projects',
     ],
   },
   {
     id: 'max',
     name: 'Max',
-    tagline: 'Unlimited capacity, maximum reasoning & HD Video Studio',
+    tagline: 'Legacy unlimited tier',
     priceMonthlyUsd: 24,
     priceAnnualUsd: 228,
     maxConcurrentAgents: 20,
@@ -68,7 +68,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     allowLiveVoice: true,
     features: [
       'Unlimited daily AI messages & unlimited Image Studio artwork',
-      'Maximum xhigh Deep Think depth with 32-turn persistent context',
+      'Maximum Deep Think depth with 32-turn persistent context',
       'HD Video Studio multi-ratio export & full Project Workbench',
       'Priority live web research, multimodal file & code analysis',
       'Full billing invoice history & priority workspace speed',
@@ -77,6 +77,10 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
 ];
 
 export const VESPER_SUBSCRIPTION_PLANS = KESTREL_SUBSCRIPTION_PLANS;
+
+/** Single clean upgrade model shown in UI: Free ($0) and one paid plan (Pro). */
+export const VESPER_VISIBLE_PLANS: SubscriptionPlan[] =
+  KESTREL_SUBSCRIPTION_PLANS.filter((p) => p.id === 'free' || p.id === 'pro');
 
 export function getSubscriptionPlanById(
   planId?: string | null,

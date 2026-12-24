@@ -166,11 +166,11 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
     keywords: ['free chat', 'guest', 'free plan', 'daily limit', 'फ्री चैट'],
     topic: 'Free Tier & Daily Access',
     summary:
-      'Vesper supports instant Free Chat (15 messages & 2 generated images per day) with zero sign-in friction, and optional Pro ($9/mo) or Max ($24/mo) plans for Deep Think reasoning, HD visuals, and unlimited turns.',
+      'Vesper supports instant Free Chat (15 messages & 2 generated images per day) with zero sign-in friction, and a single Pro plan ($9/mo) for Deep Think reasoning, all image aspect ratios, HD exports, and Live Voice.',
     details:
-      'Start chatting anytime from the landing screen, or upgrade in Plans & Billing for higher limits, Deep Think reasoning, custom image aspect ratios, and HD exports.',
+      'Start chatting anytime from the landing screen, or click Upgrade in the sidebar for Pro ($9/mo).',
     summaryHi:
-      'वेस्पर पर आप बिना साइन-इन के रोज़ाना 15 संदेश और 2 इमेज जेनरेशन के साथ तुरंत शुरुआत कर सकते हैं, और बड़े प्रोजेक्ट्स के लिए Pro या Max प्लान चुन सकते हैं।',
+      'वेस्पर पर आप बिना साइन-इन के रोज़ाना 15 संदेश और 2 इमेज जेनरेशन के साथ तुरंत शुरुआत कर सकते हैं, और बड़े प्रोजेक्ट्स के लिए Pro ($9/mo) प्लान चुन सकते हैं।',
     detailsHi:
       'साइन इन करने पर आपकी मेमोरी, प्रोजेक्ट्स और मॉडल प्राथमिकताएँ सुरक्षित सहेजी जाती हैं।',
   },
@@ -1723,12 +1723,34 @@ export function runKestrelNativeEngine(input: {
   }
 
   const topicPreview = userQuery.replace(/\s+/g, ' ').slice(0, 90);
+  const isAmbiguousReference =
+    /\b(meaning of this|what does this mean|what is this|explain this|about this)\b/i.test(
+      userQuery,
+    ) && wordCount <= 9;
+  if (isAmbiguousReference) {
+    return {
+      replyText: l(
+        `${memoryAckPrefix}${namePrefix}Please share the word, sentence, or image you want me to explain, and I'll break down its meaning clearly.`,
+        `${memoryAckPrefix}${namePrefix}कृपया वह शब्द, वाक्य या इमेज भेजें जिसका अर्थ आप जानना चाहते हैं, मैं उसे आसान भाषा में समझा दूँगा।`,
+        `${memoryAckPrefix}${namePrefix}kripya woh word, sentence ya image share karein jiska meaning aapko samajhna hai — main turant clear explanation dunga.`,
+      ),
+      verificationStatus: 'conversational',
+      modelUsed: 'kestrel-native-engine-v2',
+      detectedLanguage,
+      usedFallback: true,
+      messagesSent,
+      memoryNotesUsed,
+      contextChunksUsed,
+      extractedMemories,
+      updatedOwnerMemories,
+    };
+  }
   if (containsQuestion) {
     return {
       replyText: l(
-        `${memoryAckPrefix}${namePrefix}I'm currently running in local offline mode without a live web lookup for **"${topicPreview}"**. Reconnect to the live AI backend to search live references, or ask me to write runnable code, create an artwork, or build an interactive webpage anytime.`,
-        `${memoryAckPrefix}${namePrefix}अभी मैं पूरी तरह ऑफलाइन मोड में हूँ और **"${topicPreview}"** के लिए लाइव वेब कनेक्शन उपलब्ध नहीं है। नेटवर्क जुड़ते ही मैं ताज़ा संदर्भ से विस्तृत उत्तर दे दूँगा — तब तक चाहें तो मैं इस विषय पर कोड या वेबपेज तैयार कर सकता हूँ।`,
-        `${memoryAckPrefix}${namePrefix}abhi offline mode mein **"${topicPreview}"** ke liye live web search available nahi hai. Network aate hi main live details nikal dunga — tab tak aap chahein toh is par code ya webpage banwa sakte hain.`,
+        `${memoryAckPrefix}${namePrefix}I couldn't fetch a live answer for **"${topicPreview}"** right this second. Please send it once more in a moment, or give me a little more context (like a snippet or topic) so I can help right away.`,
+        `${memoryAckPrefix}${namePrefix}अभी **"${topicPreview}"** का ताज़ा उत्तर नहीं मिल सका। कृपया एक पल बाद दोबारा पूछें या थोड़ा और संदर्भ लिखें ताकि मैं तुरंत मदद कर सकूँ।`,
+        `${memoryAckPrefix}${namePrefix}abhi **"${topicPreview}"** ka live jawab nahi mil saka. Ek pal baad dobara poochein ya thoda context share karein, main turant help karunga.`,
       ),
       verificationStatus: 'conversational',
       modelUsed: 'kestrel-native-engine-v2',

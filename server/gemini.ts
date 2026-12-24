@@ -442,7 +442,7 @@ export async function generateChatGptStyleReply(input: {
       ? ThinkingLevel.HIGH
       : requestedMode === 'balanced' || isDeepCodingRequest
         ? ThinkingLevel.MEDIUM
-        : ThinkingLevel.LOW;
+        : ThinkingLevel.MEDIUM;
 
   const preferredChatModel =
     requestedMode === 'fast' && !isCodingQuery
@@ -466,8 +466,8 @@ export async function generateChatGptStyleReply(input: {
   const enableSearch = input.enableGoogleSearch === true;
   const detectedUrls = extractUrlsFromText(input.userText);
   const shouldFetchExternalEvidence = enableSearch || input.needsWebEvidence === true;
-  const searchTimeoutMs = input.voiceMode ? 5500 : requestedMode === 'deep' ? 18500 : 15000;
-  const directTimeoutMs = input.voiceMode ? 5000 : requestedMode === 'deep' ? 18500 : 14000;
+  const searchTimeoutMs = input.voiceMode ? 4500 : requestedMode === 'deep' ? 13000 : 8500;
+  const directTimeoutMs = input.voiceMode ? 4000 : requestedMode === 'deep' ? 13000 : 8000;
 
   if (
     (enableSearch || detectedUrls.length > 0) &&
@@ -522,10 +522,15 @@ export async function generateChatGptStyleReply(input: {
 
   // Pull fast multi-source live internet evidence whenever live search is needed OR local RAG lacks coverage
   const evidence = shouldFetchExternalEvidence
-    ? await fetchWikipediaAndGoogleEvidence(input.userText).catch(() => ({
-        contextText: '',
-        sources: [],
-      }))
+    ? await Promise.race([
+        fetchWikipediaAndGoogleEvidence(input.userText).catch(() => ({
+          contextText: '',
+          sources: [] as GroundingSource[],
+        })),
+        new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
+          setTimeout(() => resolve({ contextText: '', sources: [] }), 3500),
+        ),
+      ])
     : { contextText: '', sources: [] };
 
   const enrichedSystemInstruction = evidence.contextText
@@ -599,7 +604,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
     'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow every explicit user command exactly: brand name, colors, dark/light theme, niche items/products/menu/projects, requested sections (pricing, FAQ, gallery, booking, calculator, testimonials, cart, etc.), and tone. Never reuse generic SaaS boilerplate or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user request. Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, include @media mobile breakpoints (collapsing nav links on small screens), zero external CDN/image URLs (use crisp inline SVG illustrations where visuals help), and complete valid <!DOCTYPE html> with embedded <style> and working vanilla <script>. Return JSON with: title, replyText (1-2 concise sentences), and html.';
 
   const ai = getClient();
-  const candidates = ['gemini-helium', FAST_LITE_MODEL, PRIMARY_MODEL];
+  const candidates = Array.from(new Set([PRIMARY_MODEL, FAST_LITE_MODEL]));
   const deadline = Date.now() + 14000;
   let lastError: unknown = new Error('No healthy website generation model available.');
   let raw = '';

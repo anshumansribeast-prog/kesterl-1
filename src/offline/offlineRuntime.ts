@@ -1481,7 +1481,7 @@ export async function handleOfflineApiRequest(
     if (!isAdmin && reasoningMode === 'deep' && !plan.allowDeepReasoning) {
       return jsonResponse(
         {
-          error: 'Deep Think reasoning requires Pro ($9/mo) or Max ($24/mo).',
+          error: 'Deep Think reasoning is part of Pro ($9/mo).',
           code: 'PLAN_UPGRADE_REQUIRED',
           requiredPlan: 'pro',
         },
@@ -1491,7 +1491,7 @@ export async function handleOfflineApiRequest(
     if (!isAdmin && isImageRequest && aspectRatio !== '1:1' && !plan.allowAllAspectRatios) {
       return jsonResponse(
         {
-          error: `Aspect ratio ${aspectRatio} requires Pro ($9/mo) or Max ($24/mo).`,
+          error: `Aspect ratio ${aspectRatio} is included in Pro ($9/mo).`,
           code: 'PLAN_UPGRADE_REQUIRED',
           requiredPlan: 'pro',
         },
@@ -2424,7 +2424,7 @@ export async function handleOfflineApiRequest(
     if (!isAdmin && aspectRatio !== '1:1' && !plan.allowAllAspectRatios) {
       return jsonResponse(
         {
-          error: `Aspect ratio ${aspectRatio} requires Pro ($9/mo) or Max ($24/mo).`,
+          error: `Aspect ratio ${aspectRatio} is included in Pro ($9/mo).`,
           code: 'PLAN_UPGRADE_REQUIRED',
           requiredPlan: 'pro',
         },

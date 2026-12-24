@@ -223,7 +223,7 @@ export function evaluateTurnEntitlements(
       allowed: false,
       code: 'PLAN_UPGRADE_REQUIRED',
       requiredPlan: 'pro',
-      error: 'Deep Think reasoning requires Pro ($9/mo) or Max ($24/mo). Switch to Fast/Balanced or upgrade your plan.',
+      error: 'Deep Think reasoning is part of Pro ($9/mo). Switch to Fast or Balanced, or use Upgrade in the sidebar.',
     };
   }
 
@@ -237,7 +237,7 @@ export function evaluateTurnEntitlements(
       allowed: false,
       code: 'PLAN_UPGRADE_REQUIRED',
       requiredPlan: 'pro',
-      error: `Custom aspect ratio ${input.aspectRatio} is included in Pro ($9/mo) and Max ($24/mo). Free supports 1:1 square artwork.`,
+      error: `Custom aspect ratio ${input.aspectRatio} is included in Pro ($9/mo). Free supports 1:1 square artwork.`,
     };
   }
 
@@ -246,7 +246,7 @@ export function evaluateTurnEntitlements(
       allowed: false,
       code: 'PLAN_UPGRADE_REQUIRED',
       requiredPlan: 'pro',
-      error: '2K HD Studio export requires Pro ($9/mo) or Max ($24/mo).',
+      error: '2K HD Studio export is included in Pro ($9/mo).',
     };
   }
 

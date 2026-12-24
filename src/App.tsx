@@ -79,6 +79,7 @@ import type {
   PaymentMethodRecord,
   ProjectWebsiteProfile,
   ReasoningEffort,
+  StripeBillingStatus,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
   VerifiedFact,
@@ -141,6 +142,7 @@ export default function App() {
     SubscriptionLedgerEntry[]
   >([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>([]);
+  const [stripeStatus, setStripeStatus] = useState<StripeBillingStatus | null>(null);
   const [adminAccessModalOpen, setAdminAccessModalOpen] = useState(false);
   const [adminAccessOpenedFromSignOut, setAdminAccessOpenedFromSignOut] =
     useState(false);
@@ -203,6 +205,7 @@ export default function App() {
     setCloudGreetings([]);
     setPaymentMethods([]);
     setSubscriptionLedger([]);
+    setStripeStatus(null);
     setAdminAccessModalOpen(false);
     setAdminAccessOpenedFromSignOut(false);
     setAdminAccessOverview(null);
@@ -321,7 +324,7 @@ export default function App() {
     [authToken, renewFirebaseSession, clearLocalSession],
   );
 
-  // Sync subscription ledger & saved payment methods when authenticated
+  // Sync subscription ledger, saved payment methods & Stripe status when authenticated
   useEffect(() => {
     if (!authToken) return;
     authFetch('/api/subscription')
@@ -330,6 +333,7 @@ export default function App() {
           ? safeParseJsonResponse<{
               ledger?: SubscriptionLedgerEntry[];
               paymentMethods?: PaymentMethodRecord[];
+              stripeStatus?: StripeBillingStatus;
             }>(res)
           : null,
       )
@@ -337,8 +341,60 @@ export default function App() {
         if (!data) return;
         if (Array.isArray(data.ledger)) setSubscriptionLedger(data.ledger);
         if (Array.isArray(data.paymentMethods)) setPaymentMethods(data.paymentMethods);
+        if (data.stripeStatus) setStripeStatus(data.stripeStatus);
       })
       .catch(() => {});
+  }, [authToken, authFetch]);
+
+  // Verify returning Stripe Checkout sessions (?stripe=success&session_id=cs_...)
+  const stripeVerifyHandledRef = useRef(false);
+  useEffect(() => {
+    if (!authToken || stripeVerifyHandledRef.current) return;
+    const rawSearch = window.location.search || '';
+    const hashQuery = window.location.hash.includes('?')
+      ? window.location.hash.slice(window.location.hash.indexOf('?'))
+      : '';
+    const params = new URLSearchParams(rawSearch || hashQuery);
+    const stripeResult = params.get('stripe');
+    const sessionId = params.get('session_id');
+    if (stripeResult === 'cancelled') {
+      stripeVerifyHandledRef.current = true;
+      setChatError('Stripe checkout was cancelled — your plan was not changed.');
+      setChatErrorCode(null);
+      return;
+    }
+    if (stripeResult === 'success' && sessionId && /^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
+      stripeVerifyHandledRef.current = true;
+      authFetch('/api/stripe/verify-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId }),
+      })
+        .then((res) =>
+          safeParseJsonResponse<{
+            verified?: boolean;
+            ledger?: SubscriptionLedgerEntry[];
+            stripeStatus?: StripeBillingStatus;
+            snapshot?: AssistantStateSnapshot;
+            error?: string;
+          }>(res),
+        )
+        .then((data) => {
+          if (data.snapshot) setSnapshot(data.snapshot);
+          if (Array.isArray(data.ledger)) setSubscriptionLedger(data.ledger);
+          if (data.stripeStatus) setStripeStatus(data.stripeStatus);
+          if (data.error) {
+            setChatError(data.error);
+          } else {
+            setChatError(null);
+            setChatErrorCode(null);
+          }
+          if (window.location.search.includes('stripe=')) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+          }
+        })
+        .catch(() => {});
+    }
   }, [authToken, authFetch]);
 
   const handleSignIn = async (email: string, password: string) => {
@@ -736,6 +792,7 @@ export default function App() {
         const data = await safeParseJsonResponse<{
           ledger?: SubscriptionLedgerEntry[];
           paymentMethods?: PaymentMethodRecord[];
+          stripeStatus?: StripeBillingStatus;
         }>(res);
         if (Array.isArray(data.ledger)) {
           setSubscriptionLedger(data.ledger);
@@ -743,11 +800,47 @@ export default function App() {
         if (Array.isArray(data.paymentMethods)) {
           setPaymentMethods(data.paymentMethods);
         }
+        if (data.stripeStatus) {
+          setStripeStatus(data.stripeStatus);
+        }
       }
     } catch {
       // Ignore background fetch failure
     }
   }, [authToken, authFetch]);
+
+  const handleStartStripeCheckout = async (
+    billingCycle: 'monthly' | 'annual',
+  ): Promise<{ url: string }> => {
+    const res = await authFetch('/api/stripe/create-checkout-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ billingCycle }),
+    });
+    const data = await safeParseJsonResponse<{ url?: string; error?: string }>(
+      res,
+      'Could not start Stripe Checkout.',
+    );
+    if (!res.ok || !data.url) {
+      throw new Error(data.error || 'Could not start Stripe Checkout.');
+    }
+    return { url: data.url };
+  };
+
+  const handleOpenStripePortal = async (): Promise<{ url: string }> => {
+    const res = await authFetch('/api/stripe/create-portal-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await safeParseJsonResponse<{ url?: string; error?: string }>(
+      res,
+      'Could not open Stripe billing portal.',
+    );
+    if (!res.ok || !data.url) {
+      throw new Error(data.error || 'Could not open Stripe billing portal.');
+    }
+    return { url: data.url };
+  };
 
   const handleAddPaymentMethod = async (
     input: NewPaymentMethodInput,
@@ -1615,7 +1708,6 @@ export default function App() {
               )
           : undefined
       }
-      onOpenPlansModal={handleOpenPlansModal}
       onStopGenerating={handleStopGenerating}
       onRegenerateLast={handleRegenerateLast}
       onEditAndResend={handleEditAndResend}
@@ -1699,7 +1791,6 @@ export default function App() {
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onPrimaryAction={handleNewChat}
-          onOpenPlansModal={handleOpenPlansModal}
         />
 
         <OfflineIndicator />
@@ -1726,7 +1817,10 @@ export default function App() {
                 <SettingsView
                   authFetch={authFetch}
                   paymentMethods={paymentMethods}
+                  stripeStatus={stripeStatus}
                   onSelectPlan={handleSelectPlan}
+                  onStartStripeCheckout={handleStartStripeCheckout}
+                  onOpenStripePortal={handleOpenStripePortal}
                   onAddPaymentMethod={handleAddPaymentMethod}
                   onSetDefaultPaymentMethod={handleSetDefaultPaymentMethod}
                   onDeletePaymentMethod={handleDeletePaymentMethod}
@@ -1762,7 +1856,10 @@ export default function App() {
         subscription={currentSubscription}
         ledger={subscriptionLedger}
         paymentMethods={paymentMethods}
+        stripeStatus={stripeStatus}
         onSelectPlan={handleSelectPlan}
+        onStartStripeCheckout={handleStartStripeCheckout}
+        onOpenStripePortal={handleOpenStripePortal}
         onAddPaymentMethod={handleAddPaymentMethod}
         onSetDefaultPaymentMethod={handleSetDefaultPaymentMethod}
         onDeletePaymentMethod={handleDeletePaymentMethod}

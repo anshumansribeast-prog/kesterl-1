@@ -19,7 +19,6 @@ import {
   Image as ImageIcon,
   Layout,
   Loader2,
-  Lock,
   Maximize2,
   Mic,
   MicOff,
@@ -569,6 +568,7 @@ export function ChatView({
   const [zoomedImage, setZoomedImage] = useState<ImageArtifact | null>(null);
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [proHint, setProHint] = useState<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
@@ -784,7 +784,7 @@ export function ChatView({
 
   const handleExportMarkdown = () => {
     if (!isPaidOrAdmin) {
-      onOpenPlansModal?.();
+      setProHint('Markdown export is included in Pro — use Upgrade in the sidebar to unlock it.');
       return;
     }
     if (messages.length === 0) return;
@@ -903,7 +903,6 @@ export function ChatView({
                     onClick={handleExportMarkdown}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#1A1918] transition-colors hover:border-[#D97757]/50 hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
                   >
-                    {!isPaidOrAdmin && <Lock className="h-3 w-3 text-[#D97757]" />}
                     <FileDown className="h-3 w-3" />
                     <span>Export .md</span>
                   </button>
@@ -1321,18 +1320,6 @@ export function ChatView({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
               <span className="flex-1">{errorMessage}</span>
               <div className="flex items-center gap-2">
-                {(errorCode === 'FREE_LIMIT_REACHED' ||
-                  errorCode === 'PLAN_UPGRADE_REQUIRED') &&
-                  onOpenPlansModal && (
-                    <button
-                      type="button"
-                      onClick={onOpenPlansModal}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#D97757] px-3 py-1 text-xs font-semibold text-white hover:bg-[#C66242] whitespace-nowrap"
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      <span>Upgrade Plan</span>
-                    </button>
-                  )}
                 {canRetry && onRetry && !isSending && (
                   <button
                     type="button"
@@ -1374,18 +1361,20 @@ export function ChatView({
                         type="button"
                         onClick={() => {
                           if (locked) {
-                            onOpenPlansModal?.();
+                            setProHint('Deep Think is included in Pro — use Upgrade in the sidebar to unlock it.');
                             return;
                           }
+                          setProHint(null);
                           setReasoningMode(mode.id);
                         }}
                         className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                           active
                             ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                            : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                            : locked
+                              ? 'text-[#6E6B63]/65 hover:text-[#1A1918] dark:text-[#A39F95]/65 dark:hover:text-[#F0EEE6]'
+                              : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
                         }`}
                       >
-                        {locked && <Lock className="h-2.5 w-2.5 text-[#D97757]" />}
                         <span>{mode.label}</span>
                       </button>
                     );
@@ -1426,18 +1415,20 @@ export function ChatView({
                             type="button"
                             onClick={() => {
                               if (locked) {
-                                onOpenPlansModal?.();
+                                setProHint(`Aspect ratio ${ratio} is included in Pro — use Upgrade in the sidebar to unlock it.`);
                                 return;
                               }
+                              setProHint(null);
                               setImageAspectRatio(ratio);
                             }}
                             className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
                               active
                                 ? 'bg-[#FFFFFF] text-[#D97757] shadow-2xs dark:bg-[#292824]'
-                                : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95]'
+                                : locked
+                                  ? 'text-[#6E6B63]/60 hover:text-[#1A1918] dark:text-[#A39F95]/60'
+                                  : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95]'
                             }`}
                           >
-                            {locked && <Lock className="h-2.5 w-2.5" />}
                             <span>{ratio}</span>
                           </button>
                         );
@@ -1487,6 +1478,12 @@ export function ChatView({
                 </span>
               </div>
             </div>
+
+            {proHint && (
+              <div className="mb-2 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                {proHint}
+              </div>
+            )}
 
             {attachments.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">

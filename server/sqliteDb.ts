@@ -364,6 +364,22 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE subscription_ledger ADD COLUMN payment_method_label TEXT;
     `,
   },
+  {
+    version: 5,
+    name: 'stripe_billing_and_webhooks',
+    sql: `
+      ALTER TABLE user_subscriptions ADD COLUMN stripe_customer_id TEXT;
+      ALTER TABLE user_subscriptions ADD COLUMN stripe_subscription_id TEXT;
+      CREATE INDEX IF NOT EXISTS idx_user_subs_stripe_customer ON user_subscriptions(stripe_customer_id);
+      CREATE INDEX IF NOT EXISTS idx_user_subs_stripe_sub ON user_subscriptions(stripe_subscription_id);
+
+      CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+        event_id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        processed_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -535,9 +551,82 @@ export function getUserSubscription(userId: string): UserSubscription {
     billingCycle: row.billing_cycle === 'annual' ? 'annual' : 'monthly',
     status: row.status === 'cancelled' ? 'cancelled' : 'active',
     maxConcurrentAgents: Number(row.max_concurrent_agents),
+    hasStripeSubscription: Boolean(row.stripe_subscription_id),
     startedAt: String(row.started_at),
     updatedAt: String(row.updated_at),
   };
+}
+
+export function getStripeIdsForUser(userId: string): {
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+} {
+  const db = getDb();
+  const row = db
+    .prepare(
+      'SELECT stripe_customer_id, stripe_subscription_id FROM user_subscriptions WHERE user_id = ? LIMIT 1',
+    )
+    .get(userId) as
+    | { stripe_customer_id?: string | null; stripe_subscription_id?: string | null }
+    | undefined;
+  return {
+    stripeCustomerId: row?.stripe_customer_id ? String(row.stripe_customer_id) : null,
+    stripeSubscriptionId: row?.stripe_subscription_id ? String(row.stripe_subscription_id) : null,
+  };
+}
+
+export function setStripeIdsForUser(
+  userId: string,
+  ids: { stripeCustomerId?: string | null; stripeSubscriptionId?: string | null },
+): void {
+  // Ensure subscription row exists first
+  getUserSubscription(userId);
+  const db = getDb();
+  const existing = getStripeIdsForUser(userId);
+  const nextCustomer =
+    ids.stripeCustomerId !== undefined ? ids.stripeCustomerId : existing.stripeCustomerId;
+  const nextSub =
+    ids.stripeSubscriptionId !== undefined
+      ? ids.stripeSubscriptionId
+      : existing.stripeSubscriptionId;
+  db.prepare(
+    'UPDATE user_subscriptions SET stripe_customer_id = ?, stripe_subscription_id = ?, updated_at = ? WHERE user_id = ?',
+  ).run(nextCustomer, nextSub, new Date().toISOString(), userId);
+}
+
+export function findUserIdByStripeRefs(refs: {
+  stripeCustomerId?: string | null;
+  stripeSubscriptionId?: string | null;
+}): string | null {
+  const db = getDb();
+  if (refs.stripeSubscriptionId) {
+    const bySub = db
+      .prepare('SELECT user_id FROM user_subscriptions WHERE stripe_subscription_id = ? LIMIT 1')
+      .get(refs.stripeSubscriptionId) as { user_id?: string } | undefined;
+    if (bySub?.user_id) return String(bySub.user_id);
+  }
+  if (refs.stripeCustomerId) {
+    const byCust = db
+      .prepare('SELECT user_id FROM user_subscriptions WHERE stripe_customer_id = ? LIMIT 1')
+      .get(refs.stripeCustomerId) as { user_id?: string } | undefined;
+    if (byCust?.user_id) return String(byCust.user_id);
+  }
+  return null;
+}
+
+export function hasProcessedStripeEvent(eventId: string): boolean {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT event_id FROM stripe_webhook_events WHERE event_id = ? LIMIT 1')
+    .get(eventId) as { event_id?: string } | undefined;
+  return Boolean(row?.event_id);
+}
+
+export function markStripeEventProcessed(eventId: string, eventType: string): void {
+  const db = getDb();
+  db.prepare(
+    'INSERT OR IGNORE INTO stripe_webhook_events (event_id, event_type, processed_at) VALUES (?, ?, ?)',
+  ).run(eventId, eventType, new Date().toISOString());
 }
 
 export interface SetSubscriptionOptions {

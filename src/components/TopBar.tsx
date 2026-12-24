@@ -59,21 +59,6 @@ export function TopBar({
       <div className="flex shrink-0 items-center gap-2">
         <PWAInstallButton />
 
-        {onOpenPlansModal && (
-          <button
-            type="button"
-            onClick={onOpenPlansModal}
-            aria-label={`Open Vesper plans (${currentPlanName} plan)`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1.5 text-xs font-medium text-[#1A1918] transition-colors hover:border-[#D97757]/50 hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6] dark:hover:border-[#D97757]/60 whitespace-nowrap shrink-0"
-          >
-            <span>{currentPlanName}</span>
-            <span className="text-[#6E6B63] dark:text-[#A39F95]" aria-hidden="true">·</span>
-            <span className="font-mono text-[11px] text-[#D97757] tabular-nums">
-              {currentPlanPriceUsd > 0 ? `$${currentPlanPriceUsd}/mo` : '$0'}
-            </span>
-          </button>
-        )}
-
         <button
           type="button"
           onClick={onToggleDarkMode}

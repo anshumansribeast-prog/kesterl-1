@@ -1,4 +1,4 @@
-export const PRIMARY_MODEL = 'gemini-4-hydrogen';
+export const PRIMARY_MODEL = 'gemini-helium';
 export const FAST_LITE_MODEL = 'gemini-3.5-flash-lite';
 export const DEFAULT_COOLDOWN_MS = 45_000;
 export const DAILY_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;

@@ -988,10 +988,10 @@ export async function executeKestrelChatTurn(input: {
     voiceMode: input.voiceMode,
   });
   const outerTimeoutMs = input.voiceMode
-    ? 6500
+    ? 8000
     : shouldSearchLiveWeb || needsWebEvidence
-      ? 17500
-      : 14500;
+      ? 22000
+      : 18500;
 
   let streamedDeltaCount = 0;
   try {
@@ -1166,11 +1166,17 @@ export async function executeKestrelChatTurn(input: {
       });
     }
 
+    const isAmbiguousRef =
+      /\b(meaning of this|what does this mean|what is this|explain this|about this)\b/i.test(
+        trimmed,
+      ) && trimmed.split(/\s+/).length <= 9;
     const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
-    const evidence = await fetchEvidence(trimmed).catch(() => ({
-      contextText: '',
-      sources: [] as GroundingSource[],
-    }));
+    const evidence = isAmbiguousRef
+      ? { contextText: '', sources: [] as GroundingSource[] }
+      : await fetchEvidence(trimmed).catch(() => ({
+          contextText: '',
+          sources: [] as GroundingSource[],
+        }));
     const synthesized = formatLiveEvidenceAnswer(
       trimmed,
       evidence.contextText,

@@ -213,7 +213,19 @@ export function needsLiveWebEvidenceQuery(
     return false;
   }
 
-  return q.length >= 12;
+  // Skip scraping for ambiguous pronoun follow-ups ("meaning of this", "explain that")
+  if (
+    /\b(meaning of this|what does this mean|what is this|explain this|tell me about this|about that)\b/i.test(
+      q,
+    )
+  ) {
+    return false;
+  }
+
+  // Only scrape live Wikipedia/RSS evidence when the prompt clearly asks about current/external facts, people, places, specs, or references
+  return /\b(latest|today|yesterday|news|score|weather|price|stock|release|version|changelog|who is|who was|when did|where is|history of|population of|capital of|founded|biography|election|president|prime minister|nasa|isro|rfc|documentation|docs)\b/i.test(
+    q,
+  );
 }
 
 export function scoreVerifiedFactMatch(
