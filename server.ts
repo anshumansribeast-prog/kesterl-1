@@ -88,6 +88,7 @@ import {
   persistStore,
   redeemAdminInvite,
   revokeAdminAccessOrInvite,
+  rewindConversationMessages,
   saveProjectAuditReport,
   submitAdminAccessRequest,
   updateMemoryNote,
@@ -115,43 +116,42 @@ import {
   runControlledSelfEvaluationPass,
   submitUserEvaluationFeedback,
 } from './server/evaluationEngine.ts';
-import { buildKnowledgeGraphForUser } from './server/knowledgeGraph.ts';
-import {
-  clipPublicWebUrl,
-  computeRelatedDocuments,
-  enrichLibraryDocument,
-  generateAndSaveResearchBrief,
-  generateStudyFlashcards,
-  synthesizeKnowledgeLibrary,
-} from './server/knowledgeCenterService.ts';
 import { runVersionedBenchmarkSuite } from './server/evaluationBenchmark.ts';
-import { retrieveContextChunks } from './server/contextRetrieval.ts';
 import {
-  ingestKnowledgeDocument,
-  reindexKnowledgeDocument,
-} from './server/knowledgeIngestion.ts';
-import {
-  deleteKnowledgeDocument,
+  consumeDailyQuota,
+  addPaymentMethod,
+  deletePaymentMethod,
+  getDailyUsage,
   getDatabaseDiagnostics,
   getEvaluationSummary,
-  getKnowledgeDocumentWithRawText,
+  getPaymentMethodById,
   getUserPreferences,
   getUserSubscription,
   initSqliteDb,
-  listAuthorizedKnowledgeChunks,
   listCategorizedMemories,
   listEvaluationBenchmarkRuns,
   listImprovementProposals,
-  listKnowledgeDocuments,
   listModelUsageLogs,
+  listPaymentMethods,
   listSqlProjects,
   listSubscriptionLedger,
   saveCategorizedMemory,
+  setDefaultPaymentMethod,
   setUserSubscriptionPlan,
-  updateKnowledgeDocumentReviewStatus,
   updateUserPreferences,
   upsertSqlProject,
 } from './server/sqliteDb.ts';
+import {
+  computePlanChargeUsd,
+  evaluateTurnEntitlements,
+  sanitizeAndTokenizePaymentMethod,
+  type NewPaymentMethodInput,
+} from './server/billingValidation.ts';
+import {
+  generateImageWithGemini,
+  normalizeAspectRatio,
+} from './server/imageGenerator.ts';
+import { detectImageGenerationIntent } from './src/utils/knowledgeEngine.ts';
 import {
   KESTREL_SUBSCRIPTION_PLANS,
   isValidSubscriptionTier,
@@ -168,14 +168,17 @@ import type {
   AgentCategory,
   AuditRecommendationFocus,
   AuthUser,
+  BillingCycle,
   GreetingCategory,
   GreetingQuote,
+  ImageAspectRatio,
   IndianVoicePersonaId,
   IndianVoiceProfileId,
   LanguageCode,
   MemoryCategory,
   MultimodalAttachment,
   ProjectWebsiteProfile,
+  ReasoningEffort,
   StructuredMemoryType,
   VerifiedFact,
 } from './src/types/assistant.ts';
@@ -481,7 +484,7 @@ async function createApp() {
   app.get('/api/admin/backup', requireAdmin, async (_req, res) => {
     try {
       const backup = await pgExportSanitizedBackup();
-      res.setHeader('Content-Disposition', 'attachment; filename="kestrel-backup.json"');
+      res.setHeader('Content-Disposition', 'attachment; filename="vesper-backup.json"');
       res.json(backup);
     } catch {
       res.status(500).json({ error: 'Failed to export database backup.' });
@@ -853,10 +856,46 @@ async function createApp() {
         ...(typeof a.extractedText === 'string'
           ? { extractedText: a.extractedText.slice(0, 16000) }
           : {}),
-        ...(typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/')
-          ? { dataUrl: a.dataUrl.slice(0, 600_000) }
+        ...(typeof a.dataUrl === 'string' &&
+        /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(a.dataUrl) &&
+        a.dataUrl.length <= 2_100_000
+          ? { dataUrl: a.dataUrl }
           : {}),
       }));
+  }
+
+  function sanitizeScopedDocumentIds(raw: unknown): string[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const ids = Array.from(
+      new Set(
+        raw
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0 && id.length <= 80),
+      ),
+    ).slice(0, 8);
+    return ids.length > 0 ? ids : undefined;
+  }
+
+  function normalizeChatOptions(body: Record<string, unknown>): {
+    safeForceRoute: 'auto' | 'website_builder' | 'image';
+    safeReasoningMode: ReasoningEffort;
+    safeAspectRatio: ImageAspectRatio;
+  } {
+    const safeForceRoute =
+      body.forceRoute === 'website_builder'
+        ? 'website_builder'
+        : body.forceRoute === 'image'
+          ? 'image'
+          : 'auto';
+    const safeReasoningMode: ReasoningEffort =
+      body.reasoningMode === 'fast' || body.reasoningMode === 'deep'
+        ? body.reasoningMode
+        : 'balanced';
+    const safeAspectRatio = normalizeAspectRatio(
+      body.imageAspectRatio ?? body.aspectRatio,
+    );
+    return { safeForceRoute, safeReasoningMode, safeAspectRatio };
   }
 
   app.post('/api/chat', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -864,12 +903,11 @@ async function createApp() {
     const {
       conversationId,
       message,
-      forceRoute,
       voiceMode,
       extraVerifiedFacts,
       extraGreetingQuotes,
       attachments,
-      forceAgents,
+      scopedDocumentIds,
     } = req.body ?? {};
     if (typeof message !== 'string' || message.trim().length === 0) {
       res.status(400).json({ error: 'Message text is required.' });
@@ -879,6 +917,47 @@ async function createApp() {
     const trimmed = message.trim();
     if (trimmed.length > 250000) {
       res.status(400).json({ error: 'Message exceeds 250,000 character limit.' });
+      return;
+    }
+
+    const { safeForceRoute, safeReasoningMode, safeAspectRatio } =
+      normalizeChatOptions(req.body ?? {});
+    const isAdmin = authUser.role === 'admin';
+    const userSub = getUserSubscription(authUser.id);
+    const isImageRequest =
+      safeForceRoute === 'image' ||
+      (safeForceRoute === 'auto' && detectImageGenerationIntent(trimmed).isImage);
+
+    const entitlement = evaluateTurnEntitlements({
+      planId: userSub.planId,
+      isAdmin,
+      reasoningMode: safeReasoningMode,
+      aspectRatio: safeAspectRatio,
+      isImageRequest,
+    });
+    if (!entitlement.allowed) {
+      res.status(403).json({
+        error: entitlement.error,
+        code: entitlement.code,
+        requiredPlan: entitlement.requiredPlan,
+      });
+      return;
+    }
+
+    const quota = consumeDailyQuota(
+      authUser.id,
+      userSub.planId,
+      isAdmin,
+      isImageRequest ? 'image' : 'message',
+    );
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: isImageRequest
+          ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images & HD studio export.'
+          : 'Daily message limit (15/day) reached on Free plan. Upgrade to Pro ($9/mo) or Max ($24/mo) to continue.',
+        code: 'FREE_LIMIT_REACHED',
+        usage: quota.usage,
+      });
       return;
     }
 
@@ -901,10 +980,6 @@ async function createApp() {
           .slice(0, 25)
       : [];
 
-    const cleanForceAgents = Array.isArray(forceAgents)
-      ? forceAgents.filter((a): a is string => typeof a === 'string').slice(0, 16)
-      : undefined;
-
     try {
       const turnStartedAt = Date.now();
       broadcastToUser(
@@ -918,11 +993,14 @@ async function createApp() {
         authUser,
         conversationId: targetConvId,
         userText: trimmed,
-        forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
+        forceRoute: safeForceRoute,
+        reasoningMode: safeReasoningMode,
+        imageAspectRatio: safeAspectRatio,
         voiceMode: Boolean(voiceMode),
         extraVerifiedFacts: sanitizedExtraFacts,
         extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
         attachments: sanitizeAttachments(attachments),
+        scopedDocumentIds: sanitizeScopedDocumentIds(scopedDocumentIds),
       });
 
       const turnLatencyMs = Math.max(1, Date.now() - turnStartedAt);
@@ -991,12 +1069,11 @@ async function createApp() {
     const {
       conversationId,
       message,
-      forceRoute,
       voiceMode,
       extraVerifiedFacts,
       extraGreetingQuotes,
       attachments,
-      forceAgents,
+      scopedDocumentIds,
     } = req.body ?? {};
     if (typeof message !== 'string' || message.trim().length === 0) {
       res.status(400).json({ error: 'Message text is required.' });
@@ -1006,6 +1083,47 @@ async function createApp() {
     const trimmed = message.trim();
     if (trimmed.length > 250000) {
       res.status(400).json({ error: 'Message exceeds 250,000 character limit.' });
+      return;
+    }
+
+    const { safeForceRoute, safeReasoningMode, safeAspectRatio } =
+      normalizeChatOptions(req.body ?? {});
+    const isAdmin = authUser.role === 'admin';
+    const userSub = getUserSubscription(authUser.id);
+    const isImageRequest =
+      safeForceRoute === 'image' ||
+      (safeForceRoute === 'auto' && detectImageGenerationIntent(trimmed).isImage);
+
+    const entitlement = evaluateTurnEntitlements({
+      planId: userSub.planId,
+      isAdmin,
+      reasoningMode: safeReasoningMode,
+      aspectRatio: safeAspectRatio,
+      isImageRequest,
+    });
+    if (!entitlement.allowed) {
+      res.status(403).json({
+        error: entitlement.error,
+        code: entitlement.code,
+        requiredPlan: entitlement.requiredPlan,
+      });
+      return;
+    }
+
+    const quota = consumeDailyQuota(
+      authUser.id,
+      userSub.planId,
+      isAdmin,
+      isImageRequest ? 'image' : 'message',
+    );
+    if (!quota.allowed) {
+      res.status(429).json({
+        error: isImageRequest
+          ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images & HD studio export.'
+          : 'Daily message limit (15/day) reached on Free plan. Upgrade to Pro ($9/mo) or Max ($24/mo) to continue.',
+        code: 'FREE_LIMIT_REACHED',
+        usage: quota.usage,
+      });
       return;
     }
 
@@ -1028,29 +1146,6 @@ async function createApp() {
           .slice(0, 25)
       : [];
 
-    const cleanForceAgents = Array.isArray(forceAgents)
-      ? forceAgents.filter((a): a is string => typeof a === 'string').slice(0, 16)
-      : undefined;
-
-    let outcome;
-    try {
-      outcome = await executeKestrelChatTurn({
-        authUser,
-        conversationId: targetConvId,
-        userText: trimmed,
-        forceRoute: forceRoute === 'website_builder' ? 'website_builder' : 'auto',
-        voiceMode: Boolean(voiceMode),
-        extraVerifiedFacts: sanitizedExtraFacts,
-        extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
-        attachments: sanitizeAttachments(attachments),
-      });
-    } catch (err) {
-      res.status(502).json({
-        error: extractReadableError(err) || 'Chat generation failed.',
-      });
-      return;
-    }
-
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -1058,52 +1153,128 @@ async function createApp() {
       res.flushHeaders();
     }
 
-    const fullText = outcome.assistantMessage.content;
-    const stepSize = voiceMode
-      ? Math.max(120, Math.ceil(fullText.length / 4))
-      : fullText.length > 6000
-        ? 240
-        : fullText.length > 1500
-          ? 80
-          : 24;
-    const delayMs = voiceMode ? 0 : fullText.length > 6000 ? 4 : 8;
-    const chunks: string[] = [];
-    for (let i = 0; i < fullText.length; i += stepSize) {
-      chunks.push(fullText.slice(i, i + stepSize));
-    }
-    if (chunks.length === 0) {
-      chunks.push(fullText);
-    }
-
+    const abortController = new AbortController();
     let clientDisconnected = false;
     res.on('close', () => {
       if (!res.writableEnded) {
         clientDisconnected = true;
+        abortController.abort();
       }
     });
 
-    for (const piece of chunks) {
-      if (clientDisconnected) break;
-      res.write(`data: ${JSON.stringify({ type: 'delta', text: piece })}\n\n`);
-      if (delayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs));
-      }
-    }
+    const turnStartedAt = Date.now();
+    let streamedDeltaChunks = 0;
 
-    if (!clientDisconnected) {
-      res.write(
-        `data: ${JSON.stringify({
-          type: 'done',
-          payload: {
-            conversation: outcome.conversation,
-            userMessage: outcome.userMessage,
-            assistantMessage: outcome.assistantMessage,
-            extractedMemories: outcome.extractedMemories,
-            updatedProjectProfiles: outcome.updatedProjectProfiles,
-            snapshot: outcome.snapshot,
+    broadcastToUser(
+      authUser.id,
+      'chat:start',
+      { messagePreview: trimmed.slice(0, 120) },
+      { conversationId: targetConvId },
+    );
+
+    try {
+      const outcome = await executeKestrelChatTurn({
+        authUser,
+        conversationId: targetConvId,
+        userText: trimmed,
+        forceRoute: safeForceRoute,
+        reasoningMode: safeReasoningMode,
+        imageAspectRatio: safeAspectRatio,
+        voiceMode: Boolean(voiceMode),
+        extraVerifiedFacts: sanitizedExtraFacts,
+        extraGreetingQuotes: sanitizeExtraGreetings(extraGreetingQuotes),
+        attachments: sanitizeAttachments(attachments),
+        scopedDocumentIds: sanitizeScopedDocumentIds(scopedDocumentIds),
+        abortSignal: abortController.signal,
+        onDelta: (delta) => {
+          if (clientDisconnected || !delta) return;
+          streamedDeltaChunks += 1;
+          res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
+        },
+      });
+
+      if (clientDisconnected) return;
+
+      const turnLatencyMs = Math.max(1, Date.now() - turnStartedAt);
+
+      void pgUpsertConversationAndMessages({
+        ownerId: authUser.id,
+        ownerUser: authUser,
+        conversationId: outcome.conversation.id,
+        title: outcome.conversation.title,
+        messages: [
+          {
+            id: outcome.userMessage.id,
+            role: outcome.userMessage.role,
+            content: outcome.userMessage.content,
+            createdAt: outcome.userMessage.createdAt,
           },
-        })}\n\n`,
+          {
+            id: outcome.assistantMessage.id,
+            role: outcome.assistantMessage.role,
+            content: outcome.assistantMessage.content,
+            modelUsed: outcome.assistantMessage.modelUsed,
+            providerUsed: outcome.assistantMessage.providerUsed,
+            verificationStatus: outcome.assistantMessage.verificationStatus,
+            sources: outcome.assistantMessage.sources,
+            latencyMs: turnLatencyMs,
+            createdAt: outcome.assistantMessage.createdAt,
+          },
+        ],
+      }).catch(() => {});
+
+      broadcastToUser(
+        authUser.id,
+        'chat:complete',
+        {
+          messageId: outcome.assistantMessage.id,
+          modelUsed: outcome.assistantMessage.modelUsed,
+          providerUsed: outcome.assistantMessage.providerUsed,
+        },
+        { conversationId: outcome.conversation.id },
       );
+
+      // For fast local/native turns (greetings, math, offline fallback), emit content over SSE if no upstream chunks arrived
+      if (streamedDeltaChunks === 0 && outcome.assistantMessage.content) {
+        const fullText = outcome.assistantMessage.content;
+        const stepSize = voiceMode ? Math.max(120, Math.ceil(fullText.length / 4)) : 96;
+        for (let i = 0; i < fullText.length; i += stepSize) {
+          if (clientDisconnected) break;
+          res.write(
+            `data: ${JSON.stringify({ type: 'delta', text: fullText.slice(i, i + stepSize) })}\n\n`,
+          );
+        }
+      }
+
+      if (!clientDisconnected) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: 'done',
+            payload: {
+              conversation: outcome.conversation,
+              userMessage: outcome.userMessage,
+              assistantMessage: outcome.assistantMessage,
+              extractedMemories: outcome.extractedMemories,
+              updatedProjectProfiles: outcome.updatedProjectProfiles,
+              snapshot: outcome.snapshot,
+            },
+          })}\n\n`,
+        );
+        res.end();
+      }
+    } catch (err) {
+      if (clientDisconnected || abortController.signal.aborted) {
+        return;
+      }
+      const messageText = extractReadableError(err) || 'Chat generation failed.';
+      broadcastToUser(
+        authUser.id,
+        'chat:error',
+        { error: messageText },
+        { conversationId: targetConvId },
+      );
+      logger.error('chat', messageText, { userId: authUser.id });
+      res.write(`data: ${JSON.stringify({ type: 'error', error: messageText })}\n\n`);
       res.end();
     }
   });
@@ -1416,6 +1587,32 @@ async function createApp() {
     },
   );
 
+  app.post(
+    '/api/conversations/:id/rewind',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const keepCountRaw = req.body?.keepCount;
+      const keepCount =
+        typeof keepCountRaw === 'number' && Number.isFinite(keepCountRaw)
+          ? Math.max(0, Math.floor(keepCountRaw))
+          : -1;
+      if (keepCount < 0) {
+        res.status(400).json({ error: 'keepCount must be a non-negative integer.' });
+        return;
+      }
+      const updated = rewindConversationMessages(authUser.id, req.params.id, keepCount);
+      if (!updated) {
+        res.status(404).json({ error: 'Conversation not found.' });
+        return;
+      }
+      res.json({
+        conversation: updated,
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
   app.get('/api/ai-database', requireAuth, (_req, res) => {
     const store = getStore();
     res.json({
@@ -1594,7 +1791,7 @@ async function createApp() {
       const authUser = req.authUser!;
       if (authUser.role === 'admin') {
         res.status(400).json({
-          error: 'Your account already has Kestrel Admin Workspace access.',
+          error: 'Your account already has Vesper Admin Workspace access.',
         });
         return;
       }
@@ -1602,7 +1799,7 @@ async function createApp() {
       const cleanReason =
         typeof reason === 'string' && reason.trim()
           ? reason.trim().slice(0, 500)
-          : 'Requesting Kestrel Admin Workspace access.';
+          : 'Requesting Vesper Admin Workspace access.';
 
       const request = submitAdminAccessRequest({
         requesterUid: authUser.id,
@@ -1632,7 +1829,7 @@ async function createApp() {
     const cleanReason =
       typeof reason === 'string' && reason.trim()
         ? reason.trim().slice(0, 500)
-        : 'Requesting Kestrel Admin Workspace access.';
+        : 'Requesting Vesper Admin Workspace access.';
 
     const request = submitAdminAccessRequest({
       requesterName: cleanName,
@@ -1755,13 +1952,156 @@ async function createApp() {
     });
   });
 
-  // --- Kestrel Subscription Plans ($0 Free / $1 Pro / $4 Max) ---
+  // --- Usage Quota, Image Generation & Payment Methods / Subscriptions ---
+  app.get('/api/usage', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const subscription = getUserSubscription(authUser.id);
+    const usage = getDailyUsage(
+      authUser.id,
+      subscription.planId,
+      authUser.role === 'admin',
+    );
+    res.json({ usage, subscription });
+  });
+
+  app.post('/api/images/generate', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const { prompt, aspectRatio, quality } = req.body ?? {};
+    if (typeof prompt !== 'string' || prompt.trim().length < 2) {
+      res.status(400).json({ error: 'An image prompt is required.' });
+      return;
+    }
+
+    const isAdmin = authUser.role === 'admin';
+    const sub = getUserSubscription(authUser.id);
+    const safeRatio = normalizeAspectRatio(aspectRatio);
+    const safeQuality: 'standard' | 'hd' = quality === 'hd' ? 'hd' : 'standard';
+
+    const entitlement = evaluateTurnEntitlements({
+      planId: sub.planId,
+      isAdmin,
+      aspectRatio: safeRatio,
+      isImageRequest: true,
+      quality: safeQuality,
+    });
+    if (!entitlement.allowed) {
+      res.status(403).json({
+        error: entitlement.error,
+        code: entitlement.code,
+        requiredPlan: entitlement.requiredPlan,
+      });
+      return;
+    }
+
+    const quota = consumeDailyQuota(authUser.id, sub.planId, isAdmin, 'image');
+    if (!quota.allowed) {
+      res.status(429).json({
+        error:
+          'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo) for 40 daily images.',
+        code: 'FREE_LIMIT_REACHED',
+        usage: quota.usage,
+      });
+      return;
+    }
+
+    try {
+      const imageArtifact = await generateImageWithGemini({
+        prompt: prompt.trim(),
+        aspectRatio: safeRatio,
+        quality: safeQuality,
+      });
+      res.status(201).json({
+        imageArtifact,
+        usage: quota.usage,
+        snapshot: getSnapshotForUser(authUser),
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: extractReadableError(err) || 'Image generation failed.',
+      });
+    }
+  });
+
+  app.get('/api/billing/payment-methods', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      paymentMethods: listPaymentMethods(req.authUser!.id),
+    });
+  });
+
+  app.post('/api/billing/payment-methods', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const body = (req.body ?? {}) as Partial<NewPaymentMethodInput> & { setAsDefault?: boolean };
+    const validated = sanitizeAndTokenizePaymentMethod(
+      authUser.id,
+      {
+        type: body.type || 'card',
+        cardNumber: body.cardNumber,
+        expiryMonth: body.expiryMonth,
+        expiryYear: body.expiryYear,
+        cvv: body.cvv,
+        holderName: body.holderName,
+        upiId: body.upiId,
+        walletProvider: body.walletProvider,
+      },
+      { isDefault: body.setAsDefault !== false },
+    );
+
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const saved = addPaymentMethod(validated.record);
+    res.status(201).json({
+      paymentMethod: saved,
+      paymentMethods: listPaymentMethods(authUser.id),
+      snapshot: getSnapshotForUser(authUser),
+    });
+  });
+
+  app.patch(
+    '/api/billing/payment-methods/:id/default',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const ok = setDefaultPaymentMethod(authUser.id, req.params.id);
+      if (!ok) {
+        res.status(404).json({ error: 'Payment method not found.' });
+        return;
+      }
+      res.json({
+        paymentMethods: listPaymentMethods(authUser.id),
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
+  app.delete(
+    '/api/billing/payment-methods/:id',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const removed = deletePaymentMethod(authUser.id, req.params.id);
+      if (!removed) {
+        res.status(404).json({ error: 'Payment method not found.' });
+        return;
+      }
+      res.json({
+        paymentMethods: listPaymentMethods(authUser.id),
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
   app.get('/api/subscription', requireAuth, (req: AuthenticatedRequest, res) => {
     const authUser = req.authUser!;
+    const subscription = getUserSubscription(authUser.id);
     res.json({
-      subscription: getUserSubscription(authUser.id),
+      subscription,
       plans: KESTREL_SUBSCRIPTION_PLANS,
       ledger: listSubscriptionLedger(authUser.id),
+      paymentMethods: listPaymentMethods(authUser.id),
+      usage: getDailyUsage(authUser.id, subscription.planId, authUser.role === 'admin'),
     });
   });
 
@@ -1770,7 +2110,8 @@ async function createApp() {
     requireAuth,
     (req: AuthenticatedRequest, res) => {
       const authUser = req.authUser!;
-      const { planId, confirmed } = req.body ?? {};
+      const { planId, billingCycle, paymentMethodId, newPaymentMethod, confirmed } =
+        req.body ?? {};
       if (!isValidSubscriptionTier(planId)) {
         res.status(400).json({ error: 'Valid planId (free, pro, max) is required.' });
         return;
@@ -1781,441 +2122,74 @@ async function createApp() {
         });
         return;
       }
-      const outcome = setUserSubscriptionPlan(authUser.id, planId);
+
+      const cycle: BillingCycle = billingCycle === 'annual' ? 'annual' : 'monthly';
+      const chargeAmountUsd = computePlanChargeUsd(planId, cycle);
+      let chosenPaymentMethod =
+        typeof paymentMethodId === 'string' && paymentMethodId.trim()
+          ? getPaymentMethodById(paymentMethodId.trim(), authUser.id)
+          : null;
+
+      if (chargeAmountUsd > 0 && !chosenPaymentMethod) {
+        if (newPaymentMethod && typeof newPaymentMethod === 'object') {
+          const pmInput = newPaymentMethod as Partial<NewPaymentMethodInput>;
+          const tokenized = sanitizeAndTokenizePaymentMethod(
+            authUser.id,
+            {
+              type: pmInput.type || 'card',
+              cardNumber: pmInput.cardNumber,
+              expiryMonth: pmInput.expiryMonth,
+              expiryYear: pmInput.expiryYear,
+              cvv: pmInput.cvv,
+              holderName: pmInput.holderName,
+              upiId: pmInput.upiId,
+              walletProvider: pmInput.walletProvider,
+            },
+            { isDefault: true },
+          );
+          if (!tokenized.ok) {
+            res.status(400).json({ error: tokenized.error });
+            return;
+          }
+          chosenPaymentMethod = addPaymentMethod(tokenized.record);
+        } else {
+          const savedMethods = listPaymentMethods(authUser.id);
+          chosenPaymentMethod =
+            savedMethods.find((m) => m.isDefault) || savedMethods[0] || null;
+        }
+
+        if (!chosenPaymentMethod) {
+          res.status(400).json({
+            error: 'Add or select a valid Card, UPI, or Wallet payment method before upgrading.',
+            code: 'PAYMENT_METHOD_REQUIRED',
+          });
+          return;
+        }
+      }
+
+      const outcome = setUserSubscriptionPlan(authUser.id, planId, {
+        billingCycle: cycle,
+        amountChargedUsd: chargeAmountUsd,
+        paymentMethodLabel: chosenPaymentMethod?.label,
+      });
+
+      const usage = getDailyUsage(
+        authUser.id,
+        outcome.subscription.planId,
+        authUser.role === 'admin',
+      );
       res.json({
         subscription: outcome.subscription,
         ledgerEntry: outcome.ledgerEntry,
         ledger: listSubscriptionLedger(authUser.id),
+        paymentMethods: listPaymentMethods(authUser.id),
+        usage,
         snapshot: getSnapshotForUser(authUser),
       });
     },
   );
 
-  // (Agents and Tasks workspaces removed)
-
-  // --- Knowledge Centre & Knowledge Graph ---
-  app.get(
-    '/api/knowledge/graph',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const store = getStore();
-      const userConvs = store.conversations
-        .filter((c) => c.ownerId === req.authUser!.id)
-        .map((c) => ({ id: c.id, title: c.title }));
-      const graph = buildKnowledgeGraphForUser({
-        user: req.authUser!,
-        verifiedFacts: store.verifiedFacts,
-        documents: listKnowledgeDocuments(req.authUser!.id),
-        conversationTitles: userConvs,
-      });
-      res.json({
-        graph,
-        categorizedMemories: listCategorizedMemories(req.authUser!.id),
-        verifiedFactsCount: store.verifiedFacts.length,
-        documents: listKnowledgeDocuments(req.authUser!.id),
-      });
-    },
-  );
-
-  // --- Knowledge Core Document Ingestion, Provenance, Search & Review Queue ---
-  app.get(
-    '/api/knowledge/documents',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const projectId =
-        typeof req.query.projectId === 'string' && req.query.projectId.trim()
-          ? req.query.projectId.trim()
-          : undefined;
-      res.json({
-        documents: listKnowledgeDocuments(req.authUser!.id, projectId),
-      });
-    },
-  );
-
-  app.post(
-    '/api/knowledge/documents',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const {
-        title,
-        content,
-        fileName,
-        sourceType,
-        sourceUrl,
-        publisher,
-        version,
-        licenseStatus,
-        accessScope,
-        projectId,
-      } = req.body ?? {};
-
-      if (typeof title !== 'string' || typeof content !== 'string') {
-        res.status(400).json({ error: 'Document title and content are required.' });
-        return;
-      }
-
-      const result = await ingestKnowledgeDocument({
-        ownerId: req.authUser!.id,
-        isAdmin: req.authUser!.role === 'admin',
-        projectId: typeof projectId === 'string' ? projectId : null,
-        title,
-        content,
-        fileName: typeof fileName === 'string' ? fileName : undefined,
-        sourceType,
-        sourceUrl: typeof sourceUrl === 'string' ? sourceUrl : undefined,
-        publisher: typeof publisher === 'string' ? publisher : undefined,
-        version: typeof version === 'string' ? version : undefined,
-        licenseStatus,
-        accessScope,
-        embedFn: hasGeminiApiKey() ? embedText : undefined,
-      });
-
-      if (!result.ok || !result.document) {
-        res.status(400).json({ error: result.error || 'Document ingestion failed.' });
-        return;
-      }
-
-      res.status(201).json({
-        document: result.document,
-        documents: listKnowledgeDocuments(req.authUser!.id),
-      });
-    },
-  );
-
-  app.post(
-    '/api/knowledge/documents/:id/reindex',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { content, title, version } = req.body ?? {};
-      const result = await reindexKnowledgeDocument({
-        id: req.params.id,
-        ownerId: req.authUser!.id,
-        isAdmin: req.authUser!.role === 'admin',
-        updatedContent: typeof content === 'string' ? content : undefined,
-        updatedTitle: typeof title === 'string' ? title : undefined,
-        updatedVersion: typeof version === 'string' ? version : undefined,
-        embedFn: hasGeminiApiKey() ? embedText : undefined,
-      });
-
-      if (!result.ok || !result.document) {
-        res.status(404).json({ error: result.error || 'Unable to re-index document.' });
-        return;
-      }
-
-      res.json({
-        document: result.document,
-        documents: listKnowledgeDocuments(req.authUser!.id),
-      });
-    },
-  );
-
-  app.post(
-    '/api/knowledge/documents/:id/review',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const { status } = req.body ?? {};
-      if (status !== 'approved' && status !== 'rejected' && status !== 'awaiting_review') {
-        res.status(400).json({ error: 'Review status must be approved, rejected, or awaiting_review.' });
-        return;
-      }
-      const updated = updateKnowledgeDocumentReviewStatus({
-        id: req.params.id,
-        ownerId: req.authUser!.id,
-        isAdmin: req.authUser!.role === 'admin',
-        reviewStatus: status,
-      });
-      if (!updated) {
-        res.status(404).json({ error: 'Document not found or permission denied.' });
-        return;
-      }
-      res.json({
-        document: updated,
-        documents: listKnowledgeDocuments(req.authUser!.id),
-      });
-    },
-  );
-
-  app.delete(
-    '/api/knowledge/documents/:id',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const removed = deleteKnowledgeDocument({
-        id: req.params.id,
-        ownerId: req.authUser!.id,
-        isAdmin: req.authUser!.role === 'admin',
-      });
-      if (!removed) {
-        res.status(404).json({ error: 'Knowledge document not found or access denied.' });
-        return;
-      }
-      res.json({
-        documents: listKnowledgeDocuments(req.authUser!.id),
-      });
-    },
-  );
-
-  app.get(
-    '/api/knowledge/search',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const queryText = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-      if (!queryText) {
-        res.json({ chunks: [] });
-        return;
-      }
-      const store = getStore();
-      const authorizedChunks = listAuthorizedKnowledgeChunks(req.authUser!.id);
-      const chunks = retrieveContextChunks({
-        query: queryText,
-        verifiedFacts: store.verifiedFacts,
-        knowledgeChunks: authorizedChunks,
-        projectProfiles: req.authUser!.role === 'admin' ? listProjectProfiles() : [],
-        topK: 6,
-        minScore: 0.2,
-      });
-      res.json({ chunks });
-    },
-  );
-
-  // --- Knowledge Center Unified Library, Reader, Clipper, Research Brief, Synthesis & Study ---
-  app.get(
-    '/api/knowledge/library',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const store = getStore();
-      const rawDocs = listKnowledgeDocuments(req.authUser!.id);
-      const documents = rawDocs.map((doc) => {
-        const full = getKnowledgeDocumentWithRawText(doc.id, req.authUser!.id);
-        return enrichLibraryDocument(doc, full?.rawText);
-      });
-      const memoryNotes = listCategorizedMemories(req.authUser!.id, undefined, 80);
-      const verifiedFacts = store.verifiedFacts.slice(0, 120).map((f) => ({
-        id: f.id,
-        topic: f.topic,
-        summary: f.summary,
-        category: f.category,
-        sourceUrls: f.sourceUrls,
-        sourceTitles: f.sourceTitles,
-        confidence: f.confidence,
-        verifiedAt: f.verifiedAt,
-        updatedAt: f.updatedAt,
-      }));
-      const totalChunks = documents.reduce((acc, d) => acc + d.chunkCount, 0);
-      const awaitingReviewCount = documents.filter(
-        (d) => d.reviewStatus === 'awaiting_review',
-      ).length;
-
-      res.json({
-        documents,
-        verifiedFacts,
-        memoryNotes,
-        stats: {
-          totalEntries: documents.length + verifiedFacts.length + memoryNotes.length,
-          totalDocuments: documents.length,
-          totalChunks,
-          verifiedFactsCount: verifiedFacts.length,
-          memoryNotesCount: memoryNotes.length,
-          awaitingReviewCount,
-        },
-      });
-    },
-  );
-
-  app.get(
-    '/api/knowledge/documents/:id',
-    requireAuth,
-    (req: AuthenticatedRequest, res) => {
-      const found = getKnowledgeDocumentWithRawText(req.params.id, req.authUser!.id);
-      if (!found) {
-        res.status(404).json({ error: 'Knowledge document not found or access denied.' });
-        return;
-      }
-      const allDocs = listKnowledgeDocuments(req.authUser!.id);
-      const candidates = allDocs
-        .filter((d) => d.id !== found.doc.id)
-        .slice(0, 30)
-        .map((d) => {
-          const other = getKnowledgeDocumentWithRawText(d.id, req.authUser!.id);
-          return {
-            id: d.id,
-            title: d.title,
-            text: other?.rawText || d.title,
-          };
-        });
-      const related = computeRelatedDocuments(
-        { id: found.doc.id, title: found.doc.title, text: found.rawText },
-        candidates,
-        4,
-      );
-      res.json({
-        document: enrichLibraryDocument(found.doc, found.rawText),
-        rawText: found.rawText,
-        related,
-      });
-    },
-  );
-
-  app.post(
-    '/api/knowledge/clip-url',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { url, accessScope, projectId } = req.body ?? {};
-      if (typeof url !== 'string' || !url.trim()) {
-        res.status(400).json({ error: 'A valid public URL is required.' });
-        return;
-      }
-      const clipped = await clipPublicWebUrl(url.trim());
-      if (!clipped.ok || !clipped.content || !clipped.title) {
-        res.status(400).json({ error: clipped.error || 'Could not extract content from URL.' });
-        return;
-      }
-      const ingested = await ingestKnowledgeDocument({
-        ownerId: req.authUser!.id,
-        isAdmin: req.authUser!.role === 'admin',
-        projectId: typeof projectId === 'string' ? projectId : null,
-        title: clipped.title,
-        content: clipped.content,
-        sourceType: 'official_docs',
-        sourceUrl: clipped.finalUrl || url.trim(),
-        publisher: clipped.publisher,
-        licenseStatus: 'verified_permitted',
-        accessScope,
-        embedFn: hasGeminiApiKey() ? embedText : undefined,
-      });
-      if (!ingested.ok || !ingested.document) {
-        res.status(400).json({ error: ingested.error || 'Failed to ingest clipped article.' });
-        return;
-      }
-      res.status(201).json({
-        document: enrichLibraryDocument(ingested.document, clipped.content),
-        clippedTitle: clipped.title,
-        finalUrl: clipped.finalUrl,
-      });
-    },
-  );
-
-  app.post(
-    '/api/knowledge/generate-brief',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { topic, projectId } = req.body ?? {};
-      if (typeof topic !== 'string' || topic.trim().length < 2) {
-        res.status(400).json({ error: 'Research topic is required.' });
-        return;
-      }
-      const brief = await generateAndSaveResearchBrief({
-        topic: topic.trim(),
-        ownerId: req.authUser!.id,
-        isAdmin: req.authUser!.role === 'admin',
-        projectId: typeof projectId === 'string' ? projectId : null,
-      });
-      if (!brief.ok || !brief.document) {
-        res.status(400).json({ error: brief.error || 'Unable to generate research brief.' });
-        return;
-      }
-      const full = getKnowledgeDocumentWithRawText(brief.document.id, req.authUser!.id);
-      res.status(201).json({
-        document: enrichLibraryDocument(brief.document, full?.rawText),
-        providerUsed: brief.providerUsed,
-        sourceCount: brief.sourceCount,
-      });
-    },
-  );
-
-  app.post(
-    '/api/knowledge/synthesize',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { query, mode, documentId } = req.body ?? {};
-      const validModes = new Set(['answer', 'gaps', 'compare', 'tldr']);
-      const safeMode = validModes.has(mode) ? mode : 'answer';
-
-      let singleDoc: { id: string; title: string; rawText: string } | undefined;
-      if (typeof documentId === 'string' && documentId.trim()) {
-        const found = getKnowledgeDocumentWithRawText(documentId.trim(), req.authUser!.id);
-        if (!found) {
-          res.status(404).json({ error: 'Document not found or access denied.' });
-          return;
-        }
-        singleDoc = { id: found.doc.id, title: found.doc.title, rawText: found.rawText };
-      }
-
-      if (safeMode !== 'tldr' && (typeof query !== 'string' || query.trim().length < 2)) {
-        res.status(400).json({ error: 'Please enter a research question or topic.' });
-        return;
-      }
-
-      const store = getStore();
-      const result = await synthesizeKnowledgeLibrary({
-        mode: safeMode,
-        query: typeof query === 'string' ? query : singleDoc?.title || 'Summary',
-        verifiedFacts: store.verifiedFacts,
-        knowledgeChunks: listAuthorizedKnowledgeChunks(req.authUser!.id),
-        singleDoc,
-      });
-      res.json(result);
-    },
-  );
-
-  app.post(
-    '/api/knowledge/flashcards',
-    requireAuth,
-    async (req: AuthenticatedRequest, res) => {
-      const { documentId, topic, maxCards } = req.body ?? {};
-      let sourceTitle = typeof topic === 'string' && topic.trim() ? topic.trim() : 'Knowledge Library';
-      let sourceText = '';
-      let docId: string | undefined;
-
-      if (typeof documentId === 'string' && documentId.trim()) {
-        const found = getKnowledgeDocumentWithRawText(documentId.trim(), req.authUser!.id);
-        if (!found) {
-          res.status(404).json({ error: 'Document not found or access denied.' });
-          return;
-        }
-        sourceTitle = found.doc.title;
-        sourceText = found.rawText;
-        docId = found.doc.id;
-      } else {
-        const store = getStore();
-        const searchTopic = typeof topic === 'string' && topic.trim() ? topic.trim() : '';
-        if (searchTopic) {
-          const hits = retrieveContextChunks({
-            query: searchTopic,
-            verifiedFacts: store.verifiedFacts,
-            knowledgeChunks: listAuthorizedKnowledgeChunks(req.authUser!.id),
-            topK: 6,
-            minScore: 0.12,
-          });
-          sourceText = hits.map((h) => `## ${h.title}\n${h.text}`).join('\n\n');
-        } else {
-          const docs = listKnowledgeDocuments(req.authUser!.id).slice(0, 3);
-          const snippets = docs.map((d) => {
-            const full = getKnowledgeDocumentWithRawText(d.id, req.authUser!.id);
-            return `## ${d.title}\n${(full?.rawText || '').slice(0, 1200)}`;
-          });
-          const facts = store.verifiedFacts
-            .slice(0, 6)
-            .map((f) => `- **${f.topic}**: ${f.summary}`)
-            .join('\n');
-          sourceText = [...snippets, facts ? `## Verified Facts\n${facts}` : ''].filter(Boolean).join('\n\n');
-        }
-      }
-
-      if (sourceText.trim().length < 25) {
-        res.status(400).json({ error: 'Not enough indexed content yet to generate flashcards. Add a note or pick a document first.' });
-        return;
-      }
-
-      const deck = await generateStudyFlashcards({
-        topic: sourceTitle,
-        documentId: docId,
-        sourceTitle,
-        text: sourceText,
-        maxCards: typeof maxCards === 'number' ? maxCards : 6,
-      });
-      res.json(deck);
-    },
-  );
+  // (Knowledge Center, Agents, and Tasks workspaces removed from Vesper)
 
   app.post(
     '/api/memories/categorized',
@@ -2878,14 +2852,7 @@ export class ErrorOverlay extends HTMLElement {}
   attachWebSocketServer(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    logger.info('server', `Kestrel server listening on http://0.0.0.0:${PORT}`);
-    (globalThis as unknown as { __kestrelRagDocCount?: () => number }).__kestrelRagDocCount = () => {
-      try {
-        return listKnowledgeDocuments('admin-owner', undefined, 500).length;
-      } catch {
-        return 0;
-      }
-    };
+    logger.info('server', `Vesper server listening on http://0.0.0.0:${PORT}`);
     initTrainingLoopOnServerStart();
   });
 }

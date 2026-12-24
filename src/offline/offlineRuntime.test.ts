@@ -193,7 +193,7 @@ test('syncSnapshotToOfflineCache allows seamless continuation when switching fro
   assert.equal(state.memoryNotes.length, 1);
 });
 
-test('offline workspace centres, explicit-only summoning, and Hindi bilingual chat work end-to-end', async () => {
+test('offline workspace endpoints, Hindi bilingual chat, image studio, quota gating, and payment checkout work end-to-end', async () => {
   configureOfflineStorageForTests(createMemoryStorage());
 
   const guestRes = await handleOfflineApiRequest('/api/auth/guest', {
@@ -204,23 +204,20 @@ test('offline workspace centres, explicit-only summoning, and Hindi bilingual ch
   const authHeader = { Authorization: `Bearer ${guest.token}` };
   const convId = guest.snapshot.conversations[0].id;
 
-  // 1. All workspace centre GET endpoints must return 200 (never 404/501)
+  // 1. Active workspace endpoints return 200 (never 404/501)
   for (const endpoint of [
     '/api/plans',
     '/api/subscription',
-    '/api/agents',
-    '/api/tasks',
-    '/api/knowledge/graph',
-    '/api/models/router',
+    '/api/billing/payment-methods',
+    '/api/state',
     '/api/projects/overview',
-    '/api/activity',
     '/api/settings/kestrel',
   ]) {
     const res = await handleOfflineApiRequest(endpoint, { headers: authHeader });
     assert.equal(res.status, 200, `Expected 200 from offline ${endpoint}`);
   }
 
-  // 2. Normal Hindi chat does NOT summon specialist agents and answers in Hindi Devanagari
+  // 2. Normal Hindi chat answers in Hindi Devanagari
   const hiGreet = await handleOfflineApiRequest('/api/chat', {
     method: 'POST',
     headers: authHeader,
@@ -230,7 +227,6 @@ test('offline workspace centres, explicit-only summoning, and Hindi bilingual ch
     }),
   });
   const hiGreetJson = await hiGreet.json();
-  assert.equal(hiGreetJson.assistantMessage.summonedAgents?.length ?? 0, 0);
   assert.match(hiGreetJson.assistantMessage.content, /[\u0900-\u097F]/);
 
   // 3. Hindi name memory capture & recall
@@ -255,76 +251,70 @@ test('offline workspace centres, explicit-only summoning, and Hindi bilingual ch
   const hiRecallJson = await hiRecall.json();
   assert.match(hiRecallJson.assistantMessage.content, /राहुल|Rahul/);
 
-  // 4. Explicit summon triggers matching agent and updates Task Centre + Knowledge Graph
-  const summonChat = await handleOfflineApiRequest('/api/chat', {
+  // 4. Image generation creates a sanitized SVG imageArtifact & Free gates 16:9 / Deep Think
+  const gatedDeep = await handleOfflineApiRequest('/api/chat', {
     method: 'POST',
     headers: authHeader,
     body: JSON.stringify({
       conversationId: convId,
-      message: 'Kestrel, summon the database engineer',
+      message: 'Analyze quantum error correction',
+      reasoningMode: 'deep',
     }),
   });
-  const summonChatJson = await summonChat.json();
-  assert.equal(summonChatJson.assistantMessage.summonedAgents.length, 1);
-  assert.equal(
-    summonChatJson.assistantMessage.summonedAgents[0].definitionId,
-    'database-engineer',
-  );
+  assert.equal(gatedDeep.status, 403);
+  const gatedDeepJson = await gatedDeep.json();
+  assert.equal(gatedDeepJson.code, 'PLAN_UPGRADE_REQUIRED');
 
-  // 5. Agent Centre summon + register + categorized memory + settings + subscription checkout
-  const registerAgent = await handleOfflineApiRequest('/api/agents/register', {
+  const imgRes = await handleOfflineApiRequest('/api/chat', {
     method: 'POST',
     headers: authHeader,
     body: JSON.stringify({
-      name: 'Hindi Tutor Agent',
-      role: 'Bilingual Tutor',
-      category: 'Creative & Communication',
-      specialisation: 'Conversational Hindi coaching',
+      conversationId: convId,
+      message: '/imagine Terracotta mountain dusk',
     }),
   });
-  assert.equal(registerAgent.status, 201);
+  assert.equal(imgRes.status, 200);
+  const imgJson = await imgRes.json();
+  assert.equal(imgJson.assistantMessage.verificationStatus, 'image_artifact');
+  assert.ok(imgJson.assistantMessage.imageArtifact?.svgMarkup?.includes('<svg'));
 
-  const directSummon = await handleOfflineApiRequest('/api/agents/summon', {
-    method: 'POST',
-    headers: authHeader,
-    body: JSON.stringify({ agentIds: [], taskDescription: 'Audit SQL schema' }),
-  });
-  assert.equal(directSummon.ok, true);
-  const directJson = await directSummon.json();
-  assert.ok(directJson.instances.length >= 2);
-
-  const memPost = await handleOfflineApiRequest('/api/memories/categorized', {
+  // 5. Save memory note, add payment method (without raw PAN stored), and upgrade to Pro ($9/mo)
+  const memPost = await handleOfflineApiRequest('/api/memory-notes', {
     method: 'POST',
     headers: authHeader,
     body: JSON.stringify({
+      category: 'project',
       content: 'Use PostgreSQL with read replicas',
-      memoryType: 'project',
     }),
   });
-  assert.equal(memPost.ok, true);
+  assert.equal(memPost.status, 201);
 
-  const sqlPost = await handleOfflineApiRequest('/api/projects/sql', {
+  const pmPost = await handleOfflineApiRequest('/api/billing/payment-methods', {
     method: 'POST',
     headers: authHeader,
-    body: JSON.stringify({ name: 'Atlas DB', techSpecs: 'PostgreSQL 16' }),
+    body: JSON.stringify({
+      type: 'upi',
+      upiId: 'rahul.vesper@okicici',
+    }),
   });
-  assert.equal(sqlPost.ok, true);
-
-  const graphAfter = await (
-    await handleOfflineApiRequest('/api/knowledge/graph', { headers: authHeader })
-  ).json();
-  assert.ok(graphAfter.graph.nodes.length >= 4);
-  assert.ok(graphAfter.categorizedMemories.length >= 1);
+  assert.equal(pmPost.status, 201);
+  const pmJson = await pmPost.json();
+  assert.ok(pmJson.paymentMethod.id);
 
   const subRes = await handleOfflineApiRequest('/api/subscription/checkout', {
     method: 'POST',
     headers: authHeader,
-    body: JSON.stringify({ planId: 'pro', confirmed: true }),
+    body: JSON.stringify({
+      planId: 'pro',
+      billingCycle: 'monthly',
+      paymentMethodId: pmJson.paymentMethod.id,
+      confirmed: true,
+    }),
   });
   assert.equal(subRes.status, 200);
   const subJson = await subRes.json();
   assert.equal(subJson.subscription.planId, 'pro');
-  assert.equal(subJson.subscription.priceMonthlyUsd, 1);
+  assert.equal(subJson.subscription.priceMonthlyUsd, 9);
 
   const settingsPut = await handleOfflineApiRequest('/api/settings/kestrel', {
     method: 'PUT',
@@ -336,4 +326,5 @@ test('offline workspace centres, explicit-only summoning, and Hindi bilingual ch
   assert.equal(settingsJson.preferences.preferredLanguage, 'hi');
   assert.equal(settingsJson.preferences.voiceOutputEnabled, true);
 });
+
 

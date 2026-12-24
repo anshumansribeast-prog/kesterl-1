@@ -413,11 +413,16 @@ export function safeEvaluateMathExpression(expression: string): {
   formatted?: string;
   error?: string;
 } {
-  const cleaned = expression.replace(/,/g, '').replace(/\s+/g, '');
+  const cleaned = expression
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/,/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
   if (!cleaned || cleaned.length > 140) {
     return { ok: false, error: 'Invalid or oversized expression.' };
   }
-  if (!/^[0-9+\-*/().%]+$/.test(cleaned)) {
+  if (!/^[0-9+\-*/().%^a-z]+$/.test(cleaned)) {
     return { ok: false, error: 'Unsupported characters in arithmetic expression.' };
   }
 
@@ -439,12 +444,12 @@ export function safeEvaluateMathExpression(expression: string): {
   };
 
   const parseTerm = (): number => {
-    let val = parseFactor();
+    let val = parsePower();
     while (pos < cleaned.length) {
       const op = cleaned[pos];
       if (op === '*' || op === '/' || op === '%') {
         pos += 1;
-        const rhs = parseFactor();
+        const rhs = parsePower();
         if ((op === '/' || op === '%') && rhs === 0) {
           throw new Error('Division by zero');
         }
@@ -454,6 +459,16 @@ export function safeEvaluateMathExpression(expression: string): {
       }
     }
     return val;
+  };
+
+  const parsePower = (): number => {
+    const base = parseFactor();
+    if (pos < cleaned.length && cleaned[pos] === '^') {
+      pos += 1;
+      const exp = parsePower();
+      return Math.pow(base, exp);
+    }
+    return base;
   };
 
   const parseFactor = (): number => {
@@ -477,6 +492,24 @@ export function safeEvaluateMathExpression(expression: string): {
       }
       pos += 1;
       return inner;
+    }
+    const fnMatch = cleaned.slice(pos).match(/^(sqrt|cbrt|abs)\(/);
+    if (fnMatch) {
+      const fnName = fnMatch[1];
+      pos += fnMatch[0].length;
+      const arg = parseExpression();
+      if (cleaned[pos] !== ')') {
+        throw new Error('Mismatched parenthesis');
+      }
+      pos += 1;
+      if (fnName === 'sqrt') {
+        if (arg < 0) throw new Error('Square root of negative number');
+        return Math.sqrt(arg);
+      }
+      if (fnName === 'cbrt') {
+        return Math.cbrt(arg);
+      }
+      return Math.abs(arg);
     }
     const numMatch = cleaned.slice(pos).match(/^(?:\d+\.?\d*|\.\d+)/);
     if (!numMatch) {
@@ -510,13 +543,50 @@ export function safeEvaluateMathExpression(expression: string): {
 }
 
 export function detectExactMathQuery(userText: string): string | null {
-  const trimmed = userText.trim();
-  const explicitMatch = trimmed.match(
-    /^(?:calculate|compute|eval(?:uate)?|what is|solve)?\s*([0-9(),.\s+\-*/%]{3,120})\s*\??$/i,
+  const withoutGreeting = userText
+    .trim()
+    .replace(
+      /^(?:(?:hi|hello|hey|namaste|ok|okay|please|pls|dear)\s*(?:vesper|kestrel|there|ai)?[,!:\s]+)+/i,
+      '',
+    )
+    .replace(/\?+$/, '')
+    .trim();
+
+  // Natural-language square root / cube root / percentage / power queries
+  const sqrtMatch = withoutGreeting.match(
+    /^(?:(?:calculate|compute|find|what(?:'s| is)|solve(?:\s+for)?)\s+)?(?:the\s+)?square\s+root\s+of\s+([0-9(),.\s+\-*/^]+)$/i,
+  );
+  if (sqrtMatch) {
+    return `sqrt(${sqrtMatch[1].trim()})`;
+  }
+
+  const cbrtMatch = withoutGreeting.match(
+    /^(?:(?:calculate|compute|find|what(?:'s| is)|solve(?:\s+for)?)\s+)?(?:the\s+)?cube\s+root\s+of\s+([0-9(),.\s+\-*/^]+)$/i,
+  );
+  if (cbrtMatch) {
+    return `cbrt(${cbrtMatch[1].trim()})`;
+  }
+
+  const pctOfMatch = withoutGreeting.match(
+    /^(?:(?:calculate|compute|find|what(?:'s| is))\s+)?([0-9]+(?:\.[0-9]+)?)\s*%\s*of\s+([0-9(),.\s+\-*/^]+)$/i,
+  );
+  if (pctOfMatch) {
+    return `(${pctOfMatch[1]} / 100) * (${pctOfMatch[2].trim()})`;
+  }
+
+  const powWordMatch = withoutGreeting.match(
+    /^(?:(?:calculate|compute|find|what(?:'s| is))\s+)?([0-9]+(?:\.[0-9]+)?)\s+(squared|cubed)$/i,
+  );
+  if (powWordMatch) {
+    return `${powWordMatch[1]}^${powWordMatch[2].toLowerCase() === 'squared' ? 2 : 3}`;
+  }
+
+  const explicitMatch = withoutGreeting.match(
+    /^(?:calculate|compute|eval(?:uate)?|what(?:'s| is)|solve)?\s*([0-9(),.\s+\-*/%^×÷]{2,120}|(?:sqrt|cbrt|abs)\([0-9(),.\s+\-*/%^]+\))$/i,
   );
   if (!explicitMatch) return null;
   const candidate = explicitMatch[1].trim();
-  if (!/[+\-*/%]/.test(candidate)) return null;
+  if (!/[+\-*/%^×÷]|\b(?:sqrt|cbrt|abs)\(/i.test(candidate)) return null;
   if (!/\d/.test(candidate)) return null;
   return candidate;
 }

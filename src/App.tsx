@@ -10,10 +10,13 @@ import { AdminAccessModal } from './components/AdminAccessModal';
 import { AuthView } from './components/AuthView';
 import { ChatView, type ForceRouteMode } from './components/ChatView';
 import { GreetingsFactsView } from './components/GreetingsFactsView';
-import { KnowledgeCentreView } from './components/KnowledgeCentreView';
 import { MemoryNotesView } from './components/MemoryNotesView';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PlansModal } from './components/PlansModal';
+import {
+  type NewPaymentMethodInput,
+  type PlanCheckoutOptions,
+  PlansModal,
+} from './components/PlansModal';
 import { ProjectAuditsTab } from './components/ProjectAuditsTab';
 import { ProjectCentreView } from './components/ProjectCentreView';
 import { SettingsView } from './components/SettingsView';
@@ -70,9 +73,12 @@ import type {
   ChatMessage,
   GreetingCategory,
   GreetingQuote,
+  ImageAspectRatio,
   MemoryCategory,
   MultimodalAttachment,
+  PaymentMethodRecord,
   ProjectWebsiteProfile,
+  ReasoningEffort,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
   VerifiedFact,
@@ -122,14 +128,19 @@ export default function App() {
     text: string;
     forceRoute: ForceRouteMode;
     attachments?: MultimodalAttachment[];
+    reasoningMode?: ReasoningEffort;
+    imageAspectRatio?: ImageAspectRatio;
   } | null>(null);
+  const chatAbortRef = useRef<AbortController | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [chatErrorCode, setChatErrorCode] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(true);
   const [plansModalOpen, setPlansModalOpen] = useState(false);
   const [subscriptionLedger, setSubscriptionLedger] = useState<
     SubscriptionLedgerEntry[]
   >([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>([]);
   const [adminAccessModalOpen, setAdminAccessModalOpen] = useState(false);
   const [adminAccessOpenedFromSignOut, setAdminAccessOpenedFromSignOut] =
     useState(false);
@@ -179,6 +190,7 @@ export default function App() {
         navigate(pathForView('chat', resolvedConvId), { replace: true });
       }
       setChatError(null);
+      setChatErrorCode(null);
     },
     [navigate],
   );
@@ -189,12 +201,15 @@ export default function App() {
     setSnapshot(null);
     setCloudFacts([]);
     setCloudGreetings([]);
+    setPaymentMethods([]);
+    setSubscriptionLedger([]);
     setAdminAccessModalOpen(false);
     setAdminAccessOpenedFromSignOut(false);
     setAdminAccessOverview(null);
     setActiveConversationId('');
     setLastFailedSend(null);
     setChatError(null);
+    setChatErrorCode(null);
     navigate(AUTH_PATH, { replace: true });
   }, [navigate]);
 
@@ -261,7 +276,7 @@ export default function App() {
       }
       setLoadError(null);
     } catch {
-      setLoadError('Unable to initialize Kestrel workspace.');
+      setLoadError('Unable to initialize Vesper workspace.');
     } finally {
       setLoading(false);
     }
@@ -305,6 +320,26 @@ export default function App() {
     },
     [authToken, renewFirebaseSession, clearLocalSession],
   );
+
+  // Sync subscription ledger & saved payment methods when authenticated
+  useEffect(() => {
+    if (!authToken) return;
+    authFetch('/api/subscription')
+      .then((res) =>
+        res.ok
+          ? safeParseJsonResponse<{
+              ledger?: SubscriptionLedgerEntry[];
+              paymentMethods?: PaymentMethodRecord[];
+            }>(res)
+          : null,
+      )
+      .then((data) => {
+        if (!data) return;
+        if (Array.isArray(data.ledger)) setSubscriptionLedger(data.ledger);
+        if (Array.isArray(data.paymentMethods)) setPaymentMethods(data.paymentMethods);
+      })
+      .catch(() => {});
+  }, [authToken, authFetch]);
 
   const handleSignIn = async (email: string, password: string) => {
     const res = await kestrelFetch('/api/auth/login', {
@@ -352,9 +387,9 @@ export default function App() {
       token: string;
       snapshot: AssistantStateSnapshot;
       error?: string;
-    }>(res, 'Could not start Free Chat.');
+    }>(res, 'Could not start Guest Workspace.');
     if (!res.ok) {
-      throw new Error(data.error || 'Could not start Free Chat.');
+      throw new Error(data.error || 'Could not start Guest Workspace.');
     }
     applyAuthenticatedSnapshot(data.token, data.snapshot);
   };
@@ -564,7 +599,7 @@ export default function App() {
     isAdmin,
   );
 
-  // Bounded live training polling while admin is signed in and either training is running or viewing Training & Facts
+  // Bounded live training polling while admin is signed in and training is active
   const trainingStatus = snapshot?.trainingState?.status;
   const shouldPollTraining =
     Boolean(authToken) &&
@@ -599,7 +634,6 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [shouldPollTraining]);
 
-  // Deduplicated Firestore sync for newly trained verified facts (quota-safe)
   const syncedFactTimestampsRef = useRef<Map<string, string>>(new Map());
   useEffect(() => {
     if (!isFirebaseUser || !isAdmin || !snapshot?.user?.id || !snapshot.verifiedFacts) {
@@ -650,6 +684,7 @@ export default function App() {
 
   const handleNewChat = async () => {
     setChatError(null);
+    setChatErrorCode(null);
     setLastFailedSend(null);
     try {
       const res = await authFetch('/api/conversations', {
@@ -692,19 +727,6 @@ export default function App() {
     }
   };
 
-  const refreshSnapshotState = useCallback(async () => {
-    if (!authToken) return;
-    try {
-      const res = await authFetch('/api/state');
-      if (res.ok) {
-        const next = await safeParseJsonResponse<AssistantStateSnapshot>(res);
-        setSnapshot(next);
-      }
-    } catch {
-      // Ignore background refresh error
-    }
-  }, [authToken, authFetch]);
-
   const handleOpenPlansModal = useCallback(async () => {
     setPlansModalOpen(true);
     if (!authToken) return;
@@ -713,25 +735,107 @@ export default function App() {
       if (res.ok) {
         const data = await safeParseJsonResponse<{
           ledger?: SubscriptionLedgerEntry[];
+          paymentMethods?: PaymentMethodRecord[];
         }>(res);
         if (Array.isArray(data.ledger)) {
           setSubscriptionLedger(data.ledger);
         }
+        if (Array.isArray(data.paymentMethods)) {
+          setPaymentMethods(data.paymentMethods);
+        }
       }
     } catch {
-      // Ignore ledger fetch failure
+      // Ignore background fetch failure
     }
   }, [authToken, authFetch]);
 
-  const handleSelectPlan = async (planId: SubscriptionTierId) => {
+  const handleAddPaymentMethod = async (
+    input: NewPaymentMethodInput,
+  ): Promise<PaymentMethodRecord | void> => {
+    const res = await authFetch('/api/billing/payment-methods', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    const data = await safeParseJsonResponse<{
+      paymentMethod?: PaymentMethodRecord;
+      paymentMethods?: PaymentMethodRecord[];
+      snapshot?: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Could not save payment method.');
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not save payment method.');
+    }
+    if (Array.isArray(data.paymentMethods)) {
+      setPaymentMethods(data.paymentMethods);
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+    return data.paymentMethod;
+  };
+
+  const handleSetDefaultPaymentMethod = async (id: string) => {
+    const res = await authFetch(
+      `/api/billing/payment-methods/${encodeURIComponent(id)}/default`,
+      { method: 'PATCH' },
+    );
+    const data = await safeParseJsonResponse<{
+      paymentMethods?: PaymentMethodRecord[];
+      snapshot?: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Could not set default payment method.');
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not set default payment method.');
+    }
+    if (Array.isArray(data.paymentMethods)) {
+      setPaymentMethods(data.paymentMethods);
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  const handleDeletePaymentMethod = async (id: string) => {
+    const res = await authFetch(
+      `/api/billing/payment-methods/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
+    const data = await safeParseJsonResponse<{
+      paymentMethods?: PaymentMethodRecord[];
+      snapshot?: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Could not delete payment method.');
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not delete payment method.');
+    }
+    if (Array.isArray(data.paymentMethods)) {
+      setPaymentMethods(data.paymentMethods);
+    }
+    if (data.snapshot) {
+      setSnapshot(data.snapshot);
+    }
+  };
+
+  const handleSelectPlan = async (
+    planId: SubscriptionTierId,
+    options?: PlanCheckoutOptions,
+  ) => {
     const res = await authFetch('/api/subscription/checkout', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ planId, confirmed: true }),
+      body: JSON.stringify({
+        planId,
+        billingCycle: options?.billingCycle ?? 'monthly',
+        paymentMethodId: options?.paymentMethodId,
+        newPaymentMethod: options?.newPaymentMethod,
+        confirmed: true,
+      }),
     });
     const data = await safeParseJsonResponse<{
       snapshot?: AssistantStateSnapshot;
       ledger?: SubscriptionLedgerEntry[];
+      paymentMethods?: PaymentMethodRecord[];
       error?: string;
     }>(res, 'Unable to update subscription plan.');
     if (!res.ok) {
@@ -740,73 +844,60 @@ export default function App() {
     if (Array.isArray(data.ledger)) {
       setSubscriptionLedger(data.ledger);
     }
+    if (Array.isArray(data.paymentMethods)) {
+      setPaymentMethods(data.paymentMethods);
+    }
     if (data.snapshot) {
       setSnapshot(data.snapshot);
+      setChatError(null);
+      setChatErrorCode(null);
     }
   };
 
-  const handleDecideApproval = async (
-    approvalId: string,
-    decision: 'approved' | 'denied',
-  ) => {
-    const res = await authFetch(
-      `/api/approvals/${encodeURIComponent(approvalId)}/decision`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision }),
-      },
-    );
-    const data = await safeParseJsonResponse<{
-      snapshot?: AssistantStateSnapshot;
-      error?: string;
-    }>(res, 'Failed to process approval decision.');
-    if (!res.ok) {
-      setChatError(data.error || 'Failed to process approval decision.');
-      return;
-    }
-    if (data.snapshot) {
-      const next = data.snapshot;
-      setSnapshot({
-        ...next,
-        conversations: next.conversations.map((conv) => ({
-          ...conv,
-          messages: conv.messages.map((m) =>
-            m.pendingApproval?.id === approvalId
-              ? {
-                  ...m,
-                  pendingApproval: {
-                    ...m.pendingApproval,
-                    status: decision,
-                  },
-                }
-              : m,
-          ),
-        })),
-      });
-    }
+  const handleStopGenerating = () => {
+    chatAbortRef.current?.abort();
+    chatAbortRef.current = null;
   };
 
   const handleSendMessage = async (
     text: string,
     forceRoute: ForceRouteMode,
     attachments?: MultimodalAttachment[],
-    options?: { voiceMode?: boolean },
+    options?: {
+      voiceMode?: boolean;
+      reasoningMode?: ReasoningEffort;
+      imageAspectRatio?: ImageAspectRatio;
+    },
   ) => {
     if (!activeConversation) return;
+    chatAbortRef.current?.abort();
+    const abortController = new AbortController();
+    chatAbortRef.current = abortController;
+
     setIsSending(true);
     setPendingUserText(text);
     setStreamingReplyText('');
     setLastFailedSend(null);
     setChatError(null);
+    setChatErrorCode(null);
     try {
+      const resolvedRoute =
+        forceRoute === 'image'
+          ? 'image'
+          : isAdmin
+            ? forceRoute
+            : 'auto';
+
       const res = await authFetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: abortController.signal,
         body: JSON.stringify({
           conversationId: activeConversation.id,
           message: text,
-          forceRoute: isAdmin ? forceRoute : 'auto',
+          forceRoute: resolvedRoute,
+          reasoningMode: options?.reasoningMode ?? 'balanced',
+          imageAspectRatio: options?.imageAspectRatio ?? '1:1',
           voiceMode: Boolean(options?.voiceMode),
           extraVerifiedFacts: cloudFacts.slice(0, 20),
           extraGreetingQuotes: cloudGreetings.slice(0, 30),
@@ -815,9 +906,13 @@ export default function App() {
       });
 
       if (!res.ok) {
-        const errData = await safeParseJsonResponse<{ error?: string }>(res).catch(
-          () => ({ error: undefined }),
-        );
+        const errData = await safeParseJsonResponse<{
+          error?: string;
+          code?: string;
+        }>(res).catch(() => ({ error: undefined, code: undefined }));
+        if (errData.code) {
+          setChatErrorCode(errData.code);
+        }
         throw new Error(errData.error || 'Request failed');
       }
 
@@ -829,7 +924,12 @@ export default function App() {
         snapshot?: AssistantStateSnapshot;
       } | null = null;
 
-      if (res.body && typeof res.body.getReader === 'function') {
+      const contentType = res.headers.get('content-type') || '';
+      if (
+        contentType.includes('text/event-stream') &&
+        res.body &&
+        typeof res.body.getReader === 'function'
+      ) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -846,16 +946,27 @@ export default function App() {
               .split('\n')
               .find((l) => l.startsWith('data: '));
             if (!line) continue;
+            let parsed: {
+              type?: string;
+              text?: string;
+              error?: string;
+              code?: string;
+              payload?: typeof finalPayload;
+            } | null = null;
             try {
-              const parsed = JSON.parse(line.slice(6));
-              if (parsed.type === 'delta' && typeof parsed.text === 'string') {
-                accumulated += parsed.text;
-                setStreamingReplyText(accumulated);
-              } else if (parsed.type === 'done' && parsed.payload) {
-                finalPayload = parsed.payload;
-              }
+              parsed = JSON.parse(line.slice(6));
             } catch {
-              // Ignore malformed partial chunk
+              continue;
+            }
+            if (!parsed) continue;
+            if (parsed.type === 'delta' && typeof parsed.text === 'string') {
+              accumulated += parsed.text;
+              setStreamingReplyText(accumulated);
+            } else if (parsed.type === 'done' && parsed.payload) {
+              finalPayload = parsed.payload;
+            } else if (parsed.type === 'error') {
+              if (parsed.code) setChatErrorCode(parsed.code);
+              throw new Error(parsed.error || 'Chat generation failed.');
             }
           }
         }
@@ -864,7 +975,7 @@ export default function App() {
       }
 
       if (!finalPayload?.snapshot) {
-        throw new Error('Incomplete response received from Kestrel.');
+        throw new Error('Incomplete response received from Vesper.');
       }
 
       setSnapshot(finalPayload.snapshot);
@@ -895,15 +1006,81 @@ export default function App() {
         }
       }
     } catch (err) {
-      setLastFailedSend({ text, forceRoute, attachments });
-      setChatError(
-        err instanceof Error ? err.message : 'Unable to send message.',
-      );
+      const wasAborted =
+        abortController.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError');
+      if (!wasAborted) {
+        setLastFailedSend({
+          text,
+          forceRoute,
+          attachments,
+          reasoningMode: options?.reasoningMode,
+          imageAspectRatio: options?.imageAspectRatio,
+        });
+        setChatError(
+          err instanceof Error ? err.message : 'Unable to send message.',
+        );
+      }
     } finally {
+      if (chatAbortRef.current === abortController) {
+        chatAbortRef.current = null;
+      }
       setIsSending(false);
       setPendingUserText(null);
       setStreamingReplyText(null);
     }
+  };
+
+  const handleRewindAndSend = async (
+    keepCount: number,
+    newText: string,
+    forceRoute: ForceRouteMode = 'auto',
+    options?: { reasoningMode?: ReasoningEffort },
+  ) => {
+    if (!activeConversation || isSending) return;
+    const res = await authFetch(
+      `/api/conversations/${encodeURIComponent(activeConversation.id)}/rewind`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keepCount }),
+      },
+    );
+    const data = await safeParseJsonResponse<{
+      snapshot?: AssistantStateSnapshot;
+      error?: string;
+    }>(res, 'Could not update conversation history.');
+    if (!res.ok || !data.snapshot) {
+      setChatError(data.error || 'Could not update conversation history.');
+      return;
+    }
+    setSnapshot(data.snapshot);
+    await handleSendMessage(newText, forceRoute, undefined, options);
+  };
+
+  const handleRegenerateLast = async (options?: {
+    reasoningMode?: ReasoningEffort;
+  }) => {
+    if (!activeConversation || isSending) return;
+    const msgs = activeConversation.messages;
+    let lastUserIdx = -1;
+    for (let i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i].role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx < 0) return;
+    await handleRewindAndSend(lastUserIdx, msgs[lastUserIdx].content, 'auto', options);
+  };
+
+  const handleEditAndResend = async (
+    messageIndex: number,
+    newText: string,
+    options?: { reasoningMode?: ReasoningEffort },
+  ) => {
+    if (!activeConversation || isSending || !newText.trim()) return;
+    await handleRewindAndSend(messageIndex, newText.trim(), 'auto', options);
   };
 
   const handleCreateVerifiedFact = async (input: {
@@ -1311,22 +1488,22 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-zinc-50 text-sm text-zinc-600 dark:bg-zinc-950 dark:text-zinc-400">
-        Loading Kestrel...
+      <div className="flex h-screen items-center justify-center bg-[#FAF9F5] text-sm text-[#6E6B63] dark:bg-[#1A1917] dark:text-[#A39F95]">
+        Loading Vesper...
       </div>
     );
   }
 
   if (loadError) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-zinc-50 px-4 text-center dark:bg-zinc-950">
-        <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#FAF9F5] px-4 text-center dark:bg-[#1A1917]">
+        <p className="text-sm font-medium text-[#1A1918] dark:text-[#F0EEE6]">
           {loadError}
         </p>
         <button
           type="button"
           onClick={fetchAuthStatus}
-          className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-medium text-white hover:bg-teal-800"
+          className="rounded-lg bg-[#D97757] px-4 py-2 text-xs font-medium text-white hover:bg-[#C66242]"
         >
           Retry Connection
         </button>
@@ -1371,7 +1548,6 @@ export default function App() {
     cloudGreetings.length > 0 ? cloudGreetings : snapshot.greetingQuotes ?? [];
 
   const chatPath = pathForView('chat', activeConversation?.id);
-  const knowledgePath = pathForView('knowledge');
 
   const currentSubscription = snapshot.subscription ?? snapshot.user.subscription;
   const currentPlanId = currentSubscription?.planId ?? 'free';
@@ -1407,6 +1583,8 @@ export default function App() {
     <ChatView
       isAdmin={isAdmin}
       userName={snapshot.user.name}
+      currentPlanId={currentPlanId}
+      usage={snapshot.usage}
       messages={activeConversation?.messages ?? []}
       trainingState={snapshot.trainingState}
       verifiedFactCount={snapshot.verifiedFacts?.length ?? 0}
@@ -1421,6 +1599,7 @@ export default function App() {
       pendingUserText={pendingUserText}
       streamingReplyText={streamingReplyText}
       errorMessage={chatError}
+      errorCode={chatErrorCode}
       canRetry={Boolean(lastFailedSend)}
       onRetry={
         lastFailedSend
@@ -1429,9 +1608,17 @@ export default function App() {
                 lastFailedSend.text,
                 lastFailedSend.forceRoute,
                 lastFailedSend.attachments,
+                {
+                  reasoningMode: lastFailedSend.reasoningMode,
+                  imageAspectRatio: lastFailedSend.imageAspectRatio,
+                },
               )
           : undefined
       }
+      onOpenPlansModal={handleOpenPlansModal}
+      onStopGenerating={handleStopGenerating}
+      onRegenerateLast={handleRegenerateLast}
+      onEditAndResend={handleEditAndResend}
       onStopTraining={isAdmin ? handleStopTraining : undefined}
       onSendMessage={handleSendMessage}
       verifiedFacts={snapshot.verifiedFacts ?? []}
@@ -1475,7 +1662,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div className="flex h-screen w-full overflow-hidden bg-[#FAF9F5] text-[#1A1918] dark:bg-[#1A1917] dark:text-[#F0EEE6]">
       <Sidebar
         user={snapshot.user}
         activeView={effectiveView}
@@ -1490,6 +1677,7 @@ export default function App() {
         currentPlanId={currentPlanId}
         currentPlanName={currentPlanName}
         currentPlanPriceUsd={currentPlanPriceUsd}
+        usage={snapshot.usage}
         adminCount={adminAccessOverview?.totalAdminsCount ?? snapshot.adminCount}
         memoryNoteCount={snapshot.memoryNotes?.length ?? 0}
         projectCount={snapshot.projectProfiles?.length ?? 0}
@@ -1518,21 +1706,9 @@ export default function App() {
 
         <main className="min-h-0 flex-1 overflow-hidden">
           <Routes>
-            <Route path="/" element={<Navigate to={knowledgePath} replace />} />
-            <Route path="/auth" element={<Navigate to={knowledgePath} replace />} />
-            <Route path="/login" element={<Navigate to={knowledgePath} replace />} />
-            <Route
-              path="/knowledge"
-              element={
-                <KnowledgeCentreView
-                  authFetch={authFetch}
-                  onAskChat={(prompt) => {
-                    navigate(chatPath);
-                    void handleSendMessage(prompt, 'auto');
-                  }}
-                />
-              }
-            />
+            <Route path="/" element={<Navigate to={chatPath} replace />} />
+            <Route path="/auth" element={<Navigate to={chatPath} replace />} />
+            <Route path="/login" element={<Navigate to={chatPath} replace />} />
             <Route path="/chat" element={chatViewElement} />
             <Route path="/chat/:conversationId" element={chatViewElement} />
             <Route
@@ -1549,7 +1725,11 @@ export default function App() {
               element={
                 <SettingsView
                   authFetch={authFetch}
+                  paymentMethods={paymentMethods}
                   onSelectPlan={handleSelectPlan}
+                  onAddPaymentMethod={handleAddPaymentMethod}
+                  onSetDefaultPaymentMethod={handleSetDefaultPaymentMethod}
+                  onDeletePaymentMethod={handleDeletePaymentMethod}
                   onPreferencesUpdated={(prefs) =>
                     setSnapshot((prev) =>
                       prev ? { ...prev, preferences: prefs } : prev,
@@ -1561,16 +1741,16 @@ export default function App() {
             <Route
               path="/audits"
               element={
-                isAdmin ? auditsViewElement : <Navigate to={knowledgePath} replace />
+                isAdmin ? auditsViewElement : <Navigate to={chatPath} replace />
               }
             />
             <Route
               path="/greetings"
               element={
-                isAdmin ? greetingsViewElement : <Navigate to={knowledgePath} replace />
+                isAdmin ? greetingsViewElement : <Navigate to={chatPath} replace />
               }
             />
-            <Route path="*" element={<Navigate to={knowledgePath} replace />} />
+            <Route path="*" element={<Navigate to={chatPath} replace />} />
           </Routes>
         </main>
       </div>
@@ -1581,7 +1761,11 @@ export default function App() {
         currentPlanId={currentPlanId}
         subscription={currentSubscription}
         ledger={subscriptionLedger}
+        paymentMethods={paymentMethods}
         onSelectPlan={handleSelectPlan}
+        onAddPaymentMethod={handleAddPaymentMethod}
+        onSetDefaultPaymentMethod={handleSetDefaultPaymentMethod}
+        onDeletePaymentMethod={handleDeletePaymentMethod}
       />
 
       <AdminAccessModal

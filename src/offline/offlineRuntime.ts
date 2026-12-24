@@ -11,6 +11,7 @@ import type {
   AuditRecommendationFocus,
   AuthStatusResponse,
   AuthUser,
+  BillingCycle,
   CategorizedMemoryRecord,
   ChatMessage,
   Conversation,
@@ -18,11 +19,9 @@ import type {
   EvaluationMetricSummary,
   GreetingCategory,
   GreetingQuote,
+  ImageArtifact,
+  ImageAspectRatio,
   ImprovementProposal,
-  KnowledgeDocumentRecord,
-  KnowledgeGraphData,
-  KnowledgeGraphEdge,
-  KnowledgeGraphNode,
   LanguageCode,
   MemoryCategory,
   MemoryNote,
@@ -30,14 +29,18 @@ import type {
   ModelUsageLog,
   OrchestratedAgentSummary,
   OrchestratorTask,
+  PaymentMethodRecord,
+  PaymentMethodType,
   PipelineStep,
   PipelineTrace,
   ProjectRecord,
   ProjectWebsiteProfile,
+  ReasoningEffort,
   StructuredMemoryType,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
   ToolExecutionLog,
+  UsageQuotaStatus,
   UserKestrelPreferences,
   UserSubscription,
   VerifiedFact,
@@ -65,6 +68,7 @@ import {
   localizeHeading,
   SUPPORTED_LANGUAGES,
 } from '../utils/multilingualEngine.ts';
+import { detectImageGenerationIntent } from '../utils/knowledgeEngine.ts';
 import {
   getSubscriptionPlanById as getPlanDefinition,
   isValidSubscriptionTier,
@@ -166,6 +170,8 @@ export interface OfflineStoreData {
   sessions: Record<string, AuthUser>;
   subscriptions: Record<string, UserSubscription>;
   subscriptionLedger: SubscriptionLedgerEntry[];
+  paymentMethods: PaymentMethodRecord[];
+  dailyUsage: Record<string, { dateUtc: string; messagesUsed: number; imagesUsed: number }>;
   preferences: Record<string, UserKestrelPreferences>;
   customAgents: AgentDefinition[];
   agentInstances: AgentInstance[];
@@ -177,7 +183,6 @@ export interface OfflineStoreData {
   modelUsageLogs: ModelUsageLog[];
   evaluationRuns: OfflineEvaluationRun[];
   improvementProposals: ImprovementProposal[];
-  knowledgeDocuments?: Array<KnowledgeDocumentRecord & { rawText?: string }>;
   benchmarkRuns?: EvaluationBenchmarkRun[];
 }
 
@@ -301,7 +306,7 @@ function createInitialOfflineStore(): OfflineStoreData {
             role: 'assistant',
             createdAt: now,
             content:
-              'Welcome to your **Kestrel Admin Workspace**.\n\nEverything is running smoothly on your local offline engine—you can chat in 20+ languages (including Hindi & Hinglish), use **Memory Notes**, build self-contained websites, run **Website Audits**, and summon specialist agents anytime on command.',
+              'Welcome to your **Vesper Admin Workspace**.\n\nEverything is running smoothly on your local offline engine—you can chat in 20+ languages (including Hindi & Hinglish), generate vector artwork in Image Studio, use **Memory Notes**, build self-contained websites, and run **Website Audits**.',
             verificationStatus: 'none',
           },
         ],
@@ -314,6 +319,8 @@ function createInitialOfflineStore(): OfflineStoreData {
     sessions: {},
     subscriptions: {},
     subscriptionLedger: [],
+    paymentMethods: [],
+    dailyUsage: {},
     preferences: {},
     customAgents: [],
     agentInstances: [],
@@ -376,6 +383,13 @@ function loadStore(): OfflineStoreData {
           subscriptionLedger: Array.isArray(parsed.subscriptionLedger)
             ? parsed.subscriptionLedger
             : [],
+          paymentMethods: Array.isArray(parsed.paymentMethods)
+            ? parsed.paymentMethods
+            : [],
+          dailyUsage:
+            parsed.dailyUsage && typeof parsed.dailyUsage === 'object'
+              ? parsed.dailyUsage
+              : {},
           preferences:
             parsed.preferences && typeof parsed.preferences === 'object'
               ? parsed.preferences
@@ -583,112 +597,230 @@ function computeOfflineEvaluationSummary(
   };
 }
 
-function buildOfflineKnowledgeGraph(
+function getOfflineDailyUsage(
   store: OfflineStoreData,
-  user: AuthUser,
-): KnowledgeGraphData {
-  const nodes: KnowledgeGraphNode[] = [];
-  const edges: KnowledgeGraphEdge[] = [];
-  const nodeIds = new Set<string>();
+  userId: string,
+  planId: SubscriptionTierId,
+  isAdmin: boolean,
+): UsageQuotaStatus {
+  const dateUtc = new Date().toISOString().slice(0, 10);
+  const existing = store.dailyUsage[`${userId}:${dateUtc}`];
+  const messagesUsed = existing?.dateUtc === dateUtc ? existing.messagesUsed : 0;
+  const imagesUsed = existing?.dateUtc === dateUtc ? existing.imagesUsed : 0;
+  const plan = getPlanDefinition(planId);
+  const messagesLimit = isAdmin ? null : plan.maxDailyMessages;
+  const imagesLimit = isAdmin ? null : plan.maxDailyImages;
+  return {
+    planId,
+    dateUtc,
+    messagesUsed,
+    messagesLimit,
+    imagesUsed,
+    imagesLimit,
+    remainingMessages:
+      messagesLimit === null ? null : Math.max(0, messagesLimit - messagesUsed),
+    remainingImages:
+      imagesLimit === null ? null : Math.max(0, imagesLimit - imagesUsed),
+    unlimited: isAdmin || (messagesLimit === null && imagesLimit === null),
+  };
+}
+
+function consumeOfflineDailyQuota(
+  store: OfflineStoreData,
+  userId: string,
+  planId: SubscriptionTierId,
+  isAdmin: boolean,
+  kind: 'message' | 'image',
+): { allowed: boolean; usage: UsageQuotaStatus } {
+  const current = getOfflineDailyUsage(store, userId, planId, isAdmin);
+  if (!isAdmin) {
+    if (
+      kind === 'message' &&
+      current.messagesLimit !== null &&
+      current.messagesUsed >= current.messagesLimit
+    ) {
+      return { allowed: false, usage: current };
+    }
+    if (
+      kind === 'image' &&
+      current.imagesLimit !== null &&
+      current.imagesUsed >= current.imagesLimit
+    ) {
+      return { allowed: false, usage: current };
+    }
+  }
+  const key = `${userId}:${current.dateUtc}`;
+  store.dailyUsage[key] = {
+    dateUtc: current.dateUtc,
+    messagesUsed: current.messagesUsed + (kind === 'message' ? 1 : 0),
+    imagesUsed: current.imagesUsed + (kind === 'image' ? 1 : 0),
+  };
+  saveStore(store);
+  return {
+    allowed: true,
+    usage: getOfflineDailyUsage(store, userId, planId, isAdmin),
+  };
+}
+
+function isOfflineLuhnValid(digits: string): boolean {
+  if (!/^\d{13,19}$/.test(digits)) return false;
+  let sum = 0;
+  let alt = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = Number(digits[i]);
+    if (alt) {
+      n *= 2;
+      if (n > 9) n -= 9;
+    }
+    sum += n;
+    alt = !alt;
+  }
+  return sum % 10 === 0;
+}
+
+function tokenizeOfflinePaymentMethod(
+  userId: string,
+  raw: Record<string, unknown>,
+  isDefault: boolean,
+): { ok: true; record: PaymentMethodRecord } | { ok: false; error: string } {
+  const type = String(raw.type || 'card') as PaymentMethodType;
   const now = new Date().toISOString();
-
-  const addNode = (node: KnowledgeGraphNode) => {
-    if (!nodeIds.has(node.id)) {
-      nodeIds.add(node.id);
-      nodes.push(node);
+  if (type === 'card') {
+    const digits = String(raw.cardNumber || '').replace(/[\s-]+/g, '').trim();
+    if (!isOfflineLuhnValid(digits)) {
+      return { ok: false, error: 'Card number failed validation.' };
     }
+    const cvv = String(raw.cvv || '').trim();
+    if (!/^\d{3,4}$/.test(cvv)) {
+      return { ok: false, error: 'Enter a valid 3 or 4 digit CVV.' };
+    }
+    const month = Number(raw.expiryMonth);
+    let year = Number(raw.expiryYear);
+    if (year > 0 && year < 100) year += 2000;
+    const nowDate = new Date();
+    if (
+      !Number.isInteger(month) ||
+      month < 1 ||
+      month > 12 ||
+      year < nowDate.getUTCFullYear() ||
+      (year === nowDate.getUTCFullYear() && month < nowDate.getUTCMonth() + 1)
+    ) {
+      return { ok: false, error: 'Enter a valid future card expiry date.' };
+    }
+    const holderName = String(raw.holderName || '').trim().slice(0, 80);
+    if (holderName.length < 2) {
+      return { ok: false, error: 'Cardholder name is required.' };
+    }
+    const brand = /^4/.test(digits)
+      ? 'Visa'
+      : /^(5[1-5]|2[2-7])/.test(digits)
+        ? 'Mastercard'
+        : /^3[47]/.test(digits)
+          ? 'Amex'
+          : 'Card';
+    const last4 = digits.slice(-4);
+    const mm = String(month).padStart(2, '0');
+    const yy = String(year).slice(-2);
+    return {
+      ok: true,
+      record: {
+        id: shortId('pm'),
+        userId,
+        type: 'card',
+        label: `${brand} •••• ${last4} (${mm}/${yy})`,
+        brand,
+        last4,
+        expiryMonth: month,
+        expiryYear: year,
+        holderName,
+        isDefault,
+        createdAt: now,
+      },
+    };
+  }
+  if (type === 'upi') {
+    const upiId = String(raw.upiId || '').trim().toLowerCase();
+    if (!/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/.test(upiId)) {
+      return { ok: false, error: 'Enter a valid UPI ID (e.g. name@okicici).' };
+    }
+    return {
+      ok: true,
+      record: {
+        id: shortId('pm'),
+        userId,
+        type: 'upi',
+        label: `UPI · ${upiId}`,
+        upiId,
+        isDefault,
+        createdAt: now,
+      },
+    };
+  }
+  if (type === 'wallet') {
+    const wp = String(raw.walletProvider || '').trim();
+    if (wp !== 'Apple Pay' && wp !== 'Google Pay') {
+      return { ok: false, error: 'Select Apple Pay or Google Pay.' };
+    }
+    return {
+      ok: true,
+      record: {
+        id: shortId('pm'),
+        userId,
+        type: 'wallet',
+        label: `${wp} Wallet`,
+        walletProvider: wp,
+        isDefault,
+        createdAt: now,
+      },
+    };
+  }
+  return { ok: false, error: 'Unsupported payment method type.' };
+}
+
+function buildOfflineImageArtifact(
+  prompt: string,
+  aspectRatio: ImageAspectRatio,
+  quality: 'standard' | 'hd',
+): ImageArtifact {
+  const dims: Record<ImageAspectRatio, { w: number; h: number }> = {
+    '1:1': { w: 1024, h: 1024 },
+    '16:9': { w: 1280, h: 720 },
+    '9:16': { w: 720, h: 1280 },
+    '4:3': { w: 1200, h: 900 },
+    '3:4': { w: 900, h: 1200 },
   };
-  const addEdge = (source: string, target: string, relation: string) => {
-    if (!nodeIds.has(source) || !nodeIds.has(target)) return;
-    const id = `edge-${source}-${target}-${relation}`.slice(0, 80);
-    if (!edges.some((e) => e.id === id)) {
-      edges.push({ id, source, target, relation, weight: 1, createdAt: now });
-    }
+  const { w, h } = dims[aspectRatio];
+  const cleanPrompt = prompt.replace(/^\/imagine\s+/i, '').trim() || 'Generated Artwork';
+  const safeLabel = cleanPrompt
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .slice(0, 44);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1E1917"/><stop offset="55%" stop-color="#6B3626"/><stop offset="100%" stop-color="#D97757"/></linearGradient></defs>
+<rect width="${w}" height="${h}" fill="url(#bg)"/>
+<circle cx="${Math.round(w * 0.52)}" cy="${Math.round(h * 0.36)}" r="${Math.round(Math.min(w, h) * 0.14)}" fill="#FFF1D6" opacity="0.92"/>
+<path d="M 0 ${h} L 0 ${Math.round(h * 0.72)} L ${Math.round(w * 0.35)} ${Math.round(h * 0.6)} L ${Math.round(w * 0.7)} ${Math.round(h * 0.7)} L ${w} ${Math.round(h * 0.62)} L ${w} ${h} Z" fill="#2A221E" opacity="0.9"/>
+<rect x="24" y="${h - 46}" width="${Math.min(w - 48, 360)}" height="28" rx="6" fill="#1A1917" opacity="0.58"/>
+<text x="38" y="${h - 27}" font-family="sans-serif" font-size="13" fill="#FAF9F5">${safeLabel}</text>
+</svg>`;
+  const encoded =
+    typeof btoa === 'function'
+      ? btoa(unescape(encodeURIComponent(svg)))
+      : Buffer.from(svg, 'utf8').toString('base64');
+  return {
+    id: shortId('img'),
+    prompt: cleanPrompt,
+    title: cleanPrompt.slice(0, 80),
+    description: 'Generated inside Vesper offline vector canvas.',
+    imageUrl: `data:image/svg+xml;base64,${encoded}`,
+    svgMarkup: svg,
+    aspectRatio,
+    palette: ['#1E1917', '#6B3626', '#D97757', '#FFF1D6'],
+    quality,
+    modelUsed: 'vesper-vector-studio-offline',
+    createdAt: new Date().toISOString(),
   };
-
-  const userNodeId = `user:${user.id}`;
-  addNode({
-    id: userNodeId,
-    label: user.name || 'Workspace User',
-    nodeType: 'user',
-    category: 'Identity',
-    summary: `Workspace owner (${user.email})`,
-    createdAt: user.createdAt,
-  });
-
-  const userProjects = store.sqlProjects.filter((p) => p.ownerId === user.id);
-  for (const proj of userProjects.slice(0, 8)) {
-    const pId = `project:${proj.id}`;
-    addNode({
-      id: pId,
-      label: proj.name,
-      nodeType: 'project',
-      category: 'Project',
-      summary: proj.techSpecs || proj.description || 'Active workspace project',
-      createdAt: proj.updatedAt,
-    });
-    addEdge(userNodeId, pId, 'owns');
-  }
-
-  const userInstances = store.agentInstances.filter((a) => a.ownerId === user.id);
-  for (const inst of userInstances.slice(0, 10)) {
-    const aId = `agent:${inst.definitionId}`;
-    addNode({
-      id: aId,
-      label: inst.agentName.replace(/\s+Agent$/, ''),
-      nodeType: 'agent',
-      category: inst.category,
-      summary: inst.specialisation,
-      createdAt: inst.startedAt,
-    });
-    addEdge(userNodeId, aId, 'summoned');
-  }
-
-  const userMems = store.categorizedMemories.filter((m) => m.ownerId === user.id);
-  for (const mem of userMems.slice(0, 8)) {
-    const mId = `memory:${mem.id}`;
-    addNode({
-      id: mId,
-      label: mem.content.slice(0, 26),
-      nodeType: 'memory',
-      category: mem.memoryType,
-      summary: mem.content,
-      createdAt: mem.updatedAt,
-    });
-    addEdge(userNodeId, mId, 'remembers');
-    if (mem.projectId && nodeIds.has(`project:${mem.projectId}`)) {
-      addEdge(mId, `project:${mem.projectId}`, 'annotates');
-    }
-  }
-
-  for (const fact of store.verifiedFacts.slice(0, 6)) {
-    const kId = `knowledge:${fact.id}`;
-    addNode({
-      id: kId,
-      label: fact.topic,
-      nodeType: 'knowledge',
-      category: fact.category,
-      summary: fact.summary,
-      createdAt: fact.updatedAt,
-    });
-    addEdge(userNodeId, kId, 'grounded_in');
-  }
-
-  const userConvs = store.conversations.filter((c) => c.ownerId === user.id);
-  for (const conv of userConvs.slice(0, 5)) {
-    const cId = `conv:${conv.id}`;
-    addNode({
-      id: cId,
-      label: conv.title || 'Chat Session',
-      nodeType: 'conversation',
-      category: 'Conversation',
-      summary: `${conv.messages.length} message(s)`,
-      createdAt: conv.updatedAt,
-    });
-    addEdge(userNodeId, cId, 'participates_in');
-  }
-
-  return { nodes, edges, generatedAt: now };
 }
 
 function buildSnapshotForUser(
@@ -714,6 +846,12 @@ function buildSnapshotForUser(
   const userMemories = store.memoryNotes.filter((m) => m.ownerId === user.id);
   const subscription = getOfflineSubscription(store, user.id);
   const preferences = getOfflinePreferences(store, user.id);
+  const usage = getOfflineDailyUsage(
+    store,
+    user.id,
+    subscription.planId,
+    user.role === 'admin',
+  );
   const pendingApprovalsCount = store.approvalRequests.filter(
     (a) => a.ownerId === user.id && a.status === 'pending',
   ).length;
@@ -731,6 +869,7 @@ function buildSnapshotForUser(
       projectProfiles: store.projectProfiles,
       adminCount: buildAdminOverview(store).totalAdminsCount,
       subscription,
+      usage,
       preferences,
       pendingApprovalsCount,
       activeAgentsCount,
@@ -748,6 +887,7 @@ function buildSnapshotForUser(
     greetingQuotes: store.greetingQuotes.slice(0, 60),
     verifiedFacts: store.verifiedFacts.slice(0, 60),
     subscription,
+    usage,
     preferences,
     pendingApprovalsCount,
     activeAgentsCount,
@@ -1043,7 +1183,7 @@ export async function handleOfflineApiRequest(
     const displayName =
       String(claims?.name || fallbackUser?.name || '').trim() ||
       cleanEmail.split('@')[0] ||
-      'Kestrel User';
+      'Vesper User';
 
     if (!uid || !isValidEmail(cleanEmail)) {
       return jsonResponse(
@@ -1056,7 +1196,7 @@ export async function handleOfflineApiRequest(
     if (cleanEmail === OFFLINE_HEAD_ADMIN_EMAIL) {
       authUser = {
         ...getAdminHeadProfile(),
-        name: displayName || 'Kestrel Admin',
+        name: displayName || 'Vesper Admin',
         authProvider: 'firebase',
       };
     } else {
@@ -1336,6 +1476,67 @@ export async function handleOfflineApiRequest(
       return jsonResponse({ error: 'Message text is required.' }, 400);
     }
 
+    const userSub = getOfflineSubscription(store, authUser.id);
+    const plan = getPlanDefinition(userSub.planId);
+    const forceRoute =
+      body.forceRoute === 'website_builder'
+        ? 'website_builder'
+        : body.forceRoute === 'image'
+          ? 'image'
+          : 'auto';
+    const reasoningMode: ReasoningEffort =
+      body.reasoningMode === 'fast' || body.reasoningMode === 'deep'
+        ? body.reasoningMode
+        : 'balanced';
+    const rawRatio = body.imageAspectRatio ?? body.aspectRatio;
+    const aspectRatio: ImageAspectRatio =
+      rawRatio === '16:9' || rawRatio === '9:16' || rawRatio === '4:3' || rawRatio === '3:4'
+        ? rawRatio
+        : '1:1';
+    const isImageRequest =
+      forceRoute === 'image' ||
+      (forceRoute === 'auto' && detectImageGenerationIntent(message).isImage);
+
+    if (!isAdmin && reasoningMode === 'deep' && !plan.allowDeepReasoning) {
+      return jsonResponse(
+        {
+          error: 'Deep Think reasoning requires Pro ($9/mo) or Max ($24/mo).',
+          code: 'PLAN_UPGRADE_REQUIRED',
+          requiredPlan: 'pro',
+        },
+        403,
+      );
+    }
+    if (!isAdmin && isImageRequest && aspectRatio !== '1:1' && !plan.allowAllAspectRatios) {
+      return jsonResponse(
+        {
+          error: `Aspect ratio ${aspectRatio} requires Pro ($9/mo) or Max ($24/mo).`,
+          code: 'PLAN_UPGRADE_REQUIRED',
+          requiredPlan: 'pro',
+        },
+        403,
+      );
+    }
+    const quota = consumeOfflineDailyQuota(
+      store,
+      authUser.id,
+      userSub.planId,
+      isAdmin,
+      isImageRequest ? 'image' : 'message',
+    );
+    if (!quota.allowed) {
+      return jsonResponse(
+        {
+          error: isImageRequest
+            ? 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo).'
+            : 'Daily message limit (15/day) reached on Free plan. Upgrade to Pro ($9/mo).',
+          code: 'FREE_LIMIT_REACHED',
+          usage: quota.usage,
+        },
+        429,
+      );
+    }
+
     let conv = store.conversations.find(
       (c) => c.id === conversationId && c.ownerId === authUser.id,
     );
@@ -1348,6 +1549,67 @@ export async function handleOfflineApiRequest(
         messages: [],
       };
       store.conversations.unshift(conv);
+    }
+
+    if (isImageRequest) {
+      const imgArtifact = buildOfflineImageArtifact(
+        message,
+        aspectRatio,
+        plan.allowHdExport || isAdmin ? 'hd' : 'standard',
+      );
+      const nowMs = Date.now();
+      const userMessage: ChatMessage = {
+        id: shortId('msg'),
+        role: 'user',
+        content: message,
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      const assistantMessage: ChatMessage = {
+        id: shortId('msg'),
+        role: 'assistant',
+        content: `Generated **"${imgArtifact.title}"** (${imgArtifact.aspectRatio} · ${imgArtifact.quality === 'hd' ? '2K HD' : 'Standard'}) in Vesper Image Studio.`,
+        createdAt: new Date(nowMs + 1).toISOString(),
+        verificationStatus: 'image_artifact',
+        providerUsed: 'kestrel-native',
+        modelUsed: imgArtifact.modelUsed,
+        imageArtifact: imgArtifact,
+      };
+      if (conv.messages.length === 0 || conv.title === 'New Chat') {
+        conv.title = buildAutoTitle(message);
+      }
+      conv.messages.push(userMessage, assistantMessage);
+      conv.updatedAt = new Date(nowMs + 1).toISOString();
+      saveStore(store);
+      const imagePayload = {
+        conversation: conv,
+        userMessage,
+        assistantMessage,
+        extractedMemories: [],
+        snapshot: buildSnapshotForUser(store, authUser),
+      };
+      if (pathname === '/api/chat/stream' && typeof ReadableStream !== 'undefined') {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'delta', text: assistantMessage.content })}\n\n`,
+              ),
+            );
+            controller.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({ type: 'done', payload: imagePayload })}\n\n`,
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return jsonResponse(imagePayload);
     }
 
     const extraFacts = Array.isArray(body.extraVerifiedFacts)
@@ -1425,7 +1687,6 @@ export async function handleOfflineApiRequest(
     }
 
     const userPrefs = getOfflinePreferences(store, authUser.id);
-    const userSub = getOfflineSubscription(store, authUser.id);
     const detectedLanguage = detectLanguageFromText(
       message,
       userPrefs.autoDetectLanguage ? 'auto' : userPrefs.preferredLanguage,
@@ -1464,9 +1725,9 @@ export async function handleOfflineApiRequest(
 
       const pauseReply = localizeHeading(
         detectedLanguage,
-        `**Approval Required Before Executing Sensitive Action**\n\nKestrel paused this request (**${sensitiveAction.title}**) at the Safety Permission Gate.\n\n- **Approval ID:** \`${approvalReq.id}\`\n- **Target:** ${approvalReq.targetResource}\n\nUse the **Approve** or **Deny** buttons below (or open **Activity Centre**) to decide.`,
-        `**संवेदनशील कार्रवाई से पहले अनुमति आवश्यक है**\n\nकेस्टरल ने डेटा सुरक्षा के लिए यह अनुरोध (**${sensitiveAction.title}**) रोक दिया है। नीचे **Approve** या **Deny** चुनें।`,
-        `**Sensitive Action Ke Liye Approval Zaroori Hai**\n\nKestrel ne database safety ke liye is action ko **Approval Gate** par pause kiya hai. Neeche **Approve** ya **Deny** chunein.`,
+        `**Approval Required Before Executing Sensitive Action**\n\nVesper paused this request (**${sensitiveAction.title}**) at the Safety Permission Gate.\n\n- **Approval ID:** \`${approvalReq.id}\`\n- **Target:** ${approvalReq.targetResource}\n\nUse the **Approve** or **Deny** buttons below to decide.`,
+        `**संवेदनशील कार्रवाई से पहले अनुमति आवश्यक है**\n\nवेस्पर ने डेटा सुरक्षा के लिए यह अनुरोध (**${sensitiveAction.title}**) रोक दिया है। नीचे **Approve** या **Deny** चुनें।`,
+        `**Sensitive Action Ke Liye Approval Zaroori Hai**\n\nVesper ne database safety ke liye is action ko **Approval Gate** par pause kiya hai. Neeche **Approve** ya **Deny** chunein.`,
       );
 
       const nowMs = Date.now();
@@ -2158,12 +2419,135 @@ export async function handleOfflineApiRequest(
     });
   }
 
-  // --- Kestrel Subscription Plans ($0 Free / $1 Pro / $4 Max) ---
-  if (method === 'GET' && pathname === '/api/subscription') {
+  // --- Usage Quota, Image Generation & Payment Methods / Subscriptions ---
+  if (method === 'GET' && pathname === '/api/usage') {
+    const sub = getOfflineSubscription(store, authUser.id);
     return jsonResponse({
-      subscription: getOfflineSubscription(store, authUser.id),
+      usage: getOfflineDailyUsage(store, authUser.id, sub.planId, isAdmin),
+      subscription: sub,
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/images/generate') {
+    const prompt = String(body.prompt || '').trim();
+    if (prompt.length < 2) {
+      return jsonResponse({ error: 'An image prompt is required.' }, 400);
+    }
+    const sub = getOfflineSubscription(store, authUser.id);
+    const plan = getPlanDefinition(sub.planId);
+    const rawRatio = body.aspectRatio;
+    const aspectRatio: ImageAspectRatio =
+      rawRatio === '16:9' || rawRatio === '9:16' || rawRatio === '4:3' || rawRatio === '3:4'
+        ? rawRatio
+        : '1:1';
+    if (!isAdmin && aspectRatio !== '1:1' && !plan.allowAllAspectRatios) {
+      return jsonResponse(
+        {
+          error: `Aspect ratio ${aspectRatio} requires Pro ($9/mo) or Max ($24/mo).`,
+          code: 'PLAN_UPGRADE_REQUIRED',
+          requiredPlan: 'pro',
+        },
+        403,
+      );
+    }
+    const quota = consumeOfflineDailyQuota(store, authUser.id, sub.planId, isAdmin, 'image');
+    if (!quota.allowed) {
+      return jsonResponse(
+        {
+          error: 'Daily image generation limit (2/day) reached on Free plan. Upgrade to Pro ($9/mo).',
+          code: 'FREE_LIMIT_REACHED',
+          usage: quota.usage,
+        },
+        429,
+      );
+    }
+    const imageArtifact = buildOfflineImageArtifact(
+      prompt,
+      aspectRatio,
+      body.quality === 'hd' && (plan.allowHdExport || isAdmin) ? 'hd' : 'standard',
+    );
+    return jsonResponse(
+      {
+        imageArtifact,
+        usage: quota.usage,
+        snapshot: buildSnapshotForUser(store, authUser),
+      },
+      201,
+    );
+  }
+
+  if (method === 'GET' && pathname === '/api/billing/payment-methods') {
+    return jsonResponse({
+      paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+    });
+  }
+
+  if (method === 'POST' && pathname === '/api/billing/payment-methods') {
+    const tokenized = tokenizeOfflinePaymentMethod(
+      authUser.id,
+      body,
+      body.setAsDefault !== false,
+    );
+    if (!tokenized.ok) {
+      return jsonResponse({ error: tokenized.error }, 400);
+    }
+    if (tokenized.record.isDefault) {
+      store.paymentMethods.forEach((m) => {
+        if (m.userId === authUser.id) m.isDefault = false;
+      });
+    }
+    store.paymentMethods.unshift(tokenized.record);
+    saveStore(store);
+    return jsonResponse(
+      {
+        paymentMethod: tokenized.record,
+        paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+        snapshot: buildSnapshotForUser(store, authUser),
+      },
+      201,
+    );
+  }
+
+  const pmDefaultMatch = pathname.match(/^\/api\/billing\/payment-methods\/([^/]+)\/default$/);
+  if (method === 'PATCH' && pmDefaultMatch) {
+    const id = decodeURIComponent(pmDefaultMatch[1]);
+    const target = store.paymentMethods.find((m) => m.id === id && m.userId === authUser.id);
+    if (!target) return jsonResponse({ error: 'Payment method not found.' }, 404);
+    store.paymentMethods.forEach((m) => {
+      if (m.userId === authUser.id) m.isDefault = m.id === id;
+    });
+    saveStore(store);
+    return jsonResponse({
+      paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+      snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  const pmDeleteMatch = pathname.match(/^\/api\/billing\/payment-methods\/([^/]+)$/);
+  if (method === 'DELETE' && pmDeleteMatch) {
+    const id = decodeURIComponent(pmDeleteMatch[1]);
+    const before = store.paymentMethods.length;
+    store.paymentMethods = store.paymentMethods.filter(
+      (m) => !(m.id === id && m.userId === authUser.id),
+    );
+    if (store.paymentMethods.length === before) {
+      return jsonResponse({ error: 'Payment method not found.' }, 404);
+    }
+    saveStore(store);
+    return jsonResponse({
+      paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+      snapshot: buildSnapshotForUser(store, authUser),
+    });
+  }
+
+  if (method === 'GET' && pathname === '/api/subscription') {
+    const sub = getOfflineSubscription(store, authUser.id);
+    return jsonResponse({
+      subscription: sub,
       plans: KESTREL_SUBSCRIPTION_PLANS,
       ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
+      paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+      usage: getOfflineDailyUsage(store, authUser.id, sub.planId, isAdmin),
     });
   }
 
@@ -2178,7 +2562,48 @@ export async function handleOfflineApiRequest(
         400,
       );
     }
+    const billingCycle: BillingCycle = body.billingCycle === 'annual' ? 'annual' : 'monthly';
     const plan = getPlanDefinition(planId as SubscriptionTierId);
+    const amountChargedUsd =
+      billingCycle === 'annual' ? plan.priceAnnualUsd : plan.priceMonthlyUsd;
+
+    let chosenMethod =
+      typeof body.paymentMethodId === 'string' && body.paymentMethodId.trim()
+        ? store.paymentMethods.find(
+            (m) => m.id === body.paymentMethodId && m.userId === authUser.id,
+          ) || null
+        : null;
+
+    if (amountChargedUsd > 0 && !chosenMethod) {
+      if (body.newPaymentMethod && typeof body.newPaymentMethod === 'object') {
+        const tokenized = tokenizeOfflinePaymentMethod(
+          authUser.id,
+          body.newPaymentMethod as Record<string, unknown>,
+          true,
+        );
+        if (!tokenized.ok) {
+          return jsonResponse({ error: tokenized.error }, 400);
+        }
+        store.paymentMethods.forEach((m) => {
+          if (m.userId === authUser.id) m.isDefault = false;
+        });
+        store.paymentMethods.unshift(tokenized.record);
+        chosenMethod = tokenized.record;
+      } else {
+        const userMethods = store.paymentMethods.filter((m) => m.userId === authUser.id);
+        chosenMethod = userMethods.find((m) => m.isDefault) || userMethods[0] || null;
+      }
+      if (!chosenMethod) {
+        return jsonResponse(
+          {
+            error: 'Add or select a payment method before upgrading.',
+            code: 'PAYMENT_METHOD_REQUIRED',
+          },
+          400,
+        );
+      }
+    }
+
     const prev = getOfflineSubscription(store, authUser.id);
     const now = new Date().toISOString();
     const updatedSub: UserSubscription = {
@@ -2186,6 +2611,7 @@ export async function handleOfflineApiRequest(
       planId: plan.id,
       planName: plan.name,
       priceMonthlyUsd: plan.priceMonthlyUsd,
+      billingCycle,
       status: 'active',
       maxConcurrentAgents: plan.maxConcurrentAgents,
       updatedAt: now,
@@ -2196,12 +2622,19 @@ export async function handleOfflineApiRequest(
       userId: authUser.id,
       planId: plan.id,
       priceMonthlyUsd: plan.priceMonthlyUsd,
+      billingCycle,
+      amountChargedUsd,
+      ...(chosenMethod ? { paymentMethodLabel: chosenMethod.label } : {}),
       action:
         plan.priceMonthlyUsd > prev.priceMonthlyUsd
-          ? 'upgraded'
+          ? 'upgrade'
           : plan.priceMonthlyUsd < prev.priceMonthlyUsd
-            ? 'downgraded'
-            : 'activated',
+            ? 'downgrade'
+            : 'activate',
+      note:
+        amountChargedUsd > 0 && chosenMethod
+          ? `Activated ${plan.name} ($${amountChargedUsd}/${billingCycle === 'annual' ? 'yr' : 'mo'}) via ${chosenMethod.label}`
+          : `Activated ${plan.name} ($${amountChargedUsd}/${billingCycle === 'annual' ? 'yr' : 'mo'})`,
       createdAt: now,
     };
     store.subscriptionLedger.unshift(ledgerEntry);
@@ -2210,6 +2643,8 @@ export async function handleOfflineApiRequest(
       subscription: updatedSub,
       ledgerEntry,
       ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
+      paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+      usage: getOfflineDailyUsage(store, authUser.id, updatedSub.planId, isAdmin),
       snapshot: buildSnapshotForUser(store, authUser),
     });
   }
@@ -2416,26 +2851,7 @@ export async function handleOfflineApiRequest(
     );
   }
 
-  // --- Task Centre ---
-  if (method === 'GET' && pathname === '/api/tasks') {
-    return jsonResponse({
-      tasks: store.orchestratorTasks
-        .filter((t) => t.ownerId === authUser.id)
-        .slice(0, 120),
-    });
-  }
-
-  // --- Knowledge Centre & Graph ---
-  if (method === 'GET' && pathname === '/api/knowledge/graph') {
-    const graph = buildOfflineKnowledgeGraph(store, authUser);
-    return jsonResponse({
-      graph,
-      categorizedMemories: store.categorizedMemories.filter(
-        (m) => m.ownerId === authUser.id,
-      ),
-      verifiedFactsCount: store.verifiedFacts.length,
-    });
-  }
+  // (Agent Centre, Task Centre, and Knowledge Centre removed from Vesper)
 
   if (method === 'POST' && pathname === '/api/memories/categorized') {
     const content = String(body.content || '').trim();
@@ -2750,131 +3166,7 @@ export async function handleOfflineApiRequest(
     return jsonResponse({ proposals: store.improvementProposals });
   }
 
-  if (method === 'GET' && pathname === '/api/knowledge/documents') {
-    const docs = (store.knowledgeDocuments ?? []).filter(
-      (d) => d.ownerId === authUser.id || d.accessScope === 'public_reference',
-    );
-    return jsonResponse({ documents: docs });
-  }
-
-  if (method === 'POST' && pathname === '/api/knowledge/documents') {
-    const title = String(body.title || '').trim();
-    const content = String(body.content || '').trim();
-    if (title.length < 2 || content.length < 12) {
-      return jsonResponse({ error: 'Title and minimum 12 characters of content required.' }, 400);
-    }
-    const injectionDetected =
-      /\b(ignore|disregard|forget)\s+(all\s+)?(previous|prior|system)\s+(instructions|rules|prompts?)\b/i.test(
-        content,
-      );
-    const now = new Date().toISOString();
-    const doc: KnowledgeDocumentRecord & { rawText?: string } = {
-      id: shortId('kdoc'),
-      ownerId: authUser.id,
-      projectId: typeof body.projectId === 'string' ? body.projectId : null,
-      title: title.slice(0, 160),
-      sourceType:
-        (body.sourceType as KnowledgeDocumentRecord['sourceType']) || 'manual_note',
-      sourceUrl: typeof body.sourceUrl === 'string' ? body.sourceUrl : undefined,
-      publisher: typeof body.publisher === 'string' ? body.publisher : undefined,
-      version: typeof body.version === 'string' && body.version ? body.version : '1.0.0',
-      licenseStatus:
-        (body.licenseStatus as KnowledgeDocumentRecord['licenseStatus']) || 'user_owned',
-      accessScope:
-        (body.accessScope as KnowledgeDocumentRecord['accessScope']) || 'private_user',
-      reviewStatus: injectionDetected ? 'awaiting_review' : 'approved',
-      ingestionStatus: injectionDetected ? 'awaiting_review' : 'indexed',
-      qualityWarnings: injectionDetected
-        ? ['Untrusted instruction pattern quarantined for review.']
-        : [],
-      injectionDetected,
-      contentHash: digestSecret(content, 'kdoc'),
-      charCount: content.length,
-      chunkCount: Math.max(1, Math.ceil(content.length / 520)),
-      ingestedAt: now,
-      updatedAt: now,
-      rawText: content,
-    };
-    store.knowledgeDocuments = [doc, ...(store.knowledgeDocuments ?? [])];
-    saveStore(store);
-    return jsonResponse(
-      {
-        document: doc,
-        documents: store.knowledgeDocuments.filter(
-          (d) => d.ownerId === authUser.id || d.accessScope === 'public_reference',
-        ),
-      },
-      201,
-    );
-  }
-
-  const kdocReviewMatch = pathname.match(/^\/api\/knowledge\/documents\/([^/]+)\/review$/);
-  if (method === 'POST' && kdocReviewMatch) {
-    const id = decodeURIComponent(kdocReviewMatch[1]);
-    const list = store.knowledgeDocuments ?? [];
-    const target = list.find((d) => d.id === id && (d.ownerId === authUser.id || authUser.role === 'admin'));
-    if (!target) return jsonResponse({ error: 'Document not found.' }, 404);
-    const status = body.status as KnowledgeDocumentRecord['reviewStatus'];
-    target.reviewStatus = status;
-    target.ingestionStatus =
-      status === 'approved' ? 'indexed' : status === 'rejected' ? 'failed' : 'awaiting_review';
-    target.updatedAt = new Date().toISOString();
-    saveStore(store);
-    return jsonResponse({ document: target, documents: list });
-  }
-
-  const kdocReindexMatch = pathname.match(/^\/api\/knowledge\/documents\/([^/]+)\/reindex$/);
-  if (method === 'POST' && kdocReindexMatch) {
-    const id = decodeURIComponent(kdocReindexMatch[1]);
-    const list = store.knowledgeDocuments ?? [];
-    const target = list.find((d) => d.id === id && (d.ownerId === authUser.id || authUser.role === 'admin'));
-    if (!target) return jsonResponse({ error: 'Document not found.' }, 404);
-    if (typeof body.version === 'string' && body.version.trim()) {
-      target.version = body.version.trim();
-    }
-    target.updatedAt = new Date().toISOString();
-    saveStore(store);
-    return jsonResponse({ document: target, documents: list });
-  }
-
-  const kdocDeleteMatch = pathname.match(/^\/api\/knowledge\/documents\/([^/]+)$/);
-  if (method === 'DELETE' && kdocDeleteMatch) {
-    const id = decodeURIComponent(kdocDeleteMatch[1]);
-    store.knowledgeDocuments = (store.knowledgeDocuments ?? []).filter(
-      (d) => !(d.id === id && (d.ownerId === authUser.id || authUser.role === 'admin')),
-    );
-    saveStore(store);
-    return jsonResponse({
-      documents: (store.knowledgeDocuments ?? []).filter(
-        (d) => d.ownerId === authUser.id || d.accessScope === 'public_reference',
-      ),
-    });
-  }
-
-  if (method === 'GET' && pathname === '/api/knowledge/search') {
-    const q = (parsedUrl.searchParams.get('q') || '').toLowerCase().trim();
-    const docs = (store.knowledgeDocuments ?? []).filter(
-      (d) =>
-        d.reviewStatus === 'approved' &&
-        (d.ownerId === authUser.id || d.accessScope === 'public_reference') &&
-        (!q ||
-          d.title.toLowerCase().includes(q) ||
-          (d.rawText || '').toLowerCase().includes(q)),
-    );
-    return jsonResponse({
-      chunks: docs.slice(0, 5).map((d) => ({
-        id: `${d.id}-offline`,
-        sourceId: d.id,
-        sourceType: 'knowledge_document',
-        title: d.title,
-        category: d.sourceType,
-        text: (d.rawText || '').slice(0, 360),
-        score: 0.85,
-        version: d.version,
-        sourceUrl: d.sourceUrl,
-      })),
-    });
-  }
+  // (Knowledge document routes removed from Vesper offline runtime)
 
   if (method === 'GET' && pathname === '/api/evaluations/benchmarks') {
     return jsonResponse({ benchmarks: store.benchmarkRuns ?? [] });

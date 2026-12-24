@@ -387,7 +387,7 @@ export function resolveFramePosition(
   scenes: AnimationScene[],
   timeSec: number,
 ): ResolvedFramePosition {
-  const safeScenes = scenes.length > 0 ? scenes : buildDeterministicStoryboard('Kestrel Motion Story').scenes;
+  const safeScenes = scenes.length > 0 ? scenes : buildDeterministicStoryboard('Vesper Motion Story').scenes;
   const totalDurationSec = getTotalDurationSec(safeScenes);
   const clampedTime = Math.max(0, Math.min(totalDurationSec, timeSec));
 
@@ -1815,7 +1815,7 @@ export function renderAnimationFrame(
 }
 
 export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string {
-  const safeTitle = (project.title || 'Kestrel Animated Video')
+  const safeTitle = (project.title || 'Vesper Animated Video')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -1857,7 +1857,7 @@ export function buildAnimatedVideoPlayerHtml(project: AnimationProject): string 
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${safeTitle} — Kestrel Motion Video</title>
+  <title>${safeTitle} — Vesper Motion Video</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {

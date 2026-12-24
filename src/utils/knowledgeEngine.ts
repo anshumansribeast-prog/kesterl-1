@@ -89,12 +89,65 @@ export function detectWebsiteIntent(query: string): boolean {
   return hasBuildVerb && hasWebTarget;
 }
 
+export function detectImageGenerationIntent(query: string): {
+  isImage: boolean;
+  aspectRatio: '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+  prompt: string;
+} {
+  const trimmed = query.trim();
+  const q = trimmed.toLowerCase();
+
+  let aspectRatio: '1:1' | '16:9' | '9:16' | '4:3' | '3:4' = '1:1';
+  if (/\b16:9\b|\b(landscape|widescreen|banner|desktop wallpaper)\b/i.test(q)) {
+    aspectRatio = '16:9';
+  } else if (/\b9:16\b|\b(vertical|mobile wallpaper|story|reel cover|phone wallpaper)\b/i.test(q)) {
+    aspectRatio = '9:16';
+  } else if (/\b4:3\b/.test(q)) {
+    aspectRatio = '4:3';
+  } else if (/\b3:4\b|\bportrait\b/i.test(q)) {
+    aspectRatio = '3:4';
+  }
+
+  if (/^\/imagine\s+/i.test(trimmed)) {
+    return {
+      isImage: true,
+      aspectRatio,
+      prompt: trimmed.replace(/^\/imagine\s+/i, '').trim() || trimmed,
+    };
+  }
+
+  // Never hijack website, web app, or animated video requests into static image generation
+  if (
+    /\b(website|web page|webpage|landing page|portfolio|web app|html|video|animation|animated|movie|reel|clip)\b/i.test(
+      q,
+    ) ||
+    /(?:वेबसाइट|वेबपेज|वीडियो|एनिमेशन)/.test(trimmed)
+  ) {
+    return { isImage: false, aspectRatio, prompt: trimmed };
+  }
+
+  const hasVisualVerb =
+    /(?:\b(?:generate|create|make|draw|paint|sketch|render|illustrate|design|craft|show me|banao|banaye|chitra|tasveer)\b|बनाओ|बनाइए|तस्वीर|चित्र|पेंटिंग|ड्रॉ)/i.test(
+      trimmed,
+    );
+  const hasVisualTarget =
+    /(?:\b(?:image|picture|photo|illustration|artwork|painting|sketch|poster|wallpaper|logo|emblem|icon|diagram|concept art|digital art|portrait|landscape|avatar|cover art)\b|इमेज|फोटो|तस्वीर|चित्र|पोस्टर|लोगो|वॉलपेपर|कलाकृति)/i.test(
+      trimmed,
+    );
+
+  return {
+    isImage: hasVisualVerb && hasVisualTarget,
+    aspectRatio,
+    prompt: trimmed,
+  };
+}
+
 export function detectConversationalIntent(query: string): boolean {
   const q = query.toLowerCase().trim().replace(/[!?.]+$/g, '');
   if (!q || q.length > 80) {
     return false;
   }
-  return /^(?:(?:hi|hello|hey|yo|sup|good morning|good afternoon|good evening)(?:[,\s]+(?:there|kestrel|ai|assistant))*)?(?:[,\s]*(?:how are you|how are u|how's it going|hows it going|how r u|what's up|whats up|who are you|what can you do))?$|^thanks(?:\s+(?:kestrel|there|ai|assistant))?$|^thank you(?:\s+(?:kestrel|there|ai|assistant))?$|^(?:ok|okay|cool|nice|bye|goodbye)(?:\s+(?:kestrel|there|ai|assistant))?$/.test(
+  return /^(?:(?:hi|hello|hey|yo|sup|good morning|good afternoon|good evening)(?:[,\s]+(?:there|vesper|kestrel|ai|assistant))*)?(?:[,\s]*(?:how are you|how are u|how's it going|hows it going|how r u|what's up|whats up|who are you|what can you do))?$|^thanks(?:\s+(?:vesper|kestrel|there|ai|assistant))?$|^thank you(?:\s+(?:vesper|kestrel|there|ai|assistant))?$|^(?:ok|okay|cool|nice|bye|goodbye)(?:\s+(?:vesper|kestrel|there|ai|assistant))?$/.test(
     q,
   );
 }
@@ -125,6 +178,39 @@ export function detectNewsOrTimeSensitiveIntent(query: string): boolean {
       query,
     )
   );
+}
+
+export function needsLiveWebEvidenceQuery(
+  query: string,
+  topRagScore: number,
+  options?: { shouldSearchLiveWeb?: boolean; voiceMode?: boolean },
+): boolean {
+  if (options?.voiceMode) return false;
+  if (options?.shouldSearchLiveWeb) return true;
+  if (topRagScore >= 0.45) return false;
+  if (detectConversationalIntent(query)) return false;
+
+  const q = query.toLowerCase().trim();
+  // Pure creative writing, formatting, translation, or transformation prompts don't need Wikipedia/DDG scraping
+  if (
+    /^(?:write|compose|draft|create|generate|rewrite|rephrase|paraphrase|summarize|summarise|translate|convert|format|proofread)\s+(?:a|an|the|this|my|some)?\s*(?:poem|story|haiku|essay|song|lyrics|joke|email|letter|tweet|caption|blog|post|message|summary|code|function|component|script|query|regex|test|tests)\b/i.test(
+      q,
+    )
+  ) {
+    return false;
+  }
+
+  // Coding / debugging / implementation prompts without time-sensitive or library-docs lookup are faster without web scraping
+  if (
+    detectCodingQueryIntent(query) &&
+    !/\b(explain|what is|how does|compare|difference between|consensus|protocol|spec|standard|rfc|docs|documentation|latest|version|changelog)\b/i.test(
+      q,
+    )
+  ) {
+    return false;
+  }
+
+  return q.length >= 12;
 }
 
 export function scoreVerifiedFactMatch(

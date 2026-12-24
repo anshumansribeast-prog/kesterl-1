@@ -205,6 +205,7 @@ const GENERIC_ACCOUNT_NAMES = new Set([
   'friend',
   'user',
   'kestrel user',
+  'vesper user',
   'administrator',
   'admin',
   'anonymous',
@@ -226,8 +227,8 @@ export function normalizeGreetingPhrase(text: string): string {
     .toLowerCase()
     .replace(/[।!?.~,"']+$/g, '')
     .replace(/^[,.\s]+|[,.\s]+$/g, '')
-    .replace(/\b(kestrel|there|bro|dude|mate|pal|man|buddy|ai|ji)\b/gi, '')
-    .replace(/केस्टरल/g, '')
+    .replace(/\b(vesper|kestrel|there|bro|dude|mate|pal|man|buddy|ai|ji)\b/gi, '')
+    .replace(/(?:वेस्पर|केस्टरल)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }

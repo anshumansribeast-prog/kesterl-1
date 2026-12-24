@@ -145,8 +145,8 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
           window.speechSynthesis.cancel();
           const u = new SpeechSynthesisUtterance(
             lang === 'hi'
-              ? 'नमस्ते! मैं केस्टरल हूँ। यह ब्राउज़र की ऑफ़लाइन आवाज़ है।'
-              : 'Hi! I am Kestrel using your browser offline voice.',
+              ? 'नमस्ते! मैं वेस्पर हूँ। यह ब्राउज़र की ऑफ़लाइन आवाज़ है।'
+              : 'Hi! I am Vesper using your browser offline voice.',
           );
           u.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
           u.rate = settings.speakingSpeed;
@@ -198,13 +198,13 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <Volume2 className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+          <Volume2 className="h-4 w-4 text-[#D97757]" />
           <div>
             <h3 className="font-display text-sm font-semibold text-zinc-950 dark:text-zinc-50">
               Next-Gen Voice System &amp; Provider Settings
             </h3>
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-              Modular neural speech for English, Hindi &amp; Hinglish — persisted per user in PostgreSQL.
+              Modular neural speech for English, Hindi &amp; Hinglish — persisted per user.
             </p>
           </div>
         </div>
@@ -213,7 +213,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             type="button"
             disabled={testingLang !== null}
             onClick={() => void handlePreview('hi')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-teal-600/30 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-50 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-300"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D97757]/35 bg-[#D97757]/10 px-3 py-1.5 text-xs font-medium text-[#C66242] hover:bg-[#D97757]/15 disabled:opacity-50 dark:text-[#E59275]"
           >
             {testingLang === 'hi' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -290,7 +290,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
               onClick={() => handleProviderChange(prov.id)}
               className={`rounded-xl border p-3 text-left transition-colors ${
                 selected
-                  ? 'border-teal-600 bg-teal-50/70 dark:border-teal-500 dark:bg-teal-950/30'
+                  ? 'border-[#D97757] bg-[#D97757]/10'
                   : 'border-zinc-200 bg-zinc-50/40 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950/40 dark:hover:border-zinc-700'
               }`}
             >
@@ -416,7 +416,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             step={0.05}
             value={settings.speakingSpeed}
             onChange={(e) => void persistPatch({ speakingSpeed: Number(e.target.value) })}
-            className="w-full accent-teal-700"
+            className="w-full accent-[#D97757]"
           />
         </div>
 
@@ -436,7 +436,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             disabled={activeProvider ? !activeProvider.supportsPitch : false}
             value={settings.pitch}
             onChange={(e) => void persistPatch({ pitch: Number(e.target.value) })}
-            className="w-full accent-teal-700 disabled:opacity-40"
+            className="w-full accent-[#D97757] disabled:opacity-40"
           />
         </div>
 
@@ -453,7 +453,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             step={0.05}
             value={settings.vadSensitivity}
             onChange={(e) => void persistPatch({ vadSensitivity: Number(e.target.value) })}
-            className="w-full accent-teal-700"
+            className="w-full accent-[#D97757]"
           />
         </div>
       </div>
@@ -466,7 +466,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             type="checkbox"
             checked={settings.voiceEnabled}
             onChange={(e) => void persistPatch({ voiceEnabled: e.target.checked })}
-            className="h-4 w-4 accent-teal-700"
+            className="h-4 w-4 accent-[#D97757]"
           />
         </label>
 
@@ -476,19 +476,19 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             type="checkbox"
             checked={settings.autoDetectLanguage}
             onChange={(e) => void persistPatch({ autoDetectLanguage: e.target.checked })}
-            className="h-4 w-4 accent-teal-700"
+            className="h-4 w-4 accent-[#D97757]"
           />
         </label>
 
         <label className="flex items-center justify-between gap-3 text-xs">
           <span className="text-zinc-700 dark:text-zinc-300">
-            Interrupt Kestrel by Speaking (Barge-In)
+            Interrupt Vesper by Speaking (Barge-In)
           </span>
           <input
             type="checkbox"
             checked={settings.bargeInEnabled}
             onChange={(e) => void persistPatch({ bargeInEnabled: e.target.checked })}
-            className="h-4 w-4 accent-teal-700"
+            className="h-4 w-4 accent-[#D97757]"
           />
         </label>
 
@@ -500,7 +500,7 @@ export function VoiceSettingsPanel({ authFetch, onSaved }: VoiceSettingsPanelPro
             type="checkbox"
             checked={settings.fallbackToBrowser}
             onChange={(e) => void persistPatch({ fallbackToBrowser: e.target.checked })}
-            className="h-4 w-4 accent-teal-700"
+            className="h-4 w-4 accent-[#D97757]"
           />
         </label>
       </div>

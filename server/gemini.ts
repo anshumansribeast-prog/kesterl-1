@@ -2,10 +2,16 @@ import {
   type GenerateContentParameters,
   type GenerateContentResponse,
   GoogleGenAI,
+  type Part,
   ThinkingLevel,
   Type,
 } from '@google/genai';
-import type { ChatMessage, GroundingSource } from '../src/types/assistant.ts';
+import type {
+  ChatMessage,
+  GroundingSource,
+  MultimodalAttachment,
+  ReasoningEffort,
+} from '../src/types/assistant.ts';
 import {
   buildModelConfigForTarget,
   buildRetrySchedule,
@@ -156,6 +162,155 @@ async function generateWithModelFallback(
   throw lastError;
 }
 
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+export function parseImageDataUrlPart(dataUrl?: string): Part | null {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+    return null;
+  }
+  const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  let mimeType = match[1].toLowerCase();
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+  if (!ALLOWED_IMAGE_MIMES.has(mimeType)) return null;
+  const data = match[2].replace(/\s+/g, '');
+  if (!data) return null;
+  return { inlineData: { mimeType, data } };
+}
+
+async function streamWithModelFallback(
+  buildParams: (model: string) => GenerateContentParameters,
+  preferredModel: string = PRIMARY_MODEL,
+  timeoutMs: number = 14000,
+  onDelta?: (delta: string) => void,
+  externalSignal?: AbortSignal,
+): Promise<{ text: string; sources: GroundingSource[]; modelUsed: string }> {
+  if (!onDelta) {
+    const { response, modelUsed } = await generateWithModelFallback(
+      buildParams,
+      preferredModel,
+      timeoutMs,
+    );
+    return {
+      text: response.text || '',
+      sources: extractGroundingSourcesFromResponse(
+        response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
+      ),
+      modelUsed,
+    };
+  }
+
+  const ai = getClient();
+  const schedule = buildRetrySchedule({
+    preferredModel,
+    secondaryModel: FAST_LITE_MODEL,
+    cooldownMap: modelCooldowns,
+  });
+
+  let lastError: unknown;
+  for (let i = 0; i < schedule.length; i += 1) {
+    const step = schedule[i];
+    if (externalSignal?.aborted) {
+      throw new Error('Request cancelled by user.');
+    }
+    if (step.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+    }
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let emitted = false;
+    let fullText = '';
+    const sourceMap = new Map<string, GroundingSource>();
+
+    try {
+      const base = buildParams(step.model);
+      const safeConfig = buildModelConfigForTarget(
+        step.model,
+        (base.config ?? {}) as Record<string, unknown>,
+      );
+      const params: GenerateContentParameters = {
+        ...base,
+        config: {
+          ...(safeConfig ?? {}),
+          abortSignal: controller.signal,
+        },
+      };
+
+      timer = setTimeout(() => {
+        controller.abort();
+      }, timeoutMs);
+
+      const stream = await ai.models.generateContentStream(params);
+      for await (const chunk of stream) {
+        if (controller.signal.aborted) {
+          throw new Error(
+            externalSignal?.aborted
+              ? 'Request cancelled by user.'
+              : `Model ${step.model} timed out after ${timeoutMs}ms`,
+          );
+        }
+        const chunkText = typeof chunk.text === 'string' ? chunk.text : '';
+        if (chunkText) {
+          emitted = true;
+          fullText += chunkText;
+          onDelta(chunkText);
+        }
+        for (const s of extractGroundingSourcesFromResponse(
+          chunk as Parameters<typeof extractGroundingSourcesFromResponse>[0],
+        )) {
+          if (!sourceMap.has(s.uri)) {
+            sourceMap.set(s.uri, s);
+          }
+        }
+      }
+
+      if (controller.signal.aborted && externalSignal?.aborted) {
+        throw new Error('Request cancelled by user.');
+      }
+
+      return {
+        text: fullText,
+        sources: Array.from(sourceMap.values()).slice(0, 8),
+        modelUsed: step.model,
+      };
+    } catch (err) {
+      lastError = err;
+      if (externalSignal?.aborted) {
+        throw err;
+      }
+      // Only fall back to another model cleanly if nothing has been streamed to the client yet
+      if (!emitted && isTransientOrQuotaError(err)) {
+        if (isDailyQuotaError(err)) {
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
+        } else if (isQuotaError(err)) {
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
+        } else if (i === schedule.length - 1 || schedule[i + 1]?.model !== step.model) {
+          recordModelCooldown(
+            modelCooldowns,
+            step.model,
+            Date.now(),
+            Math.max(DEFAULT_COOLDOWN_MS, 90_000),
+          );
+        }
+        continue;
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+  throw lastError;
+}
+
 function extractGroundingSourcesFromResponse(response: {
   candidates?: Array<{
     groundingMetadata?: {
@@ -229,54 +384,88 @@ export async function generateChatGptStyleReply(input: {
   systemInstruction: string;
   history: ChatMessage[];
   userText: string;
+  attachments?: MultimodalAttachment[];
   enableGoogleSearch?: boolean;
   needsWebEvidence?: boolean;
   voiceMode?: boolean;
+  reasoningMode?: ReasoningEffort;
+  maxContextTurns?: number;
+  onDelta?: (delta: string) => void;
+  abortSignal?: AbortSignal;
 }): Promise<ChatGptStyleReplyResult> {
+  const maxSlice =
+    typeof input.maxContextTurns === 'number' && input.maxContextTurns > 0
+      ? input.maxContextTurns
+      : input.voiceMode
+        ? 8
+        : 14;
   const recentHistory = input.history
     .filter((m) => m.content && m.content.trim().length > 0)
-    .slice(input.voiceMode ? -8 : -14)
+    .slice(input.voiceMode ? -Math.min(8, maxSlice) : -maxSlice)
     .map((m) => ({
       role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
       parts: [{ text: m.content.slice(0, input.voiceMode ? 4000 : 24000) }],
     }));
 
+  const imageParts: Part[] = (input.attachments ?? [])
+    .filter((a) => a.kind === 'image')
+    .map((a) => parseImageDataUrlPart(a.dataUrl))
+    .filter((part): part is Part => Boolean(part));
+
+  const userParts: Part[] = [...imageParts, { text: input.userText }];
+
   const contents = [
     ...recentHistory,
     {
       role: 'user' as const,
-      parts: [{ text: input.userText }],
+      parts: userParts,
     },
   ];
 
-  // For conversational and conceptual queries, LOW thinking cuts latency dramatically.
-  // Use MEDIUM only for deep architectural/code/algorithmic engineering requests; LOW for voice mode.
   const isCodingQuery = detectCodingQueryIntent(input.userText);
+  const requestedMode: ReasoningEffort = input.voiceMode
+    ? 'fast'
+    : input.reasoningMode ?? 'balanced';
   const isDeepCodingRequest =
     !input.voiceMode &&
+    requestedMode !== 'fast' &&
     ((input.userText.length > 140 &&
       /\b(architecture|refactor|debug|algorithm|full\s+stack|system\s+design|prove|derive)\b/i.test(
         input.userText,
       )) ||
       (isCodingQuery && input.userText.length > 220));
-  const targetThinkingLevel = isDeepCodingRequest
-    ? ThinkingLevel.MEDIUM
-    : ThinkingLevel.LOW;
+
+  const targetThinkingLevel =
+    requestedMode === 'deep'
+      ? ThinkingLevel.HIGH
+      : requestedMode === 'balanced' || isDeepCodingRequest
+        ? ThinkingLevel.MEDIUM
+        : ThinkingLevel.LOW;
+
+  const preferredChatModel =
+    requestedMode === 'fast' && !isCodingQuery
+      ? FAST_LITE_MODEL
+      : PRIMARY_MODEL;
 
   const codingDirective =
     isCodingQuery && !input.voiceMode
       ? '\n\nCODING & TECHNICAL PRECISION DIRECTIVE: Deliver a complete, production-ready, copy-pasteable code solution inside fenced markdown code blocks tagged with the language (e.g., ```python, ```typescript). Handle edge cases cleanly, briefly explain key design choices and Time/Space complexity where algorithmic, and match the user’s language (English, Hindi Devanagari, or Hinglish) cleanly.'
       : '';
 
-  const baseSystemInstruction = codingDirective
-    ? `${input.systemInstruction}${codingDirective}`
-    : input.systemInstruction;
+  const deepDirective =
+    requestedMode === 'deep' && !input.voiceMode
+      ? '\n\nDEEP THINK MODE: Think methodically from first principles, examine edge cases, trade-offs, and second-order effects, and produce a rigorous, cleanly structured answer.'
+      : '';
+
+  const baseSystemInstruction = [input.systemInstruction, codingDirective, deepDirective]
+    .filter(Boolean)
+    .join('');
 
   const enableSearch = input.enableGoogleSearch === true;
   const detectedUrls = extractUrlsFromText(input.userText);
   const shouldFetchExternalEvidence = enableSearch || input.needsWebEvidence === true;
-  const searchTimeoutMs = input.voiceMode ? 5500 : 15000;
-  const directTimeoutMs = input.voiceMode ? 5000 : 14000;
+  const searchTimeoutMs = input.voiceMode ? 5500 : requestedMode === 'deep' ? 18500 : 15000;
+  const directTimeoutMs = input.voiceMode ? 5000 : requestedMode === 'deep' ? 18500 : 14000;
 
   if (
     (enableSearch || detectedUrls.length > 0) &&
@@ -286,8 +475,9 @@ export async function generateChatGptStyleReply(input: {
     if (enableSearch) activeTools.push({ googleSearch: {} });
     if (detectedUrls.length > 0) activeTools.push({ urlContext: {} });
 
+    let toolEmitted = false;
     try {
-      const { response, modelUsed } = await generateWithModelFallback(
+      const streamed = await streamWithModelFallback(
         (model) => ({
           model,
           contents,
@@ -297,25 +487,29 @@ export async function generateChatGptStyleReply(input: {
             thinkingConfig: { thinkingLevel: targetThinkingLevel },
           },
         }),
-        PRIMARY_MODEL,
+        preferredChatModel,
         searchTimeoutMs,
+        input.onDelta
+          ? (delta) => {
+              toolEmitted = true;
+              input.onDelta!(delta);
+            }
+          : undefined,
+        input.abortSignal,
       );
-      const rawText = (response.text || '').trim();
-      if (rawText) {
-        const text = formatMarkdownCodeBlocks(rawText);
-        const sources = extractGroundingSourcesFromResponse(
-          response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
-        );
-        if (!enableSearch || sources.length > 0) {
-          return {
-            text,
-            sources,
-            modelUsed,
-            groundedFromGoogle: sources.length > 0,
-          };
-        }
+      const rawText = streamed.text.trim();
+      if (rawText && (!enableSearch || streamed.sources.length > 0 || toolEmitted)) {
+        return {
+          text: formatMarkdownCodeBlocks(rawText),
+          sources: streamed.sources,
+          modelUsed: streamed.modelUsed,
+          groundedFromGoogle: streamed.sources.length > 0,
+        };
       }
     } catch (err) {
+      if (input.abortSignal?.aborted || toolEmitted) {
+        throw err;
+      }
       if (isQuotaError(err) || isDailyQuotaError(err)) {
         googleSearchToolBlockedUntil = Date.now() + 5 * 60 * 1000;
       } else if (!isTransientOrQuotaError(err) && !(err instanceof Error && /timed out/i.test(err.message))) {
@@ -324,8 +518,7 @@ export async function generateChatGptStyleReply(input: {
     }
   }
 
-  // Pull fast multi-source live internet evidence (Hindi+English Wikipedia, DuckDuckGo, MDN, StackOverflow, localized RSS)
-  // whenever live search is needed OR local RAG lacks strong coverage for a non-voice factual/coding query.
+  // Pull fast multi-source live internet evidence whenever live search is needed OR local RAG lacks coverage
   const evidence = shouldFetchExternalEvidence
     ? await fetchWikipediaAndGoogleEvidence(input.userText).catch(() => ({
         contextText: '',
@@ -337,7 +530,7 @@ export async function generateChatGptStyleReply(input: {
     ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${evidence.contextText}\n\nSynthesize verified facts from the evidence above and your own expertise into a clear, accurate, comprehensive response matching the user's language.`
     : baseSystemInstruction;
 
-  const { response, modelUsed } = await generateWithModelFallback(
+  const streamed = await streamWithModelFallback(
     (model) => ({
       model,
       contents,
@@ -346,20 +539,23 @@ export async function generateChatGptStyleReply(input: {
         thinkingConfig: { thinkingLevel: targetThinkingLevel },
       },
     }),
-    PRIMARY_MODEL,
+    preferredChatModel,
     directTimeoutMs,
+    input.onDelta,
+    input.abortSignal,
   );
 
-  const rawText = (response.text || '').trim();
+  const rawText = streamed.text.trim();
   if (!rawText) {
     throw new Error('Model returned an empty response.');
   }
 
+  const finalSources = streamed.sources.length > 0 ? streamed.sources : evidence.sources;
   return {
     text: formatMarkdownCodeBlocks(rawText),
-    sources: evidence.sources,
-    modelUsed,
-    groundedFromGoogle: evidence.sources.length > 0,
+    sources: finalSources,
+    modelUsed: streamed.modelUsed,
+    groundedFromGoogle: finalSources.length > 0,
   };
 }
 
@@ -403,7 +599,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
       contents: [structuredPrompt],
       config: {
         systemInstruction:
-          'You are Kestrel’s Universal Domain-Aware Website, Software & Game Architecture Engine. Never reuse generic SaaS boilerplate, automotive/autonomous vehicle sections, or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user requested domain in INTENT & DOMAIN SPECIFICATION. If the user requests ENTERPRISE SOFTWARE (e.g. CMMS maintenance management, ERP, inventory management, CRM sales pipeline, HRMS/payroll, Kanban project tracker, POS billing, HMS hospital/clinic system): generate a complete multi-module operations application with a collapsible/responsive sidebar, Overview KPI dashboard with bar chart breakdowns, interactive records table with live search & status filter, inline status dropdown updates, working "+ New" modal creation form, delete/restock actions, secondary registry/asset/inventory modules, CSV export download button, and localStorage persistence so changes survive reload. If the user requests a GAME (e.g. space shooter, arcade, snake, brick breaker, runner, puzzle, canvas game): generate a complete, fully playable HTML5 Canvas game with 60 FPS requestAnimationFrame game loop, player controls (keyboard WASD/arrows/Space AND virtual on-screen touch controls for mobile), Web Audio API procedural sound synthesizer (oscillator laser/explosion/pickup sounds with mute toggle so zero external audio files are needed), particle explosions, score/lives/multiplier HUD, start/pause/game over states with restart, and localStorage high score. If generating a website: include working interactive UI matching the requested features (e.g., product catalog + working cart for e-commerce, module progress tracker + quiz for online learning, celestial inspector for astronomy, specialty directory + appointment form for healthcare, developer portfolio with project filter + skills matrix, SaaS code tabs + metrics calculator, gym schedule + calorie calculator). Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, and hide secondary nav links below 720px so mobile screens never wrap or crowd. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> multi-line document with embedded <style>, embedded vanilla <script>, zero external CDN/image URLs).',
+          'You are Vesper’s Universal Domain-Aware Website, Software & Game Architecture Engine. Never reuse generic SaaS boilerplate, automotive/autonomous vehicle sections, or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user requested domain in INTENT & DOMAIN SPECIFICATION. If the user requests BUSINESS SOFTWARE (e.g. operations dashboard, ERP, inventory management, CRM sales pipeline, HRMS/payroll, Kanban project tracker, POS billing, clinic management system): generate a complete multi-module web application with a collapsible/responsive sidebar, Overview KPI dashboard with bar chart breakdowns, interactive records table with live search & status filter, inline status dropdown updates, working "+ New" modal creation form, delete/restock actions, secondary registry/asset/inventory modules, CSV export download button, and localStorage persistence so changes survive reload. If the user requests a GAME (e.g. space shooter, arcade, snake, brick breaker, runner, puzzle, canvas game): generate a complete, fully playable HTML5 Canvas game with 60 FPS requestAnimationFrame game loop, player controls (keyboard WASD/arrows/Space AND virtual on-screen touch controls for mobile), Web Audio API procedural sound synthesizer (oscillator laser/explosion/pickup sounds with mute toggle so zero external audio files are needed), particle explosions, score/lives/multiplier HUD, start/pause/game over states with restart, and localStorage high score. If generating a website: include working interactive UI matching the requested features (e.g., product catalog + working cart for e-commerce, module progress tracker + quiz for online learning, celestial inspector for astronomy, specialty directory + appointment form for healthcare, developer portfolio with project filter + skills matrix, SaaS code tabs + metrics calculator, gym schedule + calorie calculator). Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, and hide secondary nav links below 720px so mobile screens never wrap or crowd. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> multi-line document with embedded <style>, embedded vanilla <script>, zero external CDN/image URLs).',
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -673,7 +869,7 @@ export async function generateMoreTrainingTopics(input: {
     const { response } = await generateWithModelFallback(
       (model) => ({
         model,
-        contents: `Propose 8 distinct, factual, encyclopedic reference topics to expand Kestrel's verified chatbot knowledge dataset.
+        contents: `Propose 8 distinct, factual, encyclopedic reference topics to expand Vesper's verified chatbot dataset.
 ${focusNote}
 Avoid duplicating any of these already-trained topics: ${recentList}`,
         config: {

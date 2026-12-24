@@ -81,43 +81,42 @@ interface CorpusEntry {
 const BUILTIN_CORPUS: CorpusEntry[] = [
   {
     keywords: [
-      'kestrel',
       'benefits',
       'features',
       'abilities',
       'capabilities',
       'what can you do',
+      'why vesper',
       'why kestrel',
       'autonomous',
       'self-reliant',
-      'केस्टरल',
       'क्षमता',
       'फायदे',
       'तुम कौन हो',
       'आप कौन हैं',
       'क्या कर सकते हो',
     ],
-    topic: 'Kestrel AI Capabilities & Core Benefits',
+    topic: 'Vesper AI Capabilities & Core Benefits',
     summary:
-      'Kestrel runs on its own verified knowledge database, autonomous coding engine, interactive Website Builder, and persistent per-user Memory Notes — with unlimited Free Chat (no sign-in or 5-hour cutoff) and zero reliance on external uptime.',
+      'Vesper combines grounded reasoning, Image Studio, autonomous coding, interactive Website Builder, and persistent per-user Memory Notes — with daily Free access and Pro/Max deep-reasoning tiers.',
     details:
-      'Key benefits include: (1) Trained Verified Database backed by Wikipedia, Google Search grounding, and Admin curation; (2) Multi-Language Coding in TypeScript, JavaScript, Python, SQL, React, and HTML/CSS with real multi-line formatting; (3) Instant Website Builder that creates self-contained HTML5/CSS/JS pages with live preview; (4) Private Account Memory Notes + Admin Website Audits; and (5) Full offline-ready PWA mode plus optional specialist agents on demand.',
+      'Key benefits include: (1) Verified Reference & Live Search Grounding; (2) Image Studio for bespoke vector artwork & PNG exports; (3) Multi-Language Coding in TypeScript, JavaScript, Python, SQL, React, and HTML/CSS with Deep Think reasoning on Pro/Max; (4) Instant Website Builder that creates self-contained HTML5/CSS/JS pages with live preview; and (5) Private Account Memory Notes + Full Hindi, Hinglish & English conversation.',
     summaryHi:
-      'मैं केस्टरल (Kestrel) हूँ — आपका स्वायत्त AI असिस्टेंट, जो अपने सत्यापित डेटाबेस, कोडिंग इंजन, लाइव वेबसाइट बिल्डर और स्थायी मेमोरी नोट्स के साथ काम करता है (बिना किसी 5-घंटे की सीमा के)।',
+      'मैं वेस्पर (Vesper) हूँ — आपका स्वायत्त AI असिस्टेंट, जो इमेज जेनरेशन, कोडिंग इंजन, लाइव वेबसाइट बिल्डर और स्थायी मेमोरी नोट्स के साथ काम करता है।',
     detailsHi:
-      'मुख्य विशेषताएँ: (1) हिंदी, हिंग्लिश, अंग्रेज़ी सहित 20+ भाषाओं में सहज बातचीत; (2) Python, JavaScript, TypeScript, React और SQL में साफ़ मल्टी-लाइन कोड लिखना; (3) तुरंत इंटरैक्टिव HTML5 वेबसाइट बनाना और लाइव प्रीव्यू देखना; (4) आपकी व्यक्तिगत मेमोरी और प्रोजेक्ट स्पेक्स को याद रखना; और (5) ज़रूरत पड़ने पर "summon" या "एजेंट बुलाओ" बोलने पर विशेषज्ञ एजेंट्स को सक्रिय करना।',
+      'मुख्य विशेषताएँ: (1) हिंदी, हिंग्लिश, अंग्रेज़ी सहित 20+ भाषाओं में सहज बातचीत; (2) Python, JavaScript, TypeScript, React और SQL में साफ़ मल्टी-लाइन कोड लिखना; (3) तुरंत कस्टम आर्टवर्क इमेज और इंटरैक्टिव HTML5 वेबसाइट बनाना; और (4) आपकी व्यक्तिगत मेमोरी व प्रोजेक्ट्स को सुरक्षित सहेजना।',
   },
   {
     keywords: ['gemini', 'google genai', 'flash', 'pro', 'multimodal', 'llm', 'जेमिनी'],
     topic: 'Gemini Architecture & Model Capabilities',
     summary:
-      'Gemini is a multimodal model family trained across text, code, audio, image, and video, with Pro tiers focused on deeper reasoning and Flash tiers tuned for low latency.',
+      'Gemini is a multimodal model family trained across text, code, audio, image, and video, with Deep Think reasoning tuned for hard synthesis and Flash tiers tuned for low latency.',
     details:
-      'Gemini handles long-context reasoning and complex synthesis, while Kestrel automatically pairs your local verified dataset, RAG chunks, and native autonomous engine so answers remain available even offline.',
+      'Gemini handles long-context reasoning and complex synthesis, while Vesper automatically pairs verified datasets, Memory Notes, and its local native engine so answers remain reliable even offline.',
     summaryHi:
-      'जेमिनी (Gemini) गूगल का मल्टीमॉडल AI मॉडल परिवार है जो टेक्स्ट, कोड, इमेज, ऑडियो और वीडियो को एक साथ समझता है — और केस्टरल इसके साथ अपना सत्यापित डेटाबेस और ऑफलाइन इंजन जोड़कर भरोसेमंद जवाब देता है।',
+      'जेमिनी (Gemini) गूगल का मल्टीमॉडल AI मॉडल परिवार है जो टेक्स्ट, कोड, इमेज, ऑडियो और वीडियो को एक साथ समझता है — और वेस्पर इसके साथ अपना सत्यापित डेटाबेस और ऑफलाइन इंजन जोड़कर भरोसेमंद जवाब देता है।',
     detailsHi:
-      'मॉडल राउटर आपकी ज़रूरत के हिसाब से तेज़ या गहन रीज़निंग मॉडल चुनता है, और नेटवर्क न होने पर भी केस्टरल का नेटिव इंजन काम करता रहता है।',
+      'मॉडल राउटर आपकी ज़रूरत के हिसाब से तेज़ या गहन रीज़निंग मॉडल चुनता है, और नेटवर्क न होने पर भी वेस्पर का नेटिव इंजन काम करता रहता है।',
   },
   {
     keywords: ['https', 'tls', 'ssl', 'certificate', 'encryption', 'सुरक्षा'],
@@ -164,16 +163,16 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
       'Caddy automatically provisions and renews Let’s Encrypt TLS certificates and forwards requests cleanly to your local Express/Vite server.',
   },
   {
-    keywords: ['free chat', 'guest', 'unlimited', 'five hours', '5 hours', 'session timer', '5-hour', 'फ्री चैट'],
-    topic: 'Unlimited Free Chat Access',
+    keywords: ['free chat', 'guest', 'free plan', 'daily limit', 'फ्री चैट'],
+    topic: 'Free Tier & Daily Access',
     summary:
-      'Kestrel supports instant Free Chat with no sign-in required and no 5-hour timer or session cutoff, so you can converse continuously at your own pace.',
+      'Vesper supports instant Free Chat (15 messages & 2 generated images per day) with zero sign-in friction, and optional Pro ($9/mo) or Max ($24/mo) plans for Deep Think reasoning, HD visuals, and unlimited turns.',
     details:
-      'Start a Free Chat anytime from the front landing screen or sign in with an account to sync long-term Memory Notes and conversations across sessions.',
+      'Start chatting anytime from the landing screen, or upgrade in Plans & Billing for higher limits, Deep Think reasoning, custom image aspect ratios, and HD exports.',
     summaryHi:
-      'केस्टरल पर फ्री चैट बिना किसी लॉगिन और बिना 5-घंटे की समय-सीमा के उपलब्ध है — आप जब चाहें लगातार बात, कोडिंग और वेबसाइट निर्माण कर सकते हैं।',
+      'वेस्पर पर आप बिना साइन-इन के रोज़ाना 15 संदेश और 2 इमेज जेनरेशन के साथ तुरंत शुरुआत कर सकते हैं, और बड़े प्रोजेक्ट्स के लिए Pro या Max प्लान चुन सकते हैं।',
     detailsHi:
-      'साइन इन करने पर आपकी मेमोरी, प्रोजेक्ट्स और मॉडल प्राथमिकताएँ भी सुरक्षित सहेजी जाती हैं।',
+      'साइन इन करने पर आपकी मेमोरी, प्रोजेक्ट्स और मॉडल प्राथमिकताएँ सुरक्षित सहेजी जाती हैं।',
   },
   {
     keywords: ['rag', 'embeddings', 'vector', 'semantic search', 'retrieval'],
@@ -289,30 +288,119 @@ function isDetailRequest(text: string): boolean {
 
 function isIdentityOrCapabilitiesQuestion(text: string): boolean {
   return (
-    /\b(who are you|what are you|what is kestrel|what can you do|your abilities|your features|tum kaun ho|aap kaun hain|kestrel kya hai)\b/i.test(
+    /\b(who are you|what are you|who is vesper|what is vesper|what is kestrel|what can (?:you|vesper|kestrel) do|your abilities|your features|tum kaun ho|aap kaun hain|vesper kya hai|kestrel kya hai)\b/i.test(
       text,
     ) ||
-    /(?:तुम कौन हो|आप कौन हैं|केस्टरल क्या है|तुम क्या कर सकते हो|केस्टरल के फायदे|कैसे मदद कर सकते हो)/.test(
+    /(?:तुम कौन हो|आप कौन हैं|वेस्पर क्या है|केस्टरल क्या है|तुम क्या कर सकते हो|वेस्पर के फायदे|केस्टरल के फायदे|कैसे मदद कर सकते हो)/.test(
       text,
     )
   );
 }
 
 function evaluateSimpleMathExpression(text: string): { expr: string; value: string } | null {
-  const cleaned = text
-    .replace(/^(?:what is|calculate|solve|compute|बताओ|कितना होता है|हिसाब)\s*/i, '')
-    .replace(/\s*(?:कितना होता है|होता है|\?|=)+\s*$/gi, '')
+  const withoutGreeting = text
+    .trim()
+    .replace(
+      /^(?:(?:hi|hello|hey|namaste|ok|okay|please|pls|dear)\s*(?:vesper|kestrel|there|ai)?[,!:\s]+)+/i,
+      '',
+    )
+    .replace(/\?+$/, '')
     .trim();
-  if (!/^[0-9+\-*/().%\s^]{3,40}$/.test(cleaned)) return null;
-  if (!/[+\-*/^%]/.test(cleaned)) return null;
+
+  let expr = '';
+  const sqrtMatch = withoutGreeting.match(
+    /^(?:(?:calculate|compute|find|what(?:'s| is)|solve(?:\s+for)?)\s+)?(?:the\s+)?square\s+root\s+of\s+([0-9(),.\s+\-*/^]+)$/i,
+  );
+  if (sqrtMatch) {
+    expr = `sqrt(${sqrtMatch[1].trim()})`;
+  } else {
+    const cbrtMatch = withoutGreeting.match(
+      /^(?:(?:calculate|compute|find|what(?:'s| is)|solve(?:\s+for)?)\s+)?(?:the\s+)?cube\s+root\s+of\s+([0-9(),.\s+\-*/^]+)$/i,
+    );
+    if (cbrtMatch) {
+      expr = `cbrt(${cbrtMatch[1].trim()})`;
+    } else {
+      const cleaned = withoutGreeting
+        .replace(/^(?:what(?:'s| is)|calculate|solve|compute|बताओ|कितना होता है|हिसाब)\s*/i, '')
+        .replace(/\s*(?:कितना होता है|होता है|\?|=)+\s*$/gi, '')
+        .trim();
+      if (!/^(?:[0-9+\-*/().%\s^]{3,40}|(?:sqrt|cbrt|abs)\([0-9+\-*/().%\s^]+\))$/i.test(cleaned)) {
+        return null;
+      }
+      if (!/[+\-*/^%]|\b(?:sqrt|cbrt|abs)\(/i.test(cleaned)) return null;
+      expr = cleaned;
+    }
+  }
+
+  const compact = expr.replace(/\s+/g, '').toLowerCase();
+  let pos = 0;
+
+  const parseExpression = (): number => {
+    let val = parseTerm();
+    while (pos < compact.length && (compact[pos] === '+' || compact[pos] === '-')) {
+      const op = compact[pos++];
+      const rhs = parseTerm();
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  };
+  const parseTerm = (): number => {
+    let val = parsePower();
+    while (pos < compact.length && (compact[pos] === '*' || compact[pos] === '/' || compact[pos] === '%')) {
+      const op = compact[pos++];
+      const rhs = parsePower();
+      if ((op === '/' || op === '%') && rhs === 0) throw new Error('Division by zero');
+      val = op === '*' ? val * rhs : op === '/' ? val / rhs : val % rhs;
+    }
+    return val;
+  };
+  const parsePower = (): number => {
+    const base = parseFactor();
+    if (pos < compact.length && compact[pos] === '^') {
+      pos += 1;
+      return Math.pow(base, parsePower());
+    }
+    return base;
+  };
+  const parseFactor = (): number => {
+    if (compact[pos] === '+') {
+      pos += 1;
+      return parseFactor();
+    }
+    if (compact[pos] === '-') {
+      pos += 1;
+      return -parseFactor();
+    }
+    if (compact[pos] === '(') {
+      pos += 1;
+      const inner = parseExpression();
+      if (compact[pos] !== ')') throw new Error('Unmatched parenthesis');
+      pos += 1;
+      return inner;
+    }
+    const fnMatch = compact.slice(pos).match(/^(sqrt|cbrt|abs)\(/);
+    if (fnMatch) {
+      pos += fnMatch[0].length;
+      const arg = parseExpression();
+      if (compact[pos] !== ')') throw new Error('Unmatched parenthesis');
+      pos += 1;
+      if (fnMatch[1] === 'sqrt') {
+        if (arg < 0) throw new Error('Negative sqrt');
+        return Math.sqrt(arg);
+      }
+      return fnMatch[1] === 'cbrt' ? Math.cbrt(arg) : Math.abs(arg);
+    }
+    const numMatch = compact.slice(pos).match(/^(?:\d+\.?\d*|\.\d+)/);
+    if (!numMatch) throw new Error('Unexpected token');
+    pos += numMatch[0].length;
+    return Number(numMatch[0]);
+  };
 
   try {
-    const jsExpr = cleaned.replace(/\^/g, '**');
-    const fn = new Function(`"use strict"; return (${jsExpr});`);
-    const out = fn();
-    if (typeof out === 'number' && Number.isFinite(out)) {
+    const out = parseExpression();
+    if (pos === compact.length && Number.isFinite(out)) {
       const formatted = Number.isInteger(out) ? String(out) : Number(out.toFixed(6)).toString();
-      return { expr: cleaned, value: formatted };
+      return { expr, value: formatted };
     }
   } catch {
     return null;
@@ -555,7 +643,7 @@ import json
 
 
 def fetch_json(url: str, timeout: float = 10.0) -> dict:
-    req = Request(url, headers={"Accept": "application/json", "User-Agent": "KestrelClient/1.0"})
+    req = Request(url, headers={"Accept": "application/json", "User-Agent": "VesperClient/1.0"})
     with urlopen(req, timeout=timeout) as response:
         content_type = response.headers.get("Content-Type", "")
         body = response.read().decode("utf-8")
@@ -1638,7 +1726,7 @@ export function runKestrelNativeEngine(input: {
   if (containsQuestion) {
     return {
       replyText: l(
-        `${memoryAckPrefix}${namePrefix}I'm currently running in local offline mode without a live web lookup for **"${topicPreview}"**. Reconnect to the live AI backend or check if the topic is indexed in your Knowledge Core, and I can also write runnable code or build an interactive webpage on this topic anytime.`,
+        `${memoryAckPrefix}${namePrefix}I'm currently running in local offline mode without a live web lookup for **"${topicPreview}"**. Reconnect to the live AI backend to search live references, or ask me to write runnable code, create an artwork, or build an interactive webpage anytime.`,
         `${memoryAckPrefix}${namePrefix}अभी मैं पूरी तरह ऑफलाइन मोड में हूँ और **"${topicPreview}"** के लिए लाइव वेब कनेक्शन उपलब्ध नहीं है। नेटवर्क जुड़ते ही मैं ताज़ा संदर्भ से विस्तृत उत्तर दे दूँगा — तब तक चाहें तो मैं इस विषय पर कोड या वेबपेज तैयार कर सकता हूँ।`,
         `${memoryAckPrefix}${namePrefix}abhi offline mode mein **"${topicPreview}"** ke liye live web search available nahi hai. Network aate hi main live details nikal dunga — tab tak aap chahein toh is par code ya webpage banwa sakte hain.`,
       ),

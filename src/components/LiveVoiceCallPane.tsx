@@ -566,8 +566,8 @@ export function LiveVoiceCallPane({
   const handlePreviewVoice = () => {
     const sample =
       settings.language === 'en'
-        ? 'Hey! I am Kestrel. My neural voice is tuned to feel clear, light, and natural.'
-        : 'नमस्ते! मैं केस्टरल हूँ। आज हम बिल्कुल सहज हिंदी और इंग्लिश में बात कर सकते हैं।';
+        ? 'Hey! I am Vesper. My neural voice is tuned to feel clear, light, and natural.'
+        : 'नमस्ते! मैं वेस्पर हूँ। आज हम बिल्कुल सहज हिंदी और इंग्लिश में बात कर सकते हैं।';
     void speakAssistantReply(sample);
   };
 
@@ -591,7 +591,7 @@ export function LiveVoiceCallPane({
       {/* Header */}
       <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-xs">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#D97757] text-white shadow-xs">
             <PhoneCall className="h-4 w-4" />
           </div>
           <div className="min-w-0">
@@ -612,7 +612,7 @@ export function LiveVoiceCallPane({
             aria-expanded={showTuning}
             className={`rounded-lg p-1.5 transition-colors ${
               showTuning
-                ? 'bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300'
+                ? 'bg-[#D97757]/15 text-[#D97757]'
                 : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
             }`}
           >
@@ -652,7 +652,7 @@ export function LiveVoiceCallPane({
             <div
               className={`relative flex h-20 w-20 items-center justify-center rounded-full transition-all duration-300 shadow-lg ${
                 callState === 'listening'
-                  ? 'bg-teal-700 text-white shadow-teal-700/30 ring-4 ring-teal-500/25'
+                  ? 'bg-[#D97757] text-white shadow-[#D97757]/30 ring-4 ring-[#D97757]/25'
                   : callState === 'speaking'
                     ? 'bg-emerald-600 text-white shadow-emerald-600/30 ring-4 ring-emerald-500/25'
                     : callState === 'thinking'
@@ -684,7 +684,7 @@ export function LiveVoiceCallPane({
                   callState === 'speaking'
                     ? 'bg-emerald-500'
                     : callState === 'listening'
-                      ? 'bg-teal-500'
+                      ? 'bg-[#D97757]'
                       : 'bg-zinc-300 dark:bg-zinc-700'
                 }`}
                 style={{ height: `${Math.round(lvl * 30)}px` }}
@@ -700,8 +700,8 @@ export function LiveVoiceCallPane({
                   ? 'Listening (English, Hindi & Hinglish)...'
                   : callState === 'speaking'
                     ? settings.bargeInEnabled
-                      ? 'Kestrel Speaking (Speak anytime to interrupt)'
-                      : 'Kestrel Speaking...'
+                      ? 'Vesper Speaking (Speak anytime to interrupt)'
+                      : 'Vesper Speaking...'
                     : callState === 'thinking'
                       ? 'Thinking...'
                       : micAvailable
@@ -761,7 +761,7 @@ export function LiveVoiceCallPane({
               onClick={() => void persistVoiceSetting({ language: item.id })}
               className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                 settings.language === item.id
-                  ? 'bg-teal-700 text-white'
+                  ? 'bg-[#D97757] text-white'
                   : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700'
               }`}
             >
@@ -780,7 +780,7 @@ export function LiveVoiceCallPane({
               <button
                 type="button"
                 onClick={handlePreviewVoice}
-                className="inline-flex items-center gap-1 rounded-lg border border-teal-600/30 bg-teal-50 px-2.5 py-1 text-[11px] font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-300"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#D97757]/35 bg-[#D97757]/10 px-2.5 py-1 text-[11px] font-medium text-[#C66242] hover:bg-[#D97757]/15 dark:text-[#E59275]"
               >
                 <Volume2 className="h-3 w-3" />
                 <span>Test Voice</span>
@@ -862,7 +862,7 @@ export function LiveVoiceCallPane({
                   onChange={(e) =>
                     void persistVoiceSetting({ speakingSpeed: Number(e.target.value) })
                   }
-                  className="w-full accent-teal-700"
+                  className="w-full accent-[#D97757]"
                 />
               </div>
 
@@ -900,13 +900,13 @@ export function LiveVoiceCallPane({
             onChange={(e) => setQuickPrompt(e.target.value)}
             aria-label="Send spoken turn in English, Hindi, or Hinglish"
             placeholder="Or type English / Hindi / Hinglish to hear reply..."
-            className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-teal-700 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            className="flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
           />
           <button
             type="submit"
             disabled={isSending || !quickPrompt.trim()}
             aria-label="Send voice prompt"
-            className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-xl bg-[#D97757] px-3 py-2 text-xs font-semibold text-white hover:bg-[#C66242] disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" />
             <span>Ask</span>

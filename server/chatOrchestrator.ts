@@ -6,10 +6,13 @@ import type {
   DetectedLanguageResult,
   GreetingQuote,
   GroundingSource,
+  ImageArtifact,
+  ImageAspectRatio,
   MultimodalAttachment,
   PipelineStep,
   PipelineTrace,
   ProjectWebsiteProfile,
+  ReasoningEffort,
   RouteDecision,
   VerificationStatus,
   VerifiedFact,
@@ -22,9 +25,14 @@ import {
 } from '../src/utils/greetingsCatalog.ts';
 import {
   detectConversationalIntent,
+  detectImageGenerationIntent,
   detectNewsOrTimeSensitiveIntent,
   detectWebsiteIntent,
+  needsLiveWebEvidenceQuery,
 } from '../src/utils/knowledgeEngine.ts';
+import { generateImageWithGemini } from './imageGenerator.ts';
+import { getSubscriptionPlanById } from '../src/utils/subscriptionPlans.ts';
+import { getUserSubscription } from './sqliteDb.ts';
 import {
   analyzeWebsiteIntentAndDomain,
   filterDomainIsolatedHistory,
@@ -133,24 +141,38 @@ function formatLiveEvidenceAnswer(
   if (langCode === 'hi') {
     return `**${topic}** के बारे में सत्यापित संदर्भ जानकारी यहाँ है:\n\n${bullets}\n\nअगर आपको इसका आसान हिंदी सारांश, कोड या वेबसाइट चाहिए तो बताइए।`;
   }
-  return `Here is verified information gathered for **${topic}** from Kestrel's autonomous reference pipeline:\n\n${bullets}\n\nLet me know if you want deeper technical detail, code examples, or a webpage built around this.`;
+  return `Here is verified information gathered for **${topic}** from Vesper's autonomous reference pipeline:\n\n${bullets}\n\nLet me know if you want deeper technical detail, code examples, or a webpage built around this.`;
 }
 
 export async function executeKestrelChatTurn(input: {
   authUser: AuthUser;
   conversationId: string;
   userText: string;
-  forceRoute?: 'auto' | 'website_builder';
+  forceRoute?: 'auto' | 'website_builder' | 'image';
+  reasoningMode?: ReasoningEffort;
+  imageAspectRatio?: ImageAspectRatio;
   voiceMode?: boolean;
   extraVerifiedFacts?: VerifiedFact[];
   extraGreetingQuotes?: GreetingQuote[];
   attachments?: MultimodalAttachment[];
+  scopedDocumentIds?: string[];
+  onDelta?: (delta: string) => void;
+  abortSignal?: AbortSignal;
   deps?: ChatOrchestratorDeps;
 }): Promise<ExecutedChatTurn> {
   const startedAt = Date.now();
   const store = getStore();
   const trimmed = input.userText.trim();
   const isAdmin = input.authUser.role === 'admin';
+  const userSub = getUserSubscription(input.authUser.id);
+  const plan = getSubscriptionPlanById(userSub.planId);
+  const effectiveMaxTurns = isAdmin ? 32 : plan.maxContextTurns;
+  const effectiveReasoningMode: ReasoningEffort =
+    isAdmin || plan.allowDeepReasoning
+      ? input.reasoningMode ?? 'balanced'
+      : input.reasoningMode === 'fast'
+        ? 'fast'
+        : 'balanced';
 
   const existingConv = store.conversations.find(
     (c) => c.id === input.conversationId && c.ownerId === input.authUser.id,
@@ -398,11 +420,11 @@ export async function executeKestrelChatTurn(input: {
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText: `**Exact Calculation Result:** \`${exactMathExpr}\` = **${calc.formatted}**\n\nComputed via Kestrel's deterministic arithmetic parser (no floating-point guesswork).`,
+        replyText: `**Exact Calculation Result:** \`${exactMathExpr}\` = **${calc.formatted}**\n\nComputed via Vesper's deterministic arithmetic engine.`,
         route: 'verified_database',
         verificationStatus: 'verified_database',
         providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-deterministic-math-v1',
+        modelUsed: 'vesper-math-v1',
         retrievedFromInternet: false,
         sources: [],
         memoryNotesUsedCount: 0,
@@ -420,13 +442,68 @@ export async function executeKestrelChatTurn(input: {
     }
   }
 
+  // 1D. Route Image Generation requests directly when forced or detected cleanly
+  const imgIntent = detectImageGenerationIntent(trimmed);
+  const wantsImageGeneration =
+    input.forceRoute === 'image' || imgIntent.isImage;
+  if (wantsImageGeneration) {
+    const chosenRatio =
+      input.imageAspectRatio || imgIntent.aspectRatio || '1:1';
+    const promptForImage =
+      (imgIntent.prompt || trimmed).slice(0, 600);
+    const quality: 'standard' | 'hd' =
+      isAdmin || plan.allowHdExport ? 'hd' : 'standard';
+    const generatedImg = await generateImageWithGemini({
+      prompt: promptForImage,
+      aspectRatio: chosenRatio,
+      quality,
+    });
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText:
+        generatedImg.description?.trim()
+          ? `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}).\n\n${generatedImg.description}`
+          : `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}). You can zoom, refine the prompt, or export as PNG/SVG below.`,
+      route: 'image_generator',
+      verificationStatus: 'image_artifact',
+      providerUsed: generatedImg.modelUsed === 'vesper-vector-studio-v1' ? 'kestrel-native' : 'gemini',
+      modelUsed: generatedImg.modelUsed || 'vesper-vector-studio-v1',
+      reasoningMode: effectiveReasoningMode,
+      retrievedFromInternet: false,
+      sources: [],
+      memoryNotesUsedCount: 0,
+      contextChunksUsed: [],
+      extractedMemories: [],
+      detectedLanguage,
+      imageArtifact: generatedImg,
+      steps: [
+        {
+          label: 'Vesper Image Studio',
+          detail: `Rendered "${generatedImg.title}" (${chosenRatio}, ${quality.toUpperCase()}) safely.`,
+          status: 'done',
+        },
+      ],
+    });
+  }
+
+  const allConfiguredProjects = listProjectProfiles();
+  const mentionsRestrictedProjectDomain =
+    !isAdmin &&
+    allConfiguredProjects.some((p) =>
+      trimmed.toLowerCase().includes(p.domain.toLowerCase()),
+    );
+
   // 2. Preserve specialized local handlers: Audits, Fed Project Data, Non-Admin audit guard, Pure Greetings, System Prompt inquiry
   const isSpecialLocalHandled =
     Boolean(preFetchedAudits && preFetchedAudits.length > 0) ||
     fedProjectConfirmations.length > 0 ||
     (!isAdmin &&
       (detectWebsiteAuditIntent(trimmed, activeProjects).isAudit ||
-        /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/i.test(trimmed))) ||
+        mentionsRestrictedProjectDomain)) ||
     isPureGreeting ||
     isAskingSystemInstructions(trimmed);
 
@@ -443,13 +520,17 @@ export async function executeKestrelChatTurn(input: {
           query: trimmed,
           verifiedFacts: [],
           knowledgeChunks: authorizedDocChunks,
+          scopedDocumentIds: input.scopedDocumentIds,
           topK: 4,
           minScore: 0.3,
         })
       : [];
-    const docSources: GroundingSource[] = docMatches
-      .filter((c) => Boolean(c.sourceUrl))
-      .map((c) => ({ title: c.title, uri: c.sourceUrl! }));
+    const docSources: GroundingSource[] = docMatches.map((c) => ({
+      title: `${c.title}${c.version ? ` (v${c.version})` : ''}`,
+      uri: c.sourceUrl || `kestrel://knowledge/${c.sourceId}`,
+      documentId: c.sourceId,
+      sourceType: 'knowledge_document',
+    }));
 
     if (docMatches.length > 0 && docMatches[0].score >= 0.45) {
       const bullets = docMatches
@@ -465,10 +546,10 @@ export async function executeKestrelChatTurn(input: {
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText: `Based on Kestrel's approved Knowledge Core documents:\n\n${bullets}\n\n${
+        replyText: `Based on Vesper's approved reference library:\n\n${bullets}\n\n${
           docSources.length > 0
             ? 'Verified document references are attached below.'
-            : 'Indexed privately under your Knowledge Core workspace.'
+            : 'Indexed privately under your workspace.'
         }`,
         route: 'verified_database',
         verificationStatus: 'verified_database',
@@ -482,7 +563,7 @@ export async function executeKestrelChatTurn(input: {
         detectedLanguage,
         steps: [
           {
-            label: 'Knowledge Core Hybrid Retrieval',
+            label: 'Reference Library Retrieval',
             detail: `Matched ${docMatches.length} authorized document chunk(s) cleanly.`,
             status: 'done',
           },
@@ -610,7 +691,7 @@ export async function executeKestrelChatTurn(input: {
       conversationId: input.conversationId,
       userText: trimmed,
       history,
-      replyText: `I generated a live, auto-playing animated video for **${project.title}** (${project.scenes.length} animated scenes, ${mode === 'ai' ? 'AI-directed' : 'Kestrel Motion Director'}) and opened it in the preview pane! Use the controls to jump scenes, switch themes, export **.webm**, or open **Video Studio** in the sidebar to edit every scene.`,
+      replyText: `I generated a live, auto-playing animated video for **${project.title}** (${project.scenes.length} animated scenes, ${mode === 'ai' ? 'AI-directed' : 'Vesper Motion Director'}) and opened it in the preview pane! Use the controls to jump scenes, switch themes, export **.webm**, or open **Video Studio** in the sidebar to edit every scene.`,
       route: 'website_builder',
       verificationStatus: 'website_artifact',
       providerUsed: mode === 'ai' ? 'gemini' : 'kestrel-native',
@@ -808,6 +889,7 @@ export async function executeKestrelChatTurn(input: {
     verifiedFacts: combinedVerifiedFacts,
     knowledgeChunks: authorizedDocChunks,
     projectProfiles: activeProjects,
+    scopedDocumentIds: input.scopedDocumentIds,
     queryEmbedding,
     topK: 5,
     minScore: 0.24,
@@ -824,7 +906,7 @@ export async function executeKestrelChatTurn(input: {
     ? `\nUSER ATTACHMENTS (${input.attachments.length}):\n${input.attachments
         .map(
           (a) =>
-            `- ${a.name} (${a.mimeType}, ${a.kind})${a.extractedText ? `: ${a.extractedText.slice(0, 1500)}` : ''}`,
+            `- ${a.name} (${a.mimeType}, ${a.kind})${a.extractedText ? `:\n${a.extractedText.slice(0, 8000)}` : ''}`,
         )
         .join('\n')}`
     : '';
@@ -860,58 +942,83 @@ export async function executeKestrelChatTurn(input: {
   const datasetSources: GroundingSource[] = [];
   const seenDatasetUris = new Set<string>();
   const seenDatasetTitles = new Set<string>();
-  const addDatasetSource = (title: string, uri: string) => {
+  const addDatasetSource = (
+    title: string,
+    uri: string,
+    extra?: { documentId?: string; sourceType?: GroundingSource['sourceType'] },
+  ) => {
     const cleanTitle = title.trim();
     const normTitle = cleanTitle.toLowerCase();
     if (!uri || seenDatasetUris.has(uri) || seenDatasetTitles.has(normTitle)) return;
     seenDatasetUris.add(uri);
     seenDatasetTitles.add(normTitle);
-    datasetSources.push({ title: cleanTitle, uri });
+    datasetSources.push({
+      title: cleanTitle,
+      uri,
+      ...(extra?.documentId ? { documentId: extra.documentId } : {}),
+      ...(extra?.sourceType ? { sourceType: extra.sourceType } : {}),
+    });
   };
 
-  for (const chunk of contextChunksUsed.slice(0, 4)) {
+  for (const chunk of contextChunksUsed.slice(0, 5)) {
     if (chunk.sourceType === 'verified_fact') {
       const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
       if (matchedFact?.sourceUrls?.[0]) {
         addDatasetSource(
           matchedFact.sourceTitles?.[0] || matchedFact.topic,
           matchedFact.sourceUrls[0],
+          { sourceType: 'verified_fact' },
         );
       }
-    } else if (chunk.sourceType === 'knowledge_document' && chunk.sourceUrl) {
+    } else if (chunk.sourceType === 'knowledge_document') {
       addDatasetSource(
         `${chunk.title}${chunk.version ? ` (v${chunk.version})` : ''}`,
-        chunk.sourceUrl,
+        chunk.sourceUrl || `kestrel://knowledge/${chunk.sourceId}`,
+        { documentId: chunk.sourceId, sourceType: 'knowledge_document' },
       );
     }
   }
 
   const topRagScore = contextChunksUsed[0]?.score ?? 0;
   const shouldSearchLiveWeb = detectNewsOrTimeSensitiveIntent(trimmed);
-  const needsWebEvidence =
-    !input.voiceMode &&
-    (shouldSearchLiveWeb ||
-      (topRagScore < 0.45 && !detectConversationalIntent(trimmed)));
+  const needsWebEvidence = needsLiveWebEvidenceQuery(trimmed, topRagScore, {
+    shouldSearchLiveWeb,
+    voiceMode: input.voiceMode,
+  });
   const outerTimeoutMs = input.voiceMode
     ? 6500
     : shouldSearchLiveWeb || needsWebEvidence
       ? 17500
       : 14500;
 
+  let streamedDeltaCount = 0;
   try {
     const generateReply = input.deps?.generateReply ?? generateChatGptStyleReply;
+    const onDeltaWrapper = input.onDelta
+      ? (delta: string) => {
+          streamedDeltaCount += 1;
+          input.onDelta!(delta);
+        }
+      : undefined;
+
     const geminiReply = await Promise.race([
       generateReply({
         systemInstruction: fullSystemInstruction,
         history,
         userText: trimmed,
-        enableGoogleSearch: shouldSearchLiveWeb,
+        attachments: input.attachments,
+        enableGoogleSearch:
+          shouldSearchLiveWeb && (isAdmin || plan.allowWebGrounding),
         needsWebEvidence,
         voiceMode: input.voiceMode,
+        reasoningMode: effectiveReasoningMode,
+        maxContextTurns: effectiveMaxTurns,
+        onDelta: onDeltaWrapper,
+        abortSignal: input.abortSignal,
       }),
       new Promise<never>((_, reject) =>
         setTimeout(
-          () => reject(new Error('Upstream model timeout; falling back to Kestrel Native Engine')),
+          () => reject(new Error('Upstream model timeout; falling back to Vesper Native Engine')),
           outerTimeoutMs,
         ),
       ),
@@ -940,7 +1047,7 @@ export async function executeKestrelChatTurn(input: {
     const steps: PipelineStep[] = [
       {
         label: 'System Prompt & History',
-        detail: `Loaded prompt with ${Math.min(history.length, 14)} recent turn(s).`,
+        detail: `Loaded prompt with ${Math.min(history.length, effectiveMaxTurns)} recent turn(s) (${effectiveReasoningMode} mode).`,
         status: 'done',
       },
       {
@@ -952,10 +1059,10 @@ export async function executeKestrelChatTurn(input: {
         status: memoryNotesUsed.length > 0 ? 'done' : 'skipped',
       },
       {
-        label: 'Trained Dataset Retrieval',
+        label: 'Verified Context Retrieval',
         detail:
           contextChunksUsed.length > 0
-            ? `Matched ${contextChunksUsed.length} verified dataset record(s) (${
+            ? `Matched ${contextChunksUsed.length} authorized record(s) (${
                 queryEmbedding ? 'semantic + lexical' : 'lexical'
               }).`
             : 'No local dataset overlap; answering from live search & reasoning.',
@@ -989,10 +1096,14 @@ export async function executeKestrelChatTurn(input: {
       contextChunksUsed,
       extractedMemories: extractedMemories.map((m) => m.content),
       detectedLanguage,
+      reasoningMode: effectiveReasoningMode,
       attachments: input.attachments,
       steps,
     });
-  } catch {
+  } catch (err) {
+    if (input.abortSignal?.aborted || streamedDeltaCount > 0) {
+      throw err;
+    }
     // Autonomous Database + Native Engine + Live Wikipedia/News Fallback (never surface 503/high-demand errors)
     const nativeResult = runKestrelNativeEngine({
       ownerId: input.authUser.id,
@@ -1116,6 +1227,8 @@ function finalizeTurn(params: {
   extractedMemories: string[];
   steps: PipelineStep[];
   artifact?: ChatMessage['artifact'];
+  imageArtifact?: ImageArtifact;
+  reasoningMode?: ReasoningEffort;
   updatedProjectProfiles?: ProjectWebsiteProfile[];
   detectedLanguage?: DetectedLanguageResult;
   attachments?: MultimodalAttachment[];
@@ -1169,9 +1282,11 @@ function finalizeTurn(params: {
     verificationStatus: params.verificationStatus,
     providerUsed: params.providerUsed,
     modelUsed: params.modelUsed,
+    ...(params.reasoningMode ? { reasoningMode: params.reasoningMode } : {}),
     detectedLanguage: params.detectedLanguage,
     trace,
     artifact: params.artifact,
+    ...(params.imageArtifact ? { imageArtifact: params.imageArtifact } : {}),
   };
 
   const conversation = upsertConversationMessage(

@@ -9,6 +9,7 @@ import {
   extractHtmlArtifact,
   extractUrlsFromText,
   findMatchingVerifiedFacts,
+  needsLiveWebEvidenceQuery,
 } from './knowledgeEngine.ts';
 
 const SAMPLE_FACTS: VerifiedFact[] = [
@@ -96,5 +97,17 @@ describe('knowledgeEngine', () => {
     assert.ok(artifact);
     assert.equal(artifact.title, 'Atlas & Co Studio');
     assert.match(artifact.html, /<h1>Hello<\/h1>/);
+  });
+
+  it('skips live web evidence scraping on coding/creative/conversational turns unless factual lookup is needed', () => {
+    assert.equal(needsLiveWebEvidenceQuery('Write a clean TypeScript debounce function', 0.1), false);
+    assert.equal(needsLiveWebEvidenceQuery('Write a poem about autumn rain', 0.1), false);
+    assert.equal(needsLiveWebEvidenceQuery('Hey Kestrel how are you?', 0.1), false);
+    assert.equal(needsLiveWebEvidenceQuery('Explain Raft consensus leader election', 0.8), false);
+    assert.equal(needsLiveWebEvidenceQuery('Explain Raft consensus leader election', 0.1), true);
+    assert.equal(
+      needsLiveWebEvidenceQuery('Latest TypeScript 5.8 news today', 0.9, { shouldSearchLiveWeb: true }),
+      true,
+    );
   });
 });

@@ -85,12 +85,12 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
   return (
     <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-6xl space-y-6">
-        <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+        <div className="border-b border-[#E6E3DA] pb-5 dark:border-[#3A3832]">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#1A1918] dark:text-[#F0EEE6]">
             Projects
           </h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Technical specifications, architecture decisions, and project-linked memories connected to your Knowledge Center.
+          <p className="mt-1 text-sm text-[#6E6B63] dark:text-[#A39F95]">
+            Technical specifications, architecture decisions, and project-linked Memory Notes saved inside your Vesper workspace.
           </p>
         </div>
 
@@ -164,7 +164,7 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
             <button
               type="submit"
               disabled={saving || !name.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D97757] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C66242] disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{saving ? 'Saving...' : 'Save Project Spec'}</span>
@@ -174,13 +174,13 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {projects.length === 0 ? (
-            <div className="md:col-span-2 rounded-2xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900">
-              <FolderGit2 className="mx-auto h-6 w-6 text-zinc-400" />
-              <p className="mt-2 font-medium text-zinc-800 dark:text-zinc-200">
+            <div className="md:col-span-2 rounded-2xl border border-[#E6E3DA] bg-white p-8 text-center text-xs text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95]">
+              <FolderGit2 className="mx-auto h-6 w-6 text-[#6E6B63] dark:text-[#A39F95]" />
+              <p className="mt-2 font-medium text-[#1A1918] dark:text-[#F0EEE6]">
                 No project records yet
               </p>
               <p className="mt-1">
-                Add a project specification above to organize research notes and decisions in the Knowledge Graph.
+                Add a project specification above to organize research notes and architecture decisions for Vesper.
               </p>
             </div>
           ) : (

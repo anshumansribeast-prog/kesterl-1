@@ -37,6 +37,7 @@ import {
   verifyPassword,
 } from './auth.ts';
 import {
+  getDailyUsage,
   getUserPreferences,
   getUserSubscription,
 } from './sqliteDb.ts';
@@ -133,7 +134,7 @@ function createInitialStore(): PersistedStore {
         role: 'assistant',
         createdAt: minutesAgo(10),
         content:
-          'Welcome to your **Kestrel Admin Workspace**.\n\nFrom here you can chat with persistent **Memory Notes**, build live interactive websites, manage **Website Audits** for `cosmso.punah.pro` and `semicolon.punah.pro`, customize Firebase-synced **Casual Greetings & Verified Facts**, and manage **Team Admin Access**.',
+          'Welcome to your **Vesper Admin Workspace**.\n\nFrom here you can chat with persistent **Memory Notes**, generate editorial artwork in **Image Studio**, build live interactive websites, manage **Website Audits** for `cosmso.punah.pro` and `semicolon.punah.pro`, customize **Greetings & Verified Facts**, and manage **Team Admin Access**.',
         verificationStatus: 'none',
       },
     ],
@@ -193,7 +194,7 @@ function ensureLoaded(): PersistedStore {
                     role: 'assistant',
                     createdAt: c.messages[0].createdAt || new Date().toISOString(),
                     content:
-                      'Welcome to your **Kestrel Admin Workspace**.\n\nFrom here you can chat with persistent **Memory Notes**, build live interactive websites, manage **Website Audits** for `cosmso.punah.pro` and `semicolon.punah.pro`, customize Firebase-synced **Casual Greetings & Verified Facts**, and manage **Team Admin Access**.',
+                      'Welcome to your **Vesper Admin Workspace**.\n\nFrom here you can chat with persistent **Memory Notes**, generate editorial artwork in **Image Studio**, build live interactive websites, manage **Website Audits** for `cosmso.punah.pro` and `semicolon.punah.pro`, customize **Greetings & Verified Facts**, and manage **Team Admin Access**.',
                     verificationStatus: 'none',
                   },
                 ],
@@ -514,6 +515,7 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
 
   const subscription = getUserSubscription(user.id);
   const preferences = getUserPreferences(user.id);
+  const usage = getDailyUsage(user.id, subscription.planId, user.role === 'admin');
   const enrichedUser: AuthUser = {
     ...user,
     subscription,
@@ -533,6 +535,7 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
       },
       adminCount: getAdminAccessOverview().totalAdminsCount,
       subscription,
+      usage,
       preferences,
     };
   }
@@ -548,6 +551,7 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
     greetingQuotes: publicGreetings,
     verifiedFacts: publicFacts,
     subscription,
+    usage,
     preferences,
     ...(latestReq ? { userAccessRequest: latestReq } : {}),
   };
@@ -666,6 +670,23 @@ export function upsertConversationMessage(
     conv,
     ...store.conversations.filter((c) => c.id !== conv!.id),
   ];
+  persistStore();
+  return conv;
+}
+
+export function rewindConversationMessages(
+  ownerId: string,
+  conversationId: string,
+  keepCount: number,
+): Conversation | null {
+  const store = ensureLoaded();
+  const conv = store.conversations.find(
+    (c) => c.id === conversationId && c.ownerId === ownerId,
+  );
+  if (!conv) return null;
+  const safeKeep = Math.max(0, Math.min(conv.messages.length, Math.floor(keepCount)));
+  conv.messages = conv.messages.slice(0, safeKeep);
+  conv.updatedAt = new Date().toISOString();
   persistStore();
   return conv;
 }
@@ -865,7 +886,7 @@ export function submitAdminAccessRequest(input: {
     ...(input.requesterUid ? { requesterUid: input.requesterUid } : {}),
     requesterName: input.requesterName.trim().slice(0, 80) || normalizedEmail.split('@')[0] || 'User',
     requesterEmail: normalizedEmail,
-    reason: input.reason.trim().slice(0, 500) || 'Requesting Kestrel Admin Workspace access.',
+    reason: input.reason.trim().slice(0, 500) || 'Requesting Vesper Admin Workspace access.',
     status: 'pending',
     createdAt: now,
     updatedAt: now,

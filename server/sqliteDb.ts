@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type {
   AgentInstance,
   ApprovalRequest,
+  BillingCycle,
   CategorizedMemoryRecord,
   EvaluationBenchmarkCaseResult,
   EvaluationBenchmarkRun,
@@ -25,12 +26,15 @@ import type {
   ModelTaskType,
   ModelUsageLog,
   OrchestratorTask,
+  PaymentMethodRecord,
+  PaymentMethodType,
   ProjectRecord,
   StructuredMemoryType,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
   ToolExecutionLog,
   ToolPermissionLevel,
+  UsageQuotaStatus,
   UserKestrelPreferences,
   UserSubscription,
 } from '../src/types/assistant.ts';
@@ -324,6 +328,42 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_eval_bench_owner ON evaluation_benchmarks(owner_id, created_at DESC);
     `,
   },
+  {
+    version: 4,
+    name: 'daily_usage_quotas_and_payment_methods',
+    sql: `
+      CREATE TABLE IF NOT EXISTS daily_usage_counters (
+        user_id TEXT NOT NULL,
+        date_utc TEXT NOT NULL,
+        messages_used INTEGER NOT NULL DEFAULT 0,
+        images_used INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, date_utc)
+      );
+
+      CREATE TABLE IF NOT EXISTS payment_methods (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        label TEXT NOT NULL,
+        brand TEXT,
+        last4 TEXT,
+        expiry_month INTEGER,
+        expiry_year INTEGER,
+        upi_id TEXT,
+        wallet_provider TEXT,
+        holder_name TEXT,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_payment_methods_user ON payment_methods(user_id, is_default DESC, created_at DESC);
+
+      ALTER TABLE user_subscriptions ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'monthly';
+      ALTER TABLE subscription_ledger ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'monthly';
+      ALTER TABLE subscription_ledger ADD COLUMN amount_charged_usd REAL NOT NULL DEFAULT 0;
+      ALTER TABLE subscription_ledger ADD COLUMN payment_method_label TEXT;
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -419,6 +459,8 @@ export function getDatabaseDiagnostics(): {
 
   const tableNames = [
     'user_subscriptions',
+    'daily_usage_counters',
+    'payment_methods',
     'projects',
     'knowledge_documents',
     'knowledge_chunks',
@@ -490,6 +532,7 @@ export function getUserSubscription(userId: string): UserSubscription {
     planId,
     planName: String(row.plan_name),
     priceMonthlyUsd: Number(row.price_monthly_usd),
+    billingCycle: row.billing_cycle === 'annual' ? 'annual' : 'monthly',
     status: row.status === 'cancelled' ? 'cancelled' : 'active',
     maxConcurrentAgents: Number(row.max_concurrent_agents),
     startedAt: String(row.started_at),
@@ -497,15 +540,32 @@ export function getUserSubscription(userId: string): UserSubscription {
   };
 }
 
+export interface SetSubscriptionOptions {
+  note?: string;
+  billingCycle?: BillingCycle;
+  amountChargedUsd?: number;
+  paymentMethodLabel?: string;
+}
+
 export function setUserSubscriptionPlan(
   userId: string,
   tierId: SubscriptionTierId,
-  note?: string,
+  noteOrOpts?: string | SetSubscriptionOptions,
 ): { subscription: UserSubscription; ledgerEntry: SubscriptionLedgerEntry } {
   const db = getDb();
   const current = getUserSubscription(userId);
   const targetPlan = getSubscriptionPlanById(tierId);
   const now = new Date().toISOString();
+  const opts: SetSubscriptionOptions =
+    typeof noteOrOpts === 'string' ? { note: noteOrOpts } : noteOrOpts ?? {};
+  const billingCycle: BillingCycle =
+    opts.billingCycle === 'annual' ? 'annual' : 'monthly';
+  const amountChargedUsd =
+    typeof opts.amountChargedUsd === 'number' && Number.isFinite(opts.amountChargedUsd)
+      ? opts.amountChargedUsd
+      : billingCycle === 'annual'
+        ? targetPlan.priceAnnualUsd
+        : targetPlan.priceMonthlyUsd;
   const action: SubscriptionLedgerEntry['action'] =
     targetPlan.priceMonthlyUsd > current.priceMonthlyUsd
       ? 'upgrade'
@@ -514,33 +574,40 @@ export function setUserSubscriptionPlan(
         : 'activate';
 
   const ledgerId = `sub-${crypto.randomUUID().slice(0, 10)}`;
+  const cycleSuffix = billingCycle === 'annual' ? 'yr' : 'mo';
   const cleanNote =
-    note?.trim() ||
-    `Activated ${targetPlan.name} plan ($${targetPlan.priceMonthlyUsd}/month)`;
+    opts.note?.trim() ||
+    (amountChargedUsd > 0 && opts.paymentMethodLabel
+      ? `Activated ${targetPlan.name} ($${amountChargedUsd}/${cycleSuffix}) via ${opts.paymentMethodLabel}`
+      : `Activated ${targetPlan.name} plan ($${amountChargedUsd}/${cycleSuffix})`);
 
   db.exec('BEGIN TRANSACTION;');
   try {
     db.prepare(
       `UPDATE user_subscriptions
-       SET plan_id = ?, plan_name = ?, price_monthly_usd = ?, status = 'active', max_concurrent_agents = ?, updated_at = ?
+       SET plan_id = ?, plan_name = ?, price_monthly_usd = ?, billing_cycle = ?, status = 'active', max_concurrent_agents = ?, updated_at = ?
        WHERE user_id = ?`,
     ).run(
       targetPlan.id,
       targetPlan.name,
       targetPlan.priceMonthlyUsd,
+      billingCycle,
       targetPlan.maxConcurrentAgents,
       now,
       userId,
     );
 
     db.prepare(
-      `INSERT INTO subscription_ledger (id, user_id, plan_id, price_monthly_usd, action, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO subscription_ledger (id, user_id, plan_id, price_monthly_usd, billing_cycle, amount_charged_usd, payment_method_label, action, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       ledgerId,
       userId,
       targetPlan.id,
       targetPlan.priceMonthlyUsd,
+      billingCycle,
+      amountChargedUsd,
+      opts.paymentMethodLabel || null,
       action,
       cleanNote,
       now,
@@ -558,6 +625,9 @@ export function setUserSubscriptionPlan(
       userId,
       planId: targetPlan.id,
       priceMonthlyUsd: targetPlan.priceMonthlyUsd,
+      billingCycle,
+      amountChargedUsd,
+      ...(opts.paymentMethodLabel ? { paymentMethodLabel: opts.paymentMethodLabel } : {}),
       action,
       note: cleanNote,
       createdAt: now,
@@ -578,6 +648,14 @@ export function listSubscriptionLedger(userId: string): SubscriptionLedgerEntry[
     userId: String(r.user_id),
     planId: isValidSubscriptionTier(r.plan_id) ? r.plan_id : 'free',
     priceMonthlyUsd: Number(r.price_monthly_usd),
+    billingCycle: r.billing_cycle === 'annual' ? 'annual' : 'monthly',
+    amountChargedUsd:
+      typeof r.amount_charged_usd === 'number'
+        ? r.amount_charged_usd
+        : Number(r.price_monthly_usd),
+    ...(r.payment_method_label
+      ? { paymentMethodLabel: String(r.payment_method_label) }
+      : {}),
     action:
       r.action === 'upgrade' || r.action === 'downgrade'
         ? r.action
@@ -585,6 +663,259 @@ export function listSubscriptionLedger(userId: string): SubscriptionLedgerEntry[
     note: String(r.note),
     createdAt: String(r.created_at),
   }));
+}
+
+// --- Daily Usage Quotas (Free / Pro / Max enforcement) ---
+
+function currentUtcDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function buildUsageStatus(input: {
+  planId: SubscriptionTierId;
+  dateUtc: string;
+  messagesUsed: number;
+  imagesUsed: number;
+  isAdmin: boolean;
+}): UsageQuotaStatus {
+  const plan = getSubscriptionPlanById(input.planId);
+  const unlimited = input.isAdmin || (plan.maxDailyMessages === null && plan.maxDailyImages === null);
+  const messagesLimit = input.isAdmin ? null : plan.maxDailyMessages;
+  const imagesLimit = input.isAdmin ? null : plan.maxDailyImages;
+  return {
+    planId: input.planId,
+    dateUtc: input.dateUtc,
+    messagesUsed: input.messagesUsed,
+    messagesLimit,
+    imagesUsed: input.imagesUsed,
+    imagesLimit,
+    remainingMessages:
+      messagesLimit === null ? null : Math.max(0, messagesLimit - input.messagesUsed),
+    remainingImages:
+      imagesLimit === null ? null : Math.max(0, imagesLimit - input.imagesUsed),
+    unlimited,
+  };
+}
+
+export function getDailyUsage(
+  userId: string,
+  planId: SubscriptionTierId,
+  isAdmin: boolean = false,
+): UsageQuotaStatus {
+  const db = getDb();
+  const dateUtc = currentUtcDate();
+  const row = db
+    .prepare(
+      'SELECT messages_used, images_used FROM daily_usage_counters WHERE user_id = ? AND date_utc = ?',
+    )
+    .get(userId, dateUtc) as { messages_used?: number; images_used?: number } | undefined;
+
+  return buildUsageStatus({
+    planId,
+    dateUtc,
+    messagesUsed: Number(row?.messages_used ?? 0),
+    imagesUsed: Number(row?.images_used ?? 0),
+    isAdmin,
+  });
+}
+
+export function consumeDailyQuota(
+  userId: string,
+  planId: SubscriptionTierId,
+  isAdmin: boolean,
+  kind: 'message' | 'image',
+): { allowed: boolean; usage: UsageQuotaStatus } {
+  const db = getDb();
+  const dateUtc = currentUtcDate();
+  const now = new Date().toISOString();
+  const plan = getSubscriptionPlanById(planId);
+
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.prepare(
+      `INSERT OR IGNORE INTO daily_usage_counters (user_id, date_utc, messages_used, images_used, updated_at)
+       VALUES (?, ?, 0, 0, ?)`,
+    ).run(userId, dateUtc, now);
+
+    const row = db
+      .prepare(
+        'SELECT messages_used, images_used FROM daily_usage_counters WHERE user_id = ? AND date_utc = ?',
+      )
+      .get(userId, dateUtc) as { messages_used: number; images_used: number };
+
+    const msgUsed = Number(row?.messages_used ?? 0);
+    const imgUsed = Number(row?.images_used ?? 0);
+
+    if (!isAdmin) {
+      if (kind === 'message' && plan.maxDailyMessages !== null && msgUsed >= plan.maxDailyMessages) {
+        db.exec('COMMIT;');
+        return {
+          allowed: false,
+          usage: buildUsageStatus({
+            planId,
+            dateUtc,
+            messagesUsed: msgUsed,
+            imagesUsed: imgUsed,
+            isAdmin,
+          }),
+        };
+      }
+      if (kind === 'image' && plan.maxDailyImages !== null && imgUsed >= plan.maxDailyImages) {
+        db.exec('COMMIT;');
+        return {
+          allowed: false,
+          usage: buildUsageStatus({
+            planId,
+            dateUtc,
+            messagesUsed: msgUsed,
+            imagesUsed: imgUsed,
+            isAdmin,
+          }),
+        };
+      }
+    }
+
+    const nextMsgUsed = kind === 'message' ? msgUsed + 1 : msgUsed;
+    const nextImgUsed = kind === 'image' ? imgUsed + 1 : imgUsed;
+    db.prepare(
+      `UPDATE daily_usage_counters
+       SET messages_used = ?, images_used = ?, updated_at = ?
+       WHERE user_id = ? AND date_utc = ?`,
+    ).run(nextMsgUsed, nextImgUsed, now, userId, dateUtc);
+
+    db.exec('COMMIT;');
+    return {
+      allowed: true,
+      usage: buildUsageStatus({
+        planId,
+        dateUtc,
+        messagesUsed: nextMsgUsed,
+        imagesUsed: nextImgUsed,
+        isAdmin,
+      }),
+    };
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+}
+
+// --- Saved Payment Methods (tokenized only, zero raw card/CVV storage) ---
+
+function mapPaymentMethodRow(r: Record<string, unknown>): PaymentMethodRecord {
+  const rawWallet = r.wallet_provider ? String(r.wallet_provider) : undefined;
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    type: String(r.type) as PaymentMethodType,
+    label: String(r.label),
+    ...(r.brand ? { brand: String(r.brand) } : {}),
+    ...(r.last4 ? { last4: String(r.last4) } : {}),
+    ...(typeof r.expiry_month === 'number' ? { expiryMonth: r.expiry_month } : {}),
+    ...(typeof r.expiry_year === 'number' ? { expiryYear: r.expiry_year } : {}),
+    ...(r.upi_id ? { upiId: String(r.upi_id) } : {}),
+    ...(rawWallet === 'Apple Pay' || rawWallet === 'Google Pay'
+      ? { walletProvider: rawWallet }
+      : {}),
+    ...(r.holder_name ? { holderName: String(r.holder_name) } : {}),
+    isDefault: Boolean(r.is_default),
+    createdAt: String(r.created_at),
+  };
+}
+
+export function listPaymentMethods(userId: string): PaymentMethodRecord[] {
+  const rows = getDb()
+    .prepare(
+      'SELECT * FROM payment_methods WHERE user_id = ? ORDER BY is_default DESC, created_at DESC LIMIT 20',
+    )
+    .all(userId) as Record<string, unknown>[];
+  return rows.map(mapPaymentMethodRow);
+}
+
+export function getPaymentMethodById(
+  id: string,
+  userId: string,
+): PaymentMethodRecord | null {
+  const row = getDb()
+    .prepare('SELECT * FROM payment_methods WHERE id = ? AND user_id = ? LIMIT 1')
+    .get(id, userId) as Record<string, unknown> | undefined;
+  return row ? mapPaymentMethodRow(row) : null;
+}
+
+export function addPaymentMethod(record: PaymentMethodRecord): PaymentMethodRecord {
+  const db = getDb();
+  const existing = listPaymentMethods(record.userId);
+  const shouldBeDefault = record.isDefault || existing.length === 0;
+
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    if (shouldBeDefault) {
+      db.prepare('UPDATE payment_methods SET is_default = 0 WHERE user_id = ?').run(
+        record.userId,
+      );
+    }
+    db.prepare(
+      `INSERT INTO payment_methods (id, user_id, type, label, brand, last4, expiry_month, expiry_year, upi_id, wallet_provider, holder_name, is_default, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      record.id,
+      record.userId,
+      record.type,
+      record.label,
+      record.brand || null,
+      record.last4 || null,
+      record.expiryMonth ?? null,
+      record.expiryYear ?? null,
+      record.upiId || null,
+      record.walletProvider || null,
+      record.holderName || null,
+      shouldBeDefault ? 1 : 0,
+      record.createdAt,
+    );
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+
+  return { ...record, isDefault: shouldBeDefault };
+}
+
+export function setDefaultPaymentMethod(userId: string, methodId: string): boolean {
+  const db = getDb();
+  const owned = getPaymentMethodById(methodId, userId);
+  if (!owned) return false;
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.prepare('UPDATE payment_methods SET is_default = 0 WHERE user_id = ?').run(userId);
+    db.prepare('UPDATE payment_methods SET is_default = 1 WHERE id = ? AND user_id = ?').run(
+      methodId,
+      userId,
+    );
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  return true;
+}
+
+export function deletePaymentMethod(userId: string, methodId: string): boolean {
+  const db = getDb();
+  const owned = getPaymentMethodById(methodId, userId);
+  if (!owned) return false;
+  const info = db
+    .prepare('DELETE FROM payment_methods WHERE id = ? AND user_id = ?')
+    .run(methodId, userId);
+  if (Number(info.changes) > 0 && owned.isDefault) {
+    const nextDefault = db
+      .prepare('SELECT id FROM payment_methods WHERE user_id = ? ORDER BY created_at DESC LIMIT 1')
+      .get(userId) as { id?: string } | undefined;
+    if (nextDefault?.id) {
+      db.prepare('UPDATE payment_methods SET is_default = 1 WHERE id = ?').run(nextDefault.id);
+    }
+  }
+  return Number(info.changes) > 0;
 }
 
 // --- User Kestrel Preferences ---

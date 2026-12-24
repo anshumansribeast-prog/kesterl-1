@@ -369,5 +369,154 @@ test('retrieveContextChunks rejects baseline cosine noise with zero lexical over
   assert.ok(results.some((r) => r.sourceId === 'fact-binary-search-semantic'));
 });
 
+test('retrieveContextChunks deduplicates near-identical facts and honors scopedDocumentIds', async () => {
+  const { retrieveContextChunks } = await import('./contextRetrieval.ts');
+
+  const dupFacts: VerifiedFact[] = [
+    {
+      id: 'fact-oauth-1',
+      topic: 'OAuth 2.0 Authorization Framework',
+      summary: 'OAuth 2.0 defines authorization flows with access tokens, refresh tokens, and PKCE for public clients.',
+      category: 'Security',
+      sourceUrls: ['https://oauth.net/2/'],
+      sourceTitles: ['OAuth 2.0 Spec'],
+      confidence: 0.99,
+      verifiedAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      id: 'fact-oauth-2',
+      topic: 'OAuth 2.0 Authorization Framework Refresh',
+      summary: 'OAuth 2.0 defines authorization flows with access tokens, refresh tokens, and PKCE for public clients and SPAs.',
+      category: 'Security',
+      sourceUrls: ['https://datatracker.ietf.org/doc/html/rfc6749'],
+      sourceTitles: ['RFC 6749'],
+      confidence: 0.98,
+      verifiedAt: '2026-12-02T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z',
+    },
+    {
+      id: 'fact-oauth-pkce',
+      topic: 'PKCE Security Extension',
+      summary: 'Proof Key for Code Exchange prevents authorization code interception attacks in native and browser apps.',
+      category: 'Security',
+      sourceUrls: ['https://oauth.net/2/pkce/'],
+      sourceTitles: ['OAuth PKCE'],
+      confidence: 0.97,
+      verifiedAt: '2026-12-02T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z',
+    },
+  ];
+
+  const deduped = retrieveContextChunks({
+    query: 'OAuth 2.0 access tokens authorization PKCE',
+    verifiedFacts: dupFacts,
+    topK: 3,
+    minScore: 0.24,
+  });
+
+  const oauthMainCount = deduped.filter((r) => r.sourceId.startsWith('fact-oauth-')).length;
+  assert.ok(oauthMainCount <= 2, `Expected near-duplicate OAuth facts deduplicated, got ${oauthMainCount}`);
+  assert.ok(deduped.some((r) => r.sourceId === 'fact-oauth-pkce'));
+
+  const chunks = [
+    {
+      id: 'chunk-a1',
+      documentId: 'kdoc-pinned-a',
+      ownerId: 'user-1',
+      projectId: null,
+      accessScope: 'private_user' as const,
+      chunkIndex: 0,
+      heading: 'Overview',
+      content: 'Custom internal runbook for zero-downtime blue-green database migrations.',
+      tokenCount: 10,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      documentTitle: 'Migration Runbook',
+      sourceType: 'manual_note' as const,
+    },
+    {
+      id: 'chunk-b1',
+      documentId: 'kdoc-other-b',
+      ownerId: 'user-1',
+      projectId: null,
+      accessScope: 'private_user' as const,
+      chunkIndex: 0,
+      heading: 'Unrelated',
+      content: 'Gardening tips for growing tomatoes.',
+      tokenCount: 6,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      documentTitle: 'Garden Notes',
+      sourceType: 'manual_note' as const,
+    },
+  ];
+
+  const scoped = retrieveContextChunks({
+    query: 'Summarize the key takeaways',
+    verifiedFacts: dupFacts,
+    knowledgeChunks: chunks,
+    scopedDocumentIds: ['kdoc-pinned-a'],
+    topK: 4,
+    minScore: 0.24,
+  });
+  assert.equal(scoped.length, 1);
+  assert.equal(scoped[0].sourceId, 'kdoc-pinned-a');
+});
+
+test('parseImageDataUrlPart validates safe raster images and forwards image attachments + onDelta streaming', async () => {
+  const { parseImageDataUrlPart } = await import('./gemini.ts');
+  const { rewindConversationMessages } = await import('./store.ts');
+
+  const pngPart = parseImageDataUrlPart('data:image/png;base64,iVBORw0KGgo=');
+  assert.deepEqual(pngPart, {
+    inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  });
+  assert.equal(parseImageDataUrlPart('data:image/svg+xml;base64,PHN2Zz4='), null);
+  assert.equal(parseImageDataUrlPart('https://example.com/img.png'), null);
+
+  const streamedDeltas: string[] = [];
+  let capturedImageCount = 0;
+  const convId = `conv-test-vision-${Date.now()}`;
+
+  const turn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: convId,
+    userText: 'Describe this screenshot please.',
+    attachments: [
+      {
+        id: 'att-img-1',
+        name: 'screen.png',
+        mimeType: 'image/png',
+        sizeBytes: 120,
+        kind: 'image',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+      },
+    ],
+    onDelta: (delta) => streamedDeltas.push(delta),
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: async (input) => {
+        capturedImageCount = (input.attachments ?? []).filter((a) => a.kind === 'image' && Boolean(a.dataUrl)).length;
+        input.onDelta?.('Looks like ');
+        input.onDelta?.('a clean screenshot.');
+        return {
+          text: 'Looks like a clean screenshot.',
+          modelUsed: 'gemini-3.5-flash-lite',
+          groundedFromGoogle: false,
+          sources: [],
+        };
+      },
+    },
+  });
+
+  assert.equal(capturedImageCount, 1);
+  assert.deepEqual(streamedDeltas, ['Looks like ', 'a clean screenshot.']);
+  assert.equal(turn.conversation.messages.length, 2);
+
+  const rewound = rewindConversationMessages(TEST_USER.id, convId, 0);
+  assert.ok(rewound);
+  assert.equal(rewound?.messages.length, 0);
+});
+
 
 

@@ -442,7 +442,7 @@ export function buildPlayableGameWebsite(
   </main>
 
   <footer>
-    ${title} · Powered by Kestrel Interactive 2D Game Studio
+    ${title} · Powered by Vesper Interactive 2D Game Studio
   </footer>
 
   <script>

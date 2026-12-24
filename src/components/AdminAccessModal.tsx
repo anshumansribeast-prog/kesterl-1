@@ -52,13 +52,13 @@ function buildRequestMailtoUrl(input: {
 }): string {
   const to = encodeURIComponent(input.headAdminEmail);
   const subject = encodeURIComponent(
-    `Kestrel Admin Access Request - ${input.requesterName || input.requesterEmail}`,
+    `Vesper Admin Access Request - ${input.requesterName || input.requesterEmail}`,
   );
   const body = encodeURIComponent(
     [
       'Hello Head Admin,',
       '',
-      'I would like to request Admin Workspace access on Kestrel AI.',
+      'I would like to request Admin Workspace access on Vesper AI.',
       `Name: ${input.requesterName || 'N/A'}`,
       `Email: ${input.requesterEmail}`,
       input.reason.trim() ? `Reason: ${input.reason.trim()}` : '',
@@ -78,17 +78,17 @@ function buildSendCodeMailtoUrl(input: {
   headAdminEmail: string;
 }): string {
   const to = encodeURIComponent(input.targetEmail);
-  const subject = encodeURIComponent('Your Kestrel Admin Access Special Code');
+  const subject = encodeURIComponent('Your Vesper Admin Access Special Code');
   const body = encodeURIComponent(
     [
       `Hello${input.targetName ? ` ${input.targetName}` : ''},`,
       '',
-      `You have been granted Admin Workspace access on Kestrel AI by ${input.headAdminEmail}.`,
+      `You have been granted Admin Workspace access on Vesper AI by ${input.headAdminEmail}.`,
       '',
       `Special Access Code: ${input.specialCode}`,
       '',
       'Steps to enter the Admin Workspace:',
-      '1. Sign in to Kestrel -> open Sign out -> Request / Unlock Admin Access (or Auth -> Admin Access -> Special Code).',
+      '1. Sign in to Vesper -> open Sign out -> Request / Unlock Admin Access (or Auth -> Admin Access -> Special Code).',
       '2. Enter your email, this Special Code, and your account password.',
       '3. Your account will be counted in the Admin Workspace team.',
     ].join('\n'),
@@ -117,7 +117,7 @@ export function AdminAccessModal({
 
   const [userTab, setUserTab] = useState<'request' | 'redeem'>('request');
   const [reason, setReason] = useState(
-    userAccessRequest?.reason || 'Helping manage Kestrel workspace and data.',
+    userAccessRequest?.reason || 'Helping manage Vesper workspace and data.',
   );
   const [requestSaved, setRequestSaved] = useState(false);
 
@@ -718,7 +718,7 @@ export function AdminAccessModal({
                         </p>
                         <div className="mt-2.5 flex flex-wrap items-center gap-2">
                           <a
-                            href={`mailto:${encodeURIComponent(reqItem.requesterEmail)}?subject=${encodeURIComponent('Kestrel Admin Access Update')}`}
+                            href={`mailto:${encodeURIComponent(reqItem.requesterEmail)}?subject=${encodeURIComponent('Vesper Admin Access Update')}`}
                             className="inline-flex items-center gap-1 rounded-md border border-zinc-300 px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
                           >
                             <Mail className="h-3 w-3" />
@@ -729,10 +729,10 @@ export function AdminAccessModal({
                               type="button"
                               disabled={submitting}
                               onClick={() => handleApproveRequest(reqItem)}
-                              className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-teal-800 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 rounded-md bg-[#D97757] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#C66242] disabled:opacity-50"
                             >
                               <KeyRound className="h-3 w-3" />
-                              <span>Approve & Issue Code</span>
+                              <span>Approve &amp; Issue Code</span>
                             </button>
                           )}
                         </div>
@@ -826,7 +826,7 @@ export function AdminAccessModal({
             onClick={onClose}
             className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
-            {openedFromSignOut ? 'Back to Kestrel' : 'Close'}
+            {openedFromSignOut ? 'Back to Vesper' : 'Close'}
           </button>
 
           <button
@@ -838,7 +838,7 @@ export function AdminAccessModal({
             className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300 dark:hover:bg-red-950/70"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>Sign Out of Kestrel</span>
+            <span>Sign Out of Vesper</span>
           </button>
         </div>
       </div>

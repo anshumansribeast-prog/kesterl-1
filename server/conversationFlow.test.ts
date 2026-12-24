@@ -47,7 +47,7 @@ const SAMPLE_PROJECTS: ProjectWebsiteProfile[] = [
 
 test('loadSystemPrompt loads standalone file and places system prompt first', () => {
   const prompt = loadSystemPrompt();
-  assert.match(prompt, /You are Kestrel/i);
+  assert.match(prompt, /You are Vesper/i);
   assert.match(prompt, /CONVERSATION & VOICE STYLE/);
   assert.match(prompt, /DUAL-MODE INTELLIGENCE/);
   assert.match(prompt, /MEMORY/);
@@ -357,5 +357,28 @@ test('Free Chat Guest is not addressed as "Free" in Hindi casual replies', () =>
   });
   assert.doesNotMatch(res.replyText, /\bFree\b/i);
   assert.match(res.replyText, /दोस्त|बातचीत|किस्सा/);
+});
+
+test('greeting-prefixed natural math queries solve deterministically instead of matching capabilities boilerplate', () => {
+  const res = runKestrelNativeEngine({
+    ownerId: 'guest-2',
+    userName: 'Free Chat Guest',
+    userText: 'Hello Vesper, what is the square root of 144?',
+    history: [],
+    verifiedFacts: [],
+    memoryNotes: [],
+  });
+  assert.match(res.replyText, /\*\*12\*\*/);
+  assert.doesNotMatch(res.replyText, /verified knowledge database/i);
+
+  const capRes = runKestrelNativeEngine({
+    ownerId: 'guest-2',
+    userName: 'Free Chat Guest',
+    userText: 'what can Vesper do?',
+    history: [],
+    verifiedFacts: [],
+    memoryNotes: [],
+  });
+  assert.match(capRes.replyText, /Image Studio/);
 });
 

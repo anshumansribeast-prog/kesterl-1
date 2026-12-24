@@ -298,20 +298,35 @@ export function retrieveContextChunks(input: {
   verifiedFacts: VerifiedFact[];
   knowledgeChunks?: KnowledgeDocumentChunkRecord[];
   projectProfiles?: ProjectWebsiteProfile[];
+  scopedDocumentIds?: string[];
   topK?: number;
   minScore?: number;
 }): KnowledgeChunk[] {
+  const scopedSet = new Set(
+    (input.scopedDocumentIds ?? []).map((id) => id.trim()).filter(Boolean),
+  );
+  const hasScopedDocs =
+    scopedSet.size > 0 &&
+    (input.knowledgeChunks ?? []).some((c) => scopedSet.has(c.documentId));
+
   const rawTokens = Array.from(new Set(tokenizeForRetrieval(input.query)));
   const { primaryTokens: queryTokens, bridgeTokens } = expandBilingualTokens(rawTokens);
   const hasEmbedding =
     Array.isArray(input.queryEmbedding) && input.queryEmbedding.length > 0;
-  if (queryTokens.length === 0 && bridgeTokens.length === 0 && !hasEmbedding) return [];
+  if (
+    !hasScopedDocs &&
+    queryTokens.length === 0 &&
+    bridgeTokens.length === 0 &&
+    !hasEmbedding
+  ) {
+    return [];
+  }
 
   const minScore = input.minScore ?? 0.24;
   const topK = input.topK ?? 5;
   const candidates: KnowledgeChunk[] = [];
 
-  for (const fact of input.verifiedFacts) {
+  for (const fact of hasScopedDocs ? [] : input.verifiedFacts) {
     const semanticScore =
       hasEmbedding &&
       Array.isArray(fact.embedding) &&
@@ -362,6 +377,11 @@ export function retrieveContextChunks(input: {
   }
 
   for (const docChunk of input.knowledgeChunks ?? []) {
+    const isScopedMatch = hasScopedDocs && scopedSet.has(docChunk.documentId);
+    if (hasScopedDocs && !isScopedMatch) {
+      continue;
+    }
+
     const semanticScore =
       hasEmbedding &&
       Array.isArray(docChunk.embedding) &&
@@ -386,7 +406,7 @@ export function retrieveContextChunks(input: {
 
     const calibratedSemantic =
       semanticScore > 0.58 ? (semanticScore - 0.58) / 0.42 : 0;
-    const combinedScore =
+    const rawScore =
       calibratedSemantic > 0
         ? lexicalScore > 0
           ? Number((calibratedSemantic * 0.48 + lexicalScore * 0.58).toFixed(3))
@@ -395,7 +415,12 @@ export function retrieveContextChunks(input: {
             : 0
         : lexicalScore;
 
-    if (combinedScore >= minScore) {
+    // Pinned / scoped documents remain selectable even for generic prompts like "Summarize this"
+    const combinedScore = isScopedMatch
+      ? Math.min(1, Number(Math.max(0.65 - docChunk.chunkIndex * 0.02, rawScore + 0.35).toFixed(3)))
+      : rawScore;
+
+    if (isScopedMatch || combinedScore >= minScore) {
       candidates.push({
         id: docChunk.id,
         sourceId: docChunk.documentId,
@@ -415,7 +440,7 @@ export function retrieveContextChunks(input: {
     }
   }
 
-  for (const project of input.projectProfiles ?? []) {
+  for (const project of hasScopedDocs ? [] : input.projectProfiles ?? []) {
     const combined = [
       project.description,
       project.fedData ? `Fed data: ${project.fedData}` : '',
@@ -456,19 +481,37 @@ export function retrieveContextChunks(input: {
     });
   }
 
-  // Rerank: deduplicate similar snippets and cap at most 2 chunks per sourceId for balanced RAG coverage
+  // Rerank: deduplicate near-identical snippets/facts and cap per-sourceId chunks for balanced RAG coverage
   candidates.sort((a, b) => b.score - a.score);
   const selected: KnowledgeChunk[] = [];
   const sourceCounts = new Map<string, number>();
   const seenPrefixes = new Set<string>();
+  const selectedTokenSets: Set<string>[] = [];
+  const maxPerSource = hasScopedDocs ? Math.max(2, Math.ceil(topK / Math.max(1, scopedSet.size))) : 2;
 
   for (const candidate of candidates) {
     const count = sourceCounts.get(candidate.sourceId) ?? 0;
-    if (count >= 2) continue;
+    if (count >= maxPerSource) continue;
     const prefix = candidate.text.toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 110);
     if (seenPrefixes.has(prefix)) continue;
 
+    // Near-duplicate suppression across paraphrased or repeated facts (different sourceIds)
+    const tokenSet = new Set(tokenizeForRetrieval(`${candidate.title} ${candidate.text}`));
+    const isNearDuplicate =
+      !hasScopedDocs &&
+      tokenSet.size >= 4 &&
+      selectedTokenSets.some((prevSet) => {
+        let intersection = 0;
+        for (const t of tokenSet) {
+          if (prevSet.has(t)) intersection += 1;
+        }
+        const union = tokenSet.size + prevSet.size - intersection;
+        return union > 0 && intersection / union >= 0.72;
+      });
+    if (isNearDuplicate) continue;
+
     seenPrefixes.add(prefix);
+    selectedTokenSets.push(tokenSet);
     sourceCounts.set(candidate.sourceId, count + 1);
     selected.push(candidate);
     if (selected.length >= topK) break;

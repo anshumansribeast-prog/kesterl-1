@@ -1,5 +1,4 @@
 export type WorkspaceView =
-  | 'knowledge'
   | 'chat'
   | 'projects'
   | 'memory'
@@ -23,10 +22,19 @@ export type VerificationStatus =
   | 'unverified_fallback'
   | 'conversational'
   | 'website_artifact'
+  | 'image_artifact'
   | 'agent_orchestrated'
   | 'approval_required'
   | 'executed_tool'
   | 'none';
+
+export type ReasoningEffort = 'fast' | 'balanced' | 'deep';
+
+export type ImageAspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+
+export type BillingCycle = 'monthly' | 'annual';
+
+export type PaymentMethodType = 'card' | 'upi' | 'wallet';
 
 export type SubscriptionTierId = 'free' | 'pro' | 'max';
 
@@ -35,8 +43,17 @@ export interface SubscriptionPlan {
   name: string;
   tagline: string;
   priceMonthlyUsd: number;
+  priceAnnualUsd: number;
   maxConcurrentAgents: number;
   maxDailyTasks: number;
+  maxDailyMessages: number | null;
+  maxDailyImages: number | null;
+  maxContextTurns: number;
+  allowDeepReasoning: boolean;
+  allowAllAspectRatios: boolean;
+  allowHdExport: boolean;
+  allowWebGrounding: boolean;
+  allowLiveVoice: boolean;
   features: string[];
   recommended?: boolean;
 }
@@ -46,6 +63,7 @@ export interface UserSubscription {
   planId: SubscriptionTierId;
   planName: string;
   priceMonthlyUsd: number;
+  billingCycle?: BillingCycle;
   status: 'active' | 'cancelled';
   maxConcurrentAgents: number;
   startedAt?: string;
@@ -57,8 +75,53 @@ export interface SubscriptionLedgerEntry {
   userId: string;
   planId: SubscriptionTierId;
   priceMonthlyUsd: number;
+  billingCycle?: BillingCycle;
+  amountChargedUsd?: number;
+  paymentMethodLabel?: string;
   action: 'activate' | 'activated' | 'upgrade' | 'upgraded' | 'downgrade' | 'downgraded';
   note?: string;
+  createdAt: string;
+}
+
+export interface PaymentMethodRecord {
+  id: string;
+  userId: string;
+  type: PaymentMethodType;
+  label: string;
+  brand?: string;
+  last4?: string;
+  expiryMonth?: number;
+  expiryYear?: number;
+  upiId?: string;
+  walletProvider?: 'Apple Pay' | 'Google Pay';
+  holderName?: string;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export interface UsageQuotaStatus {
+  planId: SubscriptionTierId;
+  dateUtc: string;
+  messagesUsed: number;
+  messagesLimit: number | null;
+  imagesUsed: number;
+  imagesLimit: number | null;
+  remainingMessages: number | null;
+  remainingImages: number | null;
+  unlimited: boolean;
+}
+
+export interface ImageArtifact {
+  id: string;
+  prompt: string;
+  title: string;
+  description?: string;
+  imageUrl: string;
+  svgMarkup: string;
+  aspectRatio: ImageAspectRatio;
+  palette?: string[];
+  quality: 'standard' | 'hd';
+  modelUsed?: string;
   createdAt: string;
 }
 
@@ -412,6 +475,7 @@ export type RouteDecision =
   | 'google_search'
   | 'training_loop'
   | 'website_builder'
+  | 'image_generator'
   | 'project_audit'
   | 'multi_agent_orchestration'
   | 'cmms_execution';
@@ -426,6 +490,8 @@ export interface MatchedDocSummary {
 export interface GroundingSource {
   title: string;
   uri: string;
+  documentId?: string;
+  sourceType?: 'web' | 'knowledge_document' | 'verified_fact';
 }
 
 export interface PipelineStep {
@@ -476,12 +542,14 @@ export interface ChatMessage {
   verificationStatus?: VerificationStatus;
   providerUsed?: ChatProviderUsed;
   modelUsed?: string;
+  reasoningMode?: ReasoningEffort;
   detectedLanguage?: DetectedLanguageResult;
   summonedAgents?: OrchestratedAgentSummary[];
   pendingApproval?: ApprovalRequest;
   attachments?: Omit<MultimodalAttachment, 'dataUrl'>[];
   trace?: PipelineTrace;
   artifact?: WebsiteArtifact;
+  imageArtifact?: ImageArtifact;
   fileArtifacts?: ExecutionFileArtifact[];
 }
 
@@ -765,7 +833,6 @@ export interface KnowledgeDocumentChunkRecord {
   embedding?: number[];
   tokenCount: number;
   createdAt: string;
-  // Enriched provenance from parent document
   documentTitle?: string;
   sourceType?: KnowledgeDocumentSourceType;
   sourceUrl?: string;
@@ -805,67 +872,6 @@ export interface EvaluationBenchmarkRun {
   createdAt: string;
 }
 
-export interface KnowledgeLibraryDocument extends KnowledgeDocumentRecord {
-  excerpt: string;
-  readingTimeMin: number;
-  wordCount: number;
-}
-
-export interface KnowledgeLibraryStats {
-  totalEntries: number;
-  totalDocuments: number;
-  totalChunks: number;
-  verifiedFactsCount: number;
-  memoryNotesCount: number;
-  awaitingReviewCount: number;
-}
-
-export interface KnowledgeLibraryResponse {
-  documents: KnowledgeLibraryDocument[];
-  verifiedFacts: VerifiedFact[];
-  memoryNotes: CategorizedMemoryRecord[];
-  stats: KnowledgeLibraryStats;
-}
-
-export interface KnowledgeCitation {
-  index: number;
-  id: string;
-  sourceKind: 'document' | 'verified_fact';
-  title: string;
-  heading?: string;
-  excerpt: string;
-  sourceUrl?: string;
-  score: number;
-}
-
-export type KnowledgeSynthesisMode = 'answer' | 'gaps' | 'compare' | 'tldr';
-
-export interface KnowledgeSynthesisResponse {
-  mode: KnowledgeSynthesisMode;
-  query: string;
-  answer: string;
-  keyTakeaways: string[];
-  citations: KnowledgeCitation[];
-  providerUsed: 'gemini' | 'extractive';
-  generatedAt: string;
-}
-
-export interface KnowledgeFlashcard {
-  id: string;
-  question: string;
-  answer: string;
-  sourceTitle: string;
-  hint?: string;
-}
-
-export interface KnowledgeFlashcardDeck {
-  topic: string;
-  documentId?: string;
-  cards: KnowledgeFlashcard[];
-  providerUsed: 'gemini' | 'extractive';
-  generatedAt: string;
-}
-
 export interface AssistantStateSnapshot {
   user: AuthUser;
   conversations: Conversation[];
@@ -877,6 +883,7 @@ export interface AssistantStateSnapshot {
   adminCount?: number;
   userAccessRequest?: AdminAccessRequest;
   subscription?: UserSubscription;
+  usage?: UsageQuotaStatus;
   preferences?: UserKestrelPreferences;
   pendingApprovalsCount?: number;
   activeAgentsCount?: number;

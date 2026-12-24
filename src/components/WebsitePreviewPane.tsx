@@ -140,7 +140,7 @@ export function WebsitePreviewPane({
             <button
               type="button"
               onClick={() => navigate('/studio')}
-              className="inline-flex items-center gap-1 rounded-lg border border-teal-600/30 bg-teal-50 px-2.5 py-1.5 text-xs font-medium text-teal-800 hover:bg-teal-100 dark:border-teal-500/40 dark:bg-teal-950/60 dark:text-teal-300 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#D97757]/40 bg-[#D97757]/10 px-2.5 py-1.5 text-xs font-medium text-[#D97757] hover:bg-[#D97757]/20 whitespace-nowrap"
             >
               <Film className="h-3.5 w-3.5" />
               <span>Edit in Studio</span>
@@ -168,7 +168,7 @@ export function WebsitePreviewPane({
             className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             {copied ? (
-              <Check className="h-3.5 w-3.5 text-teal-600" />
+              <Check className="h-3.5 w-3.5 text-[#D97757]" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
