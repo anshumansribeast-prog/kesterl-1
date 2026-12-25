@@ -401,6 +401,15 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE user_preferences ADD COLUMN internet_lookup_enabled INTEGER NOT NULL DEFAULT 1;
     `,
   },
+  {
+    version: 7,
+    name: 'usage_window_token_tracking',
+    sql: `
+      ALTER TABLE usage_window_counters ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE usage_window_counters ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE usage_window_counters ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -783,12 +792,23 @@ function buildUsageStatus(input: {
   windowStartedAt: string;
   messagesUsed: number;
   imagesUsed: number;
+  tokensUsed?: number;
+  promptTokens?: number;
+  completionTokens?: number;
   isAdmin: boolean;
 }): UsageQuotaStatus {
   const plan = getSubscriptionPlanById(input.planId);
-  const unlimited = input.isAdmin || (plan.maxDailyMessages === null && plan.maxDailyImages === null);
+  const unlimited =
+    input.isAdmin ||
+    (plan.maxDailyMessages === null &&
+      plan.maxDailyImages === null &&
+      (plan.maxDailyTokens ?? null) === null);
   const messagesLimit = input.isAdmin ? null : plan.maxDailyMessages;
   const imagesLimit = input.isAdmin ? null : plan.maxDailyImages;
+  const tokensLimit = input.isAdmin ? null : (plan.maxDailyTokens ?? null);
+  const tokensUsed = Math.max(0, Math.round(input.tokensUsed ?? 0));
+  const promptTokens = Math.max(0, Math.round(input.promptTokens ?? 0));
+  const completionTokens = Math.max(0, Math.round(input.completionTokens ?? 0));
   const windowResetAt = computeWindowResetAt(input.windowStartedAt);
   return {
     planId: input.planId,
@@ -800,10 +820,16 @@ function buildUsageStatus(input: {
     messagesLimit,
     imagesUsed: input.imagesUsed,
     imagesLimit,
+    tokensUsed,
+    promptTokens,
+    completionTokens,
+    tokensLimit,
     remainingMessages:
       messagesLimit === null ? null : Math.max(0, messagesLimit - input.messagesUsed),
     remainingImages:
       imagesLimit === null ? null : Math.max(0, imagesLimit - input.imagesUsed),
+    remainingTokens:
+      tokensLimit === null ? null : Math.max(0, tokensLimit - tokensUsed),
     unlimited,
   };
 }
@@ -818,10 +844,17 @@ export function getDailyUsage(
   const nowIso = new Date(nowMs).toISOString();
   const row = db
     .prepare(
-      'SELECT window_started_at, messages_used, images_used FROM usage_window_counters WHERE user_id = ?',
+      'SELECT window_started_at, messages_used, images_used, tokens_used, prompt_tokens, completion_tokens FROM usage_window_counters WHERE user_id = ?',
     )
     .get(userId) as
-    | { window_started_at?: string; messages_used?: number; images_used?: number }
+    | {
+        window_started_at?: string;
+        messages_used?: number;
+        images_used?: number;
+        tokens_used?: number;
+        prompt_tokens?: number;
+        completion_tokens?: number;
+      }
     | undefined;
 
   if (!row?.window_started_at || isWindowExpired(row.window_started_at, nowMs)) {
@@ -830,6 +863,9 @@ export function getDailyUsage(
       windowStartedAt: nowIso,
       messagesUsed: 0,
       imagesUsed: 0,
+      tokensUsed: 0,
+      promptTokens: 0,
+      completionTokens: 0,
       isAdmin,
     });
   }
@@ -839,8 +875,73 @@ export function getDailyUsage(
     windowStartedAt: String(row.window_started_at),
     messagesUsed: Number(row.messages_used ?? 0),
     imagesUsed: Number(row.images_used ?? 0),
+    tokensUsed: Number(row.tokens_used ?? 0),
+    promptTokens: Number(row.prompt_tokens ?? 0),
+    completionTokens: Number(row.completion_tokens ?? 0),
     isAdmin,
   });
+}
+
+export function recordTokenUsage(
+  userId: string,
+  input: { promptTokens?: number; completionTokens?: number; totalTokens?: number },
+): void {
+  const db = getDb();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const promptDelta = Math.max(0, Math.round(input.promptTokens ?? 0));
+  const completionDelta = Math.max(0, Math.round(input.completionTokens ?? 0));
+  const totalDelta = Math.max(
+    promptDelta + completionDelta,
+    Math.round(input.totalTokens ?? 0),
+  );
+  if (totalDelta <= 0) return;
+
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    const existing = db
+      .prepare(
+        'SELECT window_started_at, messages_used, images_used, tokens_used, prompt_tokens, completion_tokens FROM usage_window_counters WHERE user_id = ?',
+      )
+      .get(userId) as
+      | {
+          window_started_at?: string;
+          messages_used?: number;
+          images_used?: number;
+          tokens_used?: number;
+          prompt_tokens?: number;
+          completion_tokens?: number;
+        }
+      | undefined;
+
+    if (!existing?.window_started_at || isWindowExpired(existing.window_started_at, nowMs)) {
+      db.prepare(
+        `INSERT INTO usage_window_counters (user_id, window_started_at, messages_used, images_used, tokens_used, prompt_tokens, completion_tokens, updated_at)
+         VALUES (?, ?, 0, 0, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           window_started_at = excluded.window_started_at,
+           messages_used = 0,
+           images_used = 0,
+           tokens_used = excluded.tokens_used,
+           prompt_tokens = excluded.prompt_tokens,
+           completion_tokens = excluded.completion_tokens,
+           updated_at = excluded.updated_at`,
+      ).run(userId, nowIso, totalDelta, promptDelta, completionDelta, nowIso);
+    } else {
+      db.prepare(
+        `UPDATE usage_window_counters
+         SET tokens_used = tokens_used + ?,
+             prompt_tokens = prompt_tokens + ?,
+             completion_tokens = completion_tokens + ?,
+             updated_at = ?
+         WHERE user_id = ?`,
+      ).run(totalDelta, promptDelta, completionDelta, nowIso, userId);
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
 }
 
 export function consumeDailyQuota(
@@ -858,10 +959,17 @@ export function consumeDailyQuota(
   try {
     const existing = db
       .prepare(
-        'SELECT window_started_at, messages_used, images_used FROM usage_window_counters WHERE user_id = ?',
+        'SELECT window_started_at, messages_used, images_used, tokens_used, prompt_tokens, completion_tokens FROM usage_window_counters WHERE user_id = ?',
       )
       .get(userId) as
-      | { window_started_at?: string; messages_used?: number; images_used?: number }
+      | {
+          window_started_at?: string;
+          messages_used?: number;
+          images_used?: number;
+          tokens_used?: number;
+          prompt_tokens?: number;
+          completion_tokens?: number;
+        }
       | undefined;
 
     let windowStartedAt = existing?.window_started_at
@@ -869,15 +977,28 @@ export function consumeDailyQuota(
       : nowIso;
     let msgUsed = Number(existing?.messages_used ?? 0);
     let imgUsed = Number(existing?.images_used ?? 0);
+    let tokensUsed = Number(existing?.tokens_used ?? 0);
+    let promptTokens = Number(existing?.prompt_tokens ?? 0);
+    let completionTokens = Number(existing?.completion_tokens ?? 0);
 
     if (!existing?.window_started_at || isWindowExpired(windowStartedAt, nowMs)) {
       windowStartedAt = nowIso;
       msgUsed = 0;
       imgUsed = 0;
+      tokensUsed = 0;
+      promptTokens = 0;
+      completionTokens = 0;
       db.prepare(
-        `INSERT INTO usage_window_counters (user_id, window_started_at, messages_used, images_used, updated_at)
-         VALUES (?, ?, 0, 0, ?)
-         ON CONFLICT(user_id) DO UPDATE SET window_started_at = excluded.window_started_at, messages_used = 0, images_used = 0, updated_at = excluded.updated_at`,
+        `INSERT INTO usage_window_counters (user_id, window_started_at, messages_used, images_used, tokens_used, prompt_tokens, completion_tokens, updated_at)
+         VALUES (?, ?, 0, 0, 0, 0, 0, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           window_started_at = excluded.window_started_at,
+           messages_used = 0,
+           images_used = 0,
+           tokens_used = 0,
+           prompt_tokens = 0,
+           completion_tokens = 0,
+           updated_at = excluded.updated_at`,
       ).run(userId, windowStartedAt, nowIso);
     }
 
@@ -891,6 +1012,9 @@ export function consumeDailyQuota(
             windowStartedAt,
             messagesUsed: msgUsed,
             imagesUsed: imgUsed,
+            tokensUsed,
+            promptTokens,
+            completionTokens,
             isAdmin,
           }),
         };
@@ -904,6 +1028,9 @@ export function consumeDailyQuota(
             windowStartedAt,
             messagesUsed: msgUsed,
             imagesUsed: imgUsed,
+            tokensUsed,
+            promptTokens,
+            completionTokens,
             isAdmin,
           }),
         };
@@ -926,6 +1053,9 @@ export function consumeDailyQuota(
         windowStartedAt,
         messagesUsed: nextMsgUsed,
         imagesUsed: nextImgUsed,
+        tokensUsed,
+        promptTokens,
+        completionTokens,
         isAdmin,
       }),
     };

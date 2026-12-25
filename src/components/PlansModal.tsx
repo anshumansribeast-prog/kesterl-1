@@ -19,7 +19,11 @@ import type {
   SubscriptionTierId,
   UserSubscription,
 } from '../types/assistant';
-import { VESPER_SUBSCRIPTION_PLANS, VESPER_VISIBLE_PLANS } from '../utils/subscriptionPlans';
+import {
+  formatTokenCount,
+  VESPER_SUBSCRIPTION_PLANS,
+  VESPER_VISIBLE_PLANS,
+} from '../utils/subscriptionPlans';
 
 export interface NewPaymentMethodInput {
   type: PaymentMethodType;
@@ -161,6 +165,12 @@ export function PlansGrid({
       if (expiryMonth < 1 || expiryMonth > 12) {
         throw new Error('Expiry month must be between 01 and 12.');
       }
+      const now = new Date();
+      const currentYear = now.getUTCFullYear();
+      const currentMonth = now.getUTCMonth() + 1;
+      if (expiryYear < currentYear || (expiryYear === currentYear && expiryMonth < currentMonth)) {
+        throw new Error('This card has expired.');
+      }
       if (!/^\d{3,4}$/.test(cvv.trim())) {
         throw new Error('Enter a valid 3 or 4 digit security code (CVV).');
       }
@@ -176,7 +186,7 @@ export function PlansGrid({
     }
 
     if (pmType === 'upi') {
-      if (!/^[a-zA-Z0-9.\-_]{2,48}@[a-zA-Z0-9]{2,32}$/.test(upiId.trim())) {
+      if (!/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z]{2,32}$/.test(upiId.trim())) {
         throw new Error('Enter a valid UPI ID (example: name@okicici).');
       }
       return {
@@ -357,8 +367,10 @@ export function PlansGrid({
 
         <span className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
           {stripeStatus?.configured
-            ? `Stripe Checkout active (${stripeStatus.mode === 'live' ? 'Live' : 'Test mode'})`
-            : 'Stripe ready — connect keys on your server to take live payments'}
+            ? `Stripe Checkout active (${stripeStatus.mode === 'live' ? 'Live' : 'Test mode'})${stripeStatus.webhookConfigured ? '' : ' · Sync verify active'}`
+            : stripeStatus?.configurationIssue
+              ? 'Stripe key configuration needs attention'
+              : 'Stripe ready — add server keys to accept live card payments'}
         </span>
       </div>
 
@@ -392,14 +404,29 @@ export function PlansGrid({
       )}
 
       {!stripeStatus?.configured && (
-        <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-4 py-3 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]">
-          <span className="font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
-            Stripe setup:
-          </span>{' '}
-          Add <code className="font-mono text-[11px]">STRIPE_SECRET_KEY</code> and{' '}
-          <code className="font-mono text-[11px]">STRIPE_WEBHOOK_SECRET</code> in your
-          server environment to accept real card payments. Secret keys stay strictly on
-          the server.
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs ${
+            stripeStatus?.configurationIssue
+              ? 'border-amber-400/60 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200'
+              : 'border-[#E6E3DA] bg-[#FAF9F5] text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]'
+          }`}
+        >
+          {stripeStatus?.configurationIssue ? (
+            <>
+              <span className="font-semibold">Stripe key error:</span>{' '}
+              {stripeStatus.configurationIssue}
+            </>
+          ) : (
+            <>
+              <span className="font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                Connect Stripe to charge real cards:
+              </span>{' '}
+              Add <code className="font-mono text-[11px]">STRIPE_SECRET_KEY</code> and{' '}
+              <code className="font-mono text-[11px]">STRIPE_WEBHOOK_SECRET</code> to your
+              server environment. Until then, switching plans uses local tokenized sandbox
+              activation (no real money is charged).
+            </>
+          )}
         </div>
       )}
 
@@ -498,11 +525,19 @@ export function PlansGrid({
 
                 <div className="mt-4 space-y-1.5 border-t border-[#E6E3DA] pt-4 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]">
                   <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span>Daily AI messages</span>
+                    <span>AI messages (5h)</span>
                     <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
                       {plan.maxDailyMessages === null
                         ? 'Unlimited'
-                        : `${plan.maxDailyMessages} / day`}
+                        : `${plan.maxDailyMessages} / 5h`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between font-mono text-[11px]">
+                    <span>Token allowance (5h)</span>
+                    <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                      {plan.maxDailyTokens == null
+                        ? 'Unlimited'
+                        : `${formatTokenCount(plan.maxDailyTokens)} / 5h`}
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
@@ -510,7 +545,7 @@ export function PlansGrid({
                     <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
                       {plan.maxDailyImages === null
                         ? 'Unlimited'
-                        : `${plan.maxDailyImages} / day`}
+                        : `${plan.maxDailyImages} / 5h`}
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
@@ -560,9 +595,13 @@ export function PlansGrid({
                       ? `Active (${plan.name})`
                       : displayPrice === 0
                         ? 'Switch to Free ($0)'
-                        : `Upgrade to ${plan.name} ($${displayPrice}${
-                            billingCycle === 'annual' ? '/yr' : '/mo'
-                          })`}
+                        : plan.id === 'pro' && stripeStatus?.configured
+                          ? stripeBusy
+                            ? 'Connecting to Stripe...'
+                            : `Pay $${displayPrice}${billingCycle === 'annual' ? '/yr' : '/mo'} with Stripe`
+                          : `Activate ${plan.name} ($${displayPrice}${
+                              billingCycle === 'annual' ? '/yr' : '/mo'
+                            })`}
                   </span>
                 </button>
               </div>

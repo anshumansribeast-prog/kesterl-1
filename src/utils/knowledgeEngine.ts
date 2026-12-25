@@ -236,19 +236,78 @@ export function needsLiveWebEvidenceQuery(
   return q.includes('?') || wordCount >= 3;
 }
 
+const CONCEPT_SYNONYMS: Record<string, string[]> = {
+  js: ['javascript', 'ecmascript'],
+  javascript: ['js', 'ecmascript'],
+  ts: ['typescript'],
+  typescript: ['ts'],
+  py: ['python'],
+  python: ['py'],
+  postgres: ['postgresql', 'sql', 'rdbms'],
+  postgresql: ['postgres', 'sql', 'rdbms'],
+  db: ['database', 'sql', 'storage', 'schema'],
+  database: ['db', 'sql', 'storage', 'schema'],
+  sql: ['database', 'postgresql', 'sqlite', 'query'],
+  auth: ['authentication', 'login', 'oauth', 'session', 'jwt'],
+  authentication: ['auth', 'login', 'oauth', 'session', 'jwt'],
+  k8s: ['kubernetes', 'container'],
+  kubernetes: ['k8s', 'container'],
+  perf: ['performance', 'latency', 'caching', 'optimization'],
+  performance: ['perf', 'latency', 'caching', 'optimization'],
+  llm: ['model', 'transformer', 'genai'],
+  ai: ['artificial', 'intelligence', 'model'],
+  ml: ['machine', 'learning', 'training'],
+  api: ['endpoint', 'rest', 'http', 'webhook'],
+  billing: ['payment', 'stripe', 'subscription', 'checkout', 'invoice'],
+  payment: ['billing', 'stripe', 'subscription', 'checkout'],
+  stripe: ['billing', 'payment', 'checkout', 'subscription'],
+  css: ['styling', 'tailwind', 'layout', 'flexbox', 'grid'],
+  ui: ['interface', 'frontend', 'design', 'component'],
+  ux: ['usability', 'experience', 'accessibility'],
+  rag: ['retrieval', 'semantic', 'embedding', 'knowledge'],
+  security: ['encryption', 'vulnerability', 'xss', 'csrf', 'ssrf'],
+};
+
+export function expandQueryTokens(tokens: string[]): { primary: string[]; expanded: string[] } {
+  const primary = Array.from(new Set(tokens));
+  const primarySet = new Set(primary);
+  const expandedSet = new Set<string>();
+  for (const token of primary) {
+    const synonyms = CONCEPT_SYNONYMS[token];
+    if (!synonyms) continue;
+    for (const syn of synonyms) {
+      if (!primarySet.has(syn)) {
+        expandedSet.add(syn);
+      }
+    }
+  }
+  return { primary, expanded: Array.from(expandedSet) };
+}
+
+function buildBigrams(tokens: string[]): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    out.add(`${tokens[i]} ${tokens[i + 1]}`);
+  }
+  return out;
+}
+
 export function scoreVerifiedFactMatch(
   query: string,
   fact: VerifiedFact,
   queryEmbedding?: number[],
 ): number {
-  const queryTokens = Array.from(new Set(tokenize(query)));
+  const rawQueryTokens = tokenize(query);
+  const { primary: queryTokens, expanded: synonymTokens } = expandQueryTokens(rawQueryTokens);
   let lexicalScore = 0;
 
   if (queryTokens.length > 0) {
-    const titleTokens = new Set(tokenize(fact.topic));
+    const titleRaw = tokenize(fact.topic);
+    const titleTokens = new Set(titleRaw);
     const categoryTokens = new Set(tokenize(fact.category));
     const tagTokens = new Set(fact.sourceTitles.flatMap((tag) => tokenize(tag)));
-    const contentTokens = new Set(tokenize(fact.summary));
+    const summaryRaw = tokenize(fact.summary);
+    const contentTokens = new Set(summaryRaw);
 
     let weightedHits = 0;
     for (const token of queryTokens) {
@@ -271,16 +330,37 @@ export function scoreVerifiedFactMatch(
       }
     }
 
+    // Calibrated concept/synonym boost (always lower weight than exact query token hits)
+    let synonymHits = 0;
+    for (const syn of synonymTokens) {
+      if (titleTokens.has(syn)) {
+        synonymHits += 0.5;
+      } else if (contentTokens.has(syn) || tagTokens.has(syn) || categoryTokens.has(syn)) {
+        synonymHits += 0.35;
+      }
+    }
+    const cappedSynonymBoost = Math.min(0.4, synonymHits * 0.45);
+
     const normalizedQuery = query.toLowerCase().trim();
     const normalizedBody = `${fact.topic} ${fact.summary}`.toLowerCase();
     let phraseBoost = 0;
     if (normalizedQuery.length >= 8 && normalizedBody.includes(normalizedQuery)) {
       phraseBoost = 0.25;
+    } else if (rawQueryTokens.length >= 2) {
+      const qBigrams = buildBigrams(rawQueryTokens);
+      const docBigrams = buildBigrams([...titleRaw, ...summaryRaw]);
+      let bigramMatches = 0;
+      for (const bg of qBigrams) {
+        if (docBigrams.has(bg)) bigramMatches += 1;
+      }
+      if (bigramMatches > 0) {
+        phraseBoost = Math.min(0.22, bigramMatches * 0.11);
+      }
     }
 
     lexicalScore = Math.min(
       1,
-      weightedHits / Math.max(queryTokens.length, 1) + phraseBoost,
+      (weightedHits + cappedSynonymBoost) / Math.max(queryTokens.length, 1) + phraseBoost,
     );
   }
 
@@ -314,7 +394,7 @@ export function findMatchingVerifiedFacts(
     }))
     .filter((entry) => entry.score >= minScore)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 4);
+    .slice(0, 5);
 }
 
 export function extractHtmlArtifact(

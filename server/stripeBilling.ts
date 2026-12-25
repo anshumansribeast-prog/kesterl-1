@@ -10,6 +10,17 @@ export interface StripeRuntimeConfig {
   configured: boolean;
   webhookConfigured: boolean;
   mode: 'test' | 'live' | 'unconfigured';
+  configurationIssue?: string;
+}
+
+export function isStripeMissingCustomerError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; param?: unknown; message?: unknown };
+  const msg = typeof e.message === 'string' ? e.message : '';
+  if (e.code === 'resource_missing' && (e.param === 'customer' || /no such customer/i.test(msg))) {
+    return true;
+  }
+  return /no such customer/i.test(msg);
 }
 
 export function getStripeConfig(
@@ -21,12 +32,19 @@ export function getStripeConfig(
   const annualPriceId = (env.STRIPE_PRO_ANNUAL_PRICE_ID || '').trim();
 
   let mode: StripeRuntimeConfig['mode'] = 'unconfigured';
-  if (secretKey.startsWith('sk_live_') || secretKey.startsWith('rk_live_')) {
+  let configurationIssue: string | undefined;
+
+  if (secretKey.startsWith('pk_live_') || secretKey.startsWith('pk_test_')) {
+    configurationIssue =
+      'STRIPE_SECRET_KEY contains a publishable key (pk_...). Use your Stripe secret key (sk_test_... or sk_live_...) instead.';
+  } else if (secretKey.startsWith('sk_live_') || secretKey.startsWith('rk_live_')) {
     mode = 'live';
   } else if (secretKey.startsWith('sk_test_') || secretKey.startsWith('rk_test_')) {
     mode = 'test';
   } else if (secretKey.length > 0) {
     mode = 'test';
+    configurationIssue =
+      'STRIPE_SECRET_KEY does not match standard Stripe secret key format (sk_test_... or sk_live_...).';
   }
 
   return {
@@ -34,9 +52,10 @@ export function getStripeConfig(
     webhookSecret,
     monthlyPriceId,
     annualPriceId,
-    configured: secretKey.length > 0,
+    configured: secretKey.length > 0 && !secretKey.startsWith('pk_'),
     webhookConfigured: webhookSecret.length > 0,
     mode,
+    ...(configurationIssue ? { configurationIssue } : {}),
   };
 }
 
@@ -50,6 +69,7 @@ export function getPublicStripeStatus(
     mode: cfg.mode,
     webhookConfigured: cfg.webhookConfigured,
     hasStripeSubscription,
+    ...(cfg.configurationIssue ? { configurationIssue: cfg.configurationIssue } : {}),
   };
 }
 
@@ -59,7 +79,7 @@ let cachedStripeClient: Stripe | null = null;
 export function getStripeClient(env: NodeJS.ProcessEnv = process.env): Stripe {
   const cfg = getStripeConfig(env);
   if (!cfg.configured) {
-    throw new Error('Stripe is not configured on the server.');
+    throw new Error(cfg.configurationIssue || 'Stripe is not configured on the server.');
   }
   if (!cachedStripeClient || cachedClientKey !== cfg.secretKey) {
     cachedClientKey = cfg.secretKey;
@@ -120,7 +140,7 @@ export async function createProCheckoutSession(input: {
   returnOrigin: string;
   stripeCustomerId?: string | null;
   env?: NodeJS.ProcessEnv;
-}): Promise<{ sessionId: string; url: string }> {
+}): Promise<{ sessionId: string; url: string; clearedStaleCustomer?: boolean }> {
   const cfg = getStripeConfig(input.env);
   const stripe = getStripeClient(input.env);
   const proPlan = getSubscriptionPlanById('pro');
@@ -143,7 +163,7 @@ export async function createProCheckoutSession(input: {
           product_data: {
             name: `Vesper Pro (${isAnnual ? 'Annual' : 'Monthly'})`,
             description:
-              '250 daily messages, 40 daily images across all 5 ratios, Deep Think reasoning, 2K HD export, and Live Voice.',
+              '250 messages, 1.5M tokens & 40 images per 5-hour window, Deep Think reasoning, 2K HD export, and live web lookup.',
           },
         },
         quantity: 1,
@@ -156,12 +176,14 @@ export async function createProCheckoutSession(input: {
       ? input.userEmail
       : undefined;
 
-  const session = await stripe.checkout.sessions.create({
+  const buildParams = (
+    customerId?: string | null,
+  ): Stripe.Checkout.SessionCreateParams => ({
     mode: 'subscription',
     line_items: [lineItem],
     client_reference_id: input.userId,
-    ...(input.stripeCustomerId
-      ? { customer: input.stripeCustomerId }
+    ...(customerId
+      ? { customer: customerId }
       : validEmail
         ? { customer_email: validEmail }
         : {}),
@@ -182,6 +204,19 @@ export async function createProCheckoutSession(input: {
     cancel_url: `${input.returnOrigin}/#/chat?stripe=cancelled`,
   });
 
+  let session: Stripe.Checkout.Session;
+  let clearedStaleCustomer = false;
+  try {
+    session = await stripe.checkout.sessions.create(buildParams(input.stripeCustomerId));
+  } catch (err) {
+    if (input.stripeCustomerId && isStripeMissingCustomerError(err)) {
+      clearedStaleCustomer = true;
+      session = await stripe.checkout.sessions.create(buildParams(null));
+    } else {
+      throw err;
+    }
+  }
+
   if (!session.url) {
     throw new Error('Stripe did not return a Checkout URL.');
   }
@@ -189,6 +224,7 @@ export async function createProCheckoutSession(input: {
   return {
     sessionId: session.id,
     url: session.url,
+    ...(clearedStaleCustomer ? { clearedStaleCustomer: true } : {}),
   };
 }
 
@@ -341,6 +377,25 @@ export function extractStripeEventAction(event: {
       stripeSubscriptionId: readStripeId(obj.id),
       note: 'Stripe subscription ended — switched back to Free ($0)',
     };
+  }
+
+  if (event.type === 'customer.subscription.updated') {
+    const status = String(obj.status || '').toLowerCase();
+    const metadata = (obj.metadata as Record<string, unknown> | undefined) ?? {};
+    const userId =
+      typeof metadata.userId === 'string' && metadata.userId.trim()
+        ? metadata.userId.trim()
+        : null;
+    if (status === 'canceled' || status === 'unpaid' || status === 'incomplete_expired') {
+      return {
+        type: 'downgrade_free',
+        userId,
+        stripeCustomerId: readStripeId(obj.customer),
+        stripeSubscriptionId: readStripeId(obj.id),
+        note: `Stripe subscription ${status} — switched back to Free ($0)`,
+      };
+    }
+    return { type: 'ignore' };
   }
 
   return { type: 'ignore' };

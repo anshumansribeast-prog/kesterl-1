@@ -48,6 +48,7 @@ export interface SubscriptionPlan {
   maxDailyTasks: number;
   maxDailyMessages: number | null;
   maxDailyImages: number | null;
+  maxDailyTokens?: number | null;
   maxContextTurns: number;
   allowDeepReasoning: boolean;
   allowAllAspectRatios: boolean;
@@ -76,6 +77,7 @@ export interface StripeBillingStatus {
   mode: 'test' | 'live' | 'unconfigured';
   webhookConfigured: boolean;
   hasStripeSubscription: boolean;
+  configurationIssue?: string;
 }
 
 export interface SubscriptionLedgerEntry {
@@ -114,8 +116,13 @@ export interface UsageQuotaStatus {
   messagesLimit: number | null;
   imagesUsed: number;
   imagesLimit: number | null;
+  tokensUsed?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  tokensLimit?: number | null;
   remainingMessages: number | null;
   remainingImages: number | null;
+  remainingTokens?: number | null;
   unlimited: boolean;
   windowStartedAt?: string;
   windowResetAt?: string;

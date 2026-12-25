@@ -70,6 +70,7 @@ import {
 import {
   getUserPreferences,
   listAuthorizedKnowledgeChunks,
+  recordTokenUsage,
 } from './sqliteDb.ts';
 import {
   detectExactMathQuery,
@@ -1236,6 +1237,7 @@ export async function executeKestrelChatTurn(input: {
       reasoningMode: effectiveReasoningMode,
       attachments: input.attachments,
       vesperIntent: intentTraceBase,
+      tokenUsage: geminiReply.usage,
       steps: [
         {
           label: 'Vesper Intent & Reasoning Plan',
@@ -1397,6 +1399,7 @@ function finalizeTurn(params: {
   detectedLanguage?: DetectedLanguageResult;
   attachments?: MultimodalAttachment[];
   vesperIntent?: PipelineTrace['vesperIntent'];
+  tokenUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }): ExecutedChatTurn {
   const isAdmin = params.authUser.role === 'admin';
   const trace: PipelineTrace | undefined = isAdmin
@@ -1479,6 +1482,36 @@ function finalizeTurn(params: {
     verificationStatus: params.verificationStatus,
     latencyMs: Date.now() - params.startedAt,
   });
+
+  // Persist real model token counts (or deterministic char/4 fallback for local/native turns)
+  const promptTokensUsed =
+    params.tokenUsage && params.tokenUsage.promptTokens > 0
+      ? params.tokenUsage.promptTokens
+      : Math.max(
+          1,
+          Math.ceil(
+            (params.userText.length +
+              params.history.slice(-10).reduce((acc, m) => acc + m.content.length, 0)) /
+              4,
+          ),
+        );
+  const completionTokensUsed =
+    params.tokenUsage && params.tokenUsage.completionTokens > 0
+      ? params.tokenUsage.completionTokens
+      : Math.max(1, Math.ceil(params.replyText.length / 4));
+  const totalTokensUsed = Math.max(
+    promptTokensUsed + completionTokensUsed,
+    params.tokenUsage?.totalTokens ?? 0,
+  );
+  try {
+    recordTokenUsage(params.authUser.id, {
+      promptTokens: promptTokensUsed,
+      completionTokens: completionTokensUsed,
+      totalTokens: totalTokensUsed,
+    });
+  } catch {
+    // Never block chat delivery if usage counter write fails transiently
+  }
 
   return {
     conversation,

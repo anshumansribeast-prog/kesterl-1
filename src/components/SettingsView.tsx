@@ -14,6 +14,7 @@ import type {
   UserSubscription,
 } from '../types/assistant';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
+import { formatTokenCount } from '../utils/subscriptionPlans';
 import {
   formatHumanRemainingWindow,
   formatRemainingCountdown,
@@ -62,6 +63,7 @@ export function SettingsView({
   const [languages, setLanguages] = useState<LanguageDefinition[]>([]);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [localUsage, setLocalUsage] = useState<UsageQuotaStatus | null>(null);
+  const [localStripeStatus, setLocalStripeStatus] = useState<StripeBillingStatus | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [ledger, setLedger] = useState<SubscriptionLedgerEntry[]>([]);
   const [localPaymentMethods, setLocalPaymentMethods] = useState<PaymentMethodRecord[]>([]);
@@ -116,6 +118,7 @@ export function SettingsView({
         languages?: LanguageDefinition[];
         subscription?: UserSubscription;
         usage?: UsageQuotaStatus;
+        stripeStatus?: StripeBillingStatus;
         ledger?: SubscriptionLedgerEntry[];
         database?: { engine: string; migrationVersion: number; tables: Record<string, number> };
         evaluation?: EvaluationMetricSummary;
@@ -129,6 +132,7 @@ export function SettingsView({
       setLanguages(data.languages || []);
       if (data.subscription) setSubscription(data.subscription);
       if (data.usage) setLocalUsage(data.usage);
+      if (data.stripeStatus) setLocalStripeStatus(data.stripeStatus);
       setLedger(data.ledger || []);
       if (data.database) setDbInfo(data.database);
       if (data.evaluation) setEvaluation(data.evaluation);
@@ -170,6 +174,7 @@ export function SettingsView({
     return () => window.clearInterval(timer);
   }, []);
 
+  const activeStripeStatus = localStripeStatus ?? stripeStatus ?? null;
   const paymentMethods = externalPaymentMethods ?? localPaymentMethods;
   const msgPct =
     activeUsage && activeUsage.messagesLimit && activeUsage.messagesLimit > 0
@@ -178,6 +183,14 @@ export function SettingsView({
   const imgPct =
     activeUsage && activeUsage.imagesLimit && activeUsage.imagesLimit > 0
       ? Math.min(100, Math.round((activeUsage.imagesUsed / activeUsage.imagesLimit) * 100))
+      : 0;
+  const tokensUsed = activeUsage?.tokensUsed ?? 0;
+  const tokensLimit = activeUsage?.tokensLimit ?? null;
+  const promptTokensUsed = activeUsage?.promptTokens ?? 0;
+  const completionTokensUsed = activeUsage?.completionTokens ?? 0;
+  const tokenPct =
+    tokensLimit && tokensLimit > 0
+      ? Math.min(100, Math.round((tokensUsed / tokensLimit) * 100))
       : 0;
 
   const updatePref = async (
@@ -318,7 +331,7 @@ export function SettingsView({
             subscription={subscription ?? undefined}
             ledger={ledger}
             paymentMethods={paymentMethods}
-            stripeStatus={stripeStatus}
+            stripeStatus={activeStripeStatus}
             onSelectPlan={handlePlanChange}
             onStartStripeCheckout={onStartStripeCheckout}
             onOpenStripePortal={onOpenStripePortal}
@@ -368,12 +381,12 @@ export function SettingsView({
             ) : null}
           </div>
 
-          {activeUsage && !activeUsage.unlimited && (
-            <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
+          {activeUsage && (
+            <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-3">
               <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 dark:border-[#3A3832] dark:bg-[#21201D]">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
-                    Chat Messages ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h window)
+                    Chat Messages ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h)
                   </span>
                   <span className="font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
                     {activeUsage.messagesUsed} / {activeUsage.messagesLimit ?? '∞'}
@@ -382,18 +395,47 @@ export function SettingsView({
                 <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E6E3DA] dark:bg-[#3A3832]">
                   <div
                     className="h-full rounded-full bg-[#D97757] transition-all"
-                    style={{ width: `${msgPct}%` }}
+                    style={{ width: `${activeUsage.unlimited ? 0 : msgPct}%` }}
                   />
                 </div>
                 <div className="mt-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
-                  {activeUsage.remainingMessages ?? 0} remaining before reset
+                  {activeUsage.unlimited
+                    ? 'Unlimited plan capacity'
+                    : `${activeUsage.remainingMessages ?? 0} remaining before reset`}
                 </div>
               </div>
 
               <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 dark:border-[#3A3832] dark:bg-[#21201D]">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
-                    Generated Images ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h window)
+                    Token Usage ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h)
+                  </span>
+                  <span className="font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                    {formatTokenCount(tokensUsed)} / {tokensLimit ? formatTokenCount(tokensLimit) : '∞'}
+                  </span>
+                </div>
+                <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E6E3DA] dark:bg-[#3A3832]">
+                  <div
+                    className="h-full rounded-full bg-[#D97757] transition-all"
+                    style={{ width: `${activeUsage.unlimited ? Math.min(100, tokensUsed > 0 ? 12 : 0) : tokenPct}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                  <span className="tabular-nums">
+                    In: {formatTokenCount(promptTokensUsed)} · Out: {formatTokenCount(completionTokensUsed)}
+                  </span>
+                  <span className="tabular-nums">
+                    {activeUsage.unlimited
+                      ? 'Unlimited'
+                      : `${formatTokenCount(activeUsage.remainingTokens ?? Math.max(0, (tokensLimit ?? 0) - tokensUsed))} left`}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 dark:border-[#3A3832] dark:bg-[#21201D]">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                    Generated Images ({activeUsage.windowDurationHours ?? USAGE_WINDOW_HOURS}h)
                   </span>
                   <span className="font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
                     {activeUsage.imagesUsed} / {activeUsage.imagesLimit ?? '∞'}
@@ -402,11 +444,13 @@ export function SettingsView({
                 <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#E6E3DA] dark:bg-[#3A3832]">
                   <div
                     className="h-full rounded-full bg-[#D97757] transition-all"
-                    style={{ width: `${imgPct}%` }}
+                    style={{ width: `${activeUsage.unlimited ? 0 : imgPct}%` }}
                   />
                 </div>
                 <div className="mt-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
-                  {activeUsage.remainingImages ?? 0} remaining before reset
+                  {activeUsage.unlimited
+                    ? 'Unlimited plan capacity'
+                    : `${activeUsage.remainingImages ?? 0} remaining before reset`}
                 </div>
               </div>
             </div>

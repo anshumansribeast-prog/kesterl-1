@@ -11,6 +11,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxDailyTasks: 15,
     maxDailyMessages: 15,
     maxDailyImages: 2,
+    maxDailyTokens: 50_000,
     maxContextTurns: 8,
     allowDeepReasoning: false,
     allowAllAspectRatios: false,
@@ -18,7 +19,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     allowWebGrounding: false,
     allowLiveVoice: false,
     features: [
-      '15 AI messages per 5-hour window (8-turn memory context)',
+      '15 AI messages & 50K tokens per 5-hour window (8-turn context)',
       '2 Image generations per 5-hour window (1:1 aspect ratio, 1K PNG)',
       'Fast & Balanced chat in English, Hindi & Hinglish',
       'Personal Memory Notes & code syntax formatting',
@@ -35,6 +36,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxDailyTasks: 250,
     maxDailyMessages: 250,
     maxDailyImages: 40,
+    maxDailyTokens: 1_500_000,
     maxContextTurns: 24,
     allowDeepReasoning: true,
     allowAllAspectRatios: true,
@@ -43,7 +45,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     allowLiveVoice: false,
     recommended: true,
     features: [
-      '250 AI messages per 5-hour window with 24-turn memory context',
+      '250 AI messages & 1.5M tokens per 5-hour window (24-turn context)',
       '40 Image generations per 5-hour window across all 5 ratios + 2K PNG',
       'Deep Think reasoning toggle for architecture, math & debugging',
       'Live Internet Lookup Pipeline & HD Video Studio export',
@@ -60,6 +62,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     maxDailyTasks: 999999,
     maxDailyMessages: null,
     maxDailyImages: null,
+    maxDailyTokens: null,
     maxContextTurns: 32,
     allowDeepReasoning: true,
     allowAllAspectRatios: true,
@@ -67,7 +70,7 @@ export const KESTREL_SUBSCRIPTION_PLANS: SubscriptionPlan[] = [
     allowWebGrounding: true,
     allowLiveVoice: false,
     features: [
-      'Unlimited AI messages & unlimited Image Studio artwork',
+      'Unlimited AI messages, tokens & Image Studio artwork',
       'Maximum Deep Think depth with 32-turn persistent context',
       'HD Video Studio multi-ratio export & full Project Workbench',
       'Priority live internet lookup, multimodal file & code analysis',
@@ -93,4 +96,35 @@ export function isValidSubscriptionTier(
   tier: unknown,
 ): tier is SubscriptionTierId {
   return tier === 'free' || tier === 'pro' || tier === 'max';
+}
+
+export function formatTokenCount(count?: number | null): string {
+  if (count === null || count === undefined) return 'Unlimited';
+  const safe = Math.max(0, Math.round(count));
+  if (safe >= 1_000_000) {
+    const val = safe / 1_000_000;
+    return `${val >= 10 ? val.toFixed(0) : val.toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (safe >= 1_000) {
+    const val = safe / 1_000;
+    return `${val >= 100 ? val.toFixed(0) : val.toFixed(1).replace(/\.0$/, '')}K`;
+  }
+  return String(safe);
+}
+
+export function parseStripeReturnParams(
+  search: string,
+  hash: string,
+): { stripeResult: 'success' | 'cancelled' | null; sessionId: string | null } {
+  const searchParams = new URLSearchParams(search.startsWith('?') ? search : search ? `?${search}` : '');
+  const hashQuery = hash.includes('?') ? hash.slice(hash.indexOf('?')) : '';
+  const hashParams = new URLSearchParams(hashQuery);
+
+  const rawResult = searchParams.get('stripe') || hashParams.get('stripe');
+  const rawSessionId = searchParams.get('session_id') || hashParams.get('session_id');
+  const stripeResult =
+    rawResult === 'success' || rawResult === 'cancelled' ? rawResult : null;
+  const sessionId =
+    rawSessionId && /^cs_[a-zA-Z0-9_]{8,200}$/.test(rawSessionId) ? rawSessionId : null;
+  return { stripeResult, sessionId };
 }

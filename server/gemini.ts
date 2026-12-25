@@ -168,19 +168,31 @@ async function streamWithModelFallback(
   timeoutMs: number = 14000,
   onDelta?: (delta: string) => void,
   externalSignal?: AbortSignal,
-): Promise<{ text: string; sources: GroundingSource[]; modelUsed: string }> {
+): Promise<{
+  text: string;
+  sources: GroundingSource[];
+  modelUsed: string;
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+}> {
   if (!onDelta) {
     const { response, modelUsed } = await generateWithModelFallback(
       buildParams,
       preferredModel,
       timeoutMs,
     );
+    const meta = (response as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } }).usageMetadata;
+    const promptTokens = Number(meta?.promptTokenCount ?? 0);
+    const completionTokens = Number(meta?.candidatesTokenCount ?? 0);
+    const totalTokens = Number(meta?.totalTokenCount ?? promptTokens + completionTokens);
     return {
       text: response.text || '',
       sources: extractGroundingSourcesFromResponse(
         response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
       ),
       modelUsed,
+      ...(totalTokens > 0
+        ? { usage: { promptTokens, completionTokens, totalTokens } }
+        : {}),
     };
   }
 
@@ -227,6 +239,10 @@ async function streamWithModelFallback(
         controller.abort();
       }, timeoutMs);
 
+      let promptTokens = 0;
+      let completionTokens = 0;
+      let totalTokens = 0;
+
       const stream = await ai.models.generateContentStream(params);
       for await (const chunk of stream) {
         if (controller.signal.aborted) {
@@ -242,6 +258,18 @@ async function streamWithModelFallback(
           fullText += chunkText;
           onDelta(chunkText);
         }
+        const meta = (chunk as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } }).usageMetadata;
+        if (meta) {
+          if (typeof meta.promptTokenCount === 'number' && meta.promptTokenCount > promptTokens) {
+            promptTokens = meta.promptTokenCount;
+          }
+          if (typeof meta.candidatesTokenCount === 'number' && meta.candidatesTokenCount > completionTokens) {
+            completionTokens = meta.candidatesTokenCount;
+          }
+          if (typeof meta.totalTokenCount === 'number' && meta.totalTokenCount > totalTokens) {
+            totalTokens = meta.totalTokenCount;
+          }
+        }
         for (const s of extractGroundingSourcesFromResponse(
           chunk as Parameters<typeof extractGroundingSourcesFromResponse>[0],
         )) {
@@ -255,10 +283,14 @@ async function streamWithModelFallback(
         throw new Error('Request cancelled by user.');
       }
 
+      const resolvedTotal = Math.max(totalTokens, promptTokens + completionTokens);
       return {
         text: fullText,
         sources: Array.from(sourceMap.values()).slice(0, 8),
         modelUsed: step.model,
+        ...(resolvedTotal > 0
+          ? { usage: { promptTokens, completionTokens, totalTokens: resolvedTotal } }
+          : {}),
       };
     } catch (err) {
       lastError = err;
@@ -357,6 +389,7 @@ export interface ChatGptStyleReplyResult {
   sources: GroundingSource[];
   modelUsed: string;
   groundedFromGoogle: boolean;
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }
 
 export async function generateChatGptStyleReply(input: {
@@ -483,6 +516,7 @@ export async function generateChatGptStyleReply(input: {
           sources: streamed.sources,
           modelUsed: streamed.modelUsed,
           groundedFromGoogle: streamed.sources.length > 0,
+          ...(streamed.usage ? { usage: streamed.usage } : {}),
         };
       }
     } catch (err) {
@@ -540,6 +574,7 @@ export async function generateChatGptStyleReply(input: {
     sources: finalSources,
     modelUsed: streamed.modelUsed,
     groundedFromGoogle: finalSources.length > 0,
+    ...(streamed.usage ? { usage: streamed.usage } : {}),
   };
 }
 

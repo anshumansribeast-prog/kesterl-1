@@ -179,7 +179,15 @@ export interface OfflineStoreData {
   paymentMethods: PaymentMethodRecord[];
   dailyUsage: Record<
     string,
-    { dateUtc: string; windowStartedAt?: string; messagesUsed: number; imagesUsed: number }
+    {
+      dateUtc: string;
+      windowStartedAt?: string;
+      messagesUsed: number;
+      imagesUsed: number;
+      tokensUsed?: number;
+      promptTokens?: number;
+      completionTokens?: number;
+    }
   >;
   preferences: Record<string, UserKestrelPreferences>;
   customAgents: AgentDefinition[];
@@ -617,9 +625,13 @@ function getOfflineDailyUsage(
   const windowStartedAt = validWindow ? existing.windowStartedAt! : nowIso;
   const messagesUsed = validWindow ? existing.messagesUsed : 0;
   const imagesUsed = validWindow ? existing.imagesUsed : 0;
+  const tokensUsed = validWindow ? Number(existing.tokensUsed ?? 0) : 0;
+  const promptTokens = validWindow ? Number(existing.promptTokens ?? 0) : 0;
+  const completionTokens = validWindow ? Number(existing.completionTokens ?? 0) : 0;
   const plan = getPlanDefinition(planId);
   const messagesLimit = isAdmin ? null : plan.maxDailyMessages;
   const imagesLimit = isAdmin ? null : plan.maxDailyImages;
+  const tokensLimit = isAdmin ? null : (plan.maxDailyTokens ?? null);
   return {
     planId,
     dateUtc: windowStartedAt.slice(0, 10),
@@ -630,11 +642,18 @@ function getOfflineDailyUsage(
     messagesLimit,
     imagesUsed,
     imagesLimit,
+    tokensUsed,
+    promptTokens,
+    completionTokens,
+    tokensLimit,
     remainingMessages:
       messagesLimit === null ? null : Math.max(0, messagesLimit - messagesUsed),
     remainingImages:
       imagesLimit === null ? null : Math.max(0, imagesLimit - imagesUsed),
-    unlimited: isAdmin || (messagesLimit === null && imagesLimit === null),
+    remainingTokens:
+      tokensLimit === null ? null : Math.max(0, tokensLimit - tokensUsed),
+    unlimited:
+      isAdmin || (messagesLimit === null && imagesLimit === null && tokensLimit === null),
   };
 }
 
@@ -2534,6 +2553,16 @@ export async function handleOfflineApiRequest(
     });
   }
 
+  if (method === 'GET' && pathname === '/api/stripe/status') {
+    const sub = getOfflineSubscription(store, authUser.id);
+    return jsonResponse({
+      configured: false,
+      mode: 'unconfigured',
+      webhookConfigured: false,
+      hasStripeSubscription: Boolean(sub.hasStripeSubscription),
+    });
+  }
+
   if (method === 'GET' && pathname === '/api/subscription') {
     const sub = getOfflineSubscription(store, authUser.id);
     return jsonResponse({
@@ -2541,6 +2570,12 @@ export async function handleOfflineApiRequest(
       plans: KESTREL_SUBSCRIPTION_PLANS,
       ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
       paymentMethods: store.paymentMethods.filter((m) => m.userId === authUser.id),
+      stripeStatus: {
+        configured: false,
+        mode: 'unconfigured',
+        webhookConfigured: false,
+        hasStripeSubscription: Boolean(sub.hasStripeSubscription),
+      },
       usage: getOfflineDailyUsage(store, authUser.id, sub.planId, isAdmin),
     });
   }

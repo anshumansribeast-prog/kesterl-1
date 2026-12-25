@@ -350,20 +350,47 @@ export default function App() {
   const stripeVerifyHandledRef = useRef(false);
   useEffect(() => {
     if (!authToken || stripeVerifyHandledRef.current) return;
-    const rawSearch = window.location.search || '';
+    const searchParams = new URLSearchParams(window.location.search || '');
     const hashQuery = window.location.hash.includes('?')
       ? window.location.hash.slice(window.location.hash.indexOf('?'))
       : '';
-    const params = new URLSearchParams(rawSearch || hashQuery);
-    const stripeResult = params.get('stripe');
-    const sessionId = params.get('session_id');
+    const hashParams = new URLSearchParams(hashQuery);
+    const stripeResult = searchParams.get('stripe') || hashParams.get('stripe');
+    const rawSessionId = searchParams.get('session_id') || hashParams.get('session_id');
+    const sessionId =
+      rawSessionId && /^cs_[a-zA-Z0-9_]{8,200}$/.test(rawSessionId) ? rawSessionId : null;
+
+    const cleanStripeParams = () => {
+      try {
+        const cleanSearch = new URLSearchParams(window.location.search || '');
+        cleanSearch.delete('stripe');
+        cleanSearch.delete('session_id');
+        const nextSearch = cleanSearch.toString() ? `?${cleanSearch.toString()}` : '';
+
+        let nextHash = window.location.hash || '';
+        if (nextHash.includes('?')) {
+          const [hashPath, hq] = nextHash.split('?', 2);
+          const cleanHashParams = new URLSearchParams(hq);
+          cleanHashParams.delete('stripe');
+          cleanHashParams.delete('session_id');
+          nextHash = cleanHashParams.toString()
+            ? `${hashPath}?${cleanHashParams.toString()}`
+            : hashPath;
+        }
+        window.history.replaceState(null, '', `${window.location.pathname}${nextSearch}${nextHash}`);
+      } catch {
+        // Ignore history API restriction inside sandboxed frames
+      }
+    };
+
     if (stripeResult === 'cancelled') {
       stripeVerifyHandledRef.current = true;
       setChatError('Stripe checkout was cancelled — your plan was not changed.');
       setChatErrorCode(null);
+      cleanStripeParams();
       return;
     }
-    if (stripeResult === 'success' && sessionId && /^cs_[a-zA-Z0-9_]+$/.test(sessionId)) {
+    if (stripeResult === 'success' && sessionId) {
       stripeVerifyHandledRef.current = true;
       authFetch('/api/stripe/verify-session', {
         method: 'POST',
@@ -389,11 +416,15 @@ export default function App() {
             setChatError(null);
             setChatErrorCode(null);
           }
-          if (window.location.search.includes('stripe=')) {
-            window.history.replaceState(null, '', window.location.pathname + window.location.hash);
-          }
+          cleanStripeParams();
         })
-        .catch(() => {});
+        .catch((err) => {
+          setChatError(
+            err instanceof Error
+              ? err.message
+              : 'Could not verify your Stripe Checkout session. Please refresh Billing in Settings.',
+          );
+        });
     }
   }, [authToken, authFetch]);
 

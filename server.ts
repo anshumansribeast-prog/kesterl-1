@@ -145,6 +145,7 @@ import {
   extractStripeEventAction,
   getPublicStripeStatus,
   getStripeConfig,
+  isStripeMissingCustomerError,
   resolveAppOrigin,
   retrieveCheckoutSession,
   verifyStripeWebhookEvent,
@@ -2276,6 +2277,7 @@ async function createApp() {
       if (!cfg.configured) {
         res.status(503).json({
           error:
+            cfg.configurationIssue ||
             'Stripe is not configured yet. Add STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in your server environment.',
           code: 'STRIPE_NOT_CONFIGURED',
         });
@@ -2301,6 +2303,12 @@ async function createApp() {
           returnOrigin,
           stripeCustomerId: ids.stripeCustomerId,
         });
+        if (session.clearedStaleCustomer) {
+          setStripeIdsForUser(authUser.id, {
+            stripeCustomerId: null,
+            stripeSubscriptionId: null,
+          });
+        }
         res.json({
           sessionId: session.sessionId,
           url: session.url,
@@ -2437,6 +2445,17 @@ async function createApp() {
         });
         res.json({ url: portal.url });
       } catch (err) {
+        if (isStripeMissingCustomerError(err)) {
+          setStripeIdsForUser(authUser.id, {
+            stripeCustomerId: null,
+            stripeSubscriptionId: null,
+          });
+          res.status(400).json({
+            error:
+              'Your previous Stripe billing profile was not found in this Stripe mode. Start a new Checkout session to reconnect.',
+          });
+          return;
+        }
         res.status(502).json({
           error: extractReadableError(err) || 'Could not open Stripe billing portal.',
         });
@@ -2652,6 +2671,7 @@ async function createApp() {
         proposals: listImprovementProposals(),
         subscription,
         usage,
+        stripeStatus: getPublicStripeStatus(Boolean(subscription.hasStripeSubscription)),
         plans: KESTREL_SUBSCRIPTION_PLANS,
         ledger: listSubscriptionLedger(req.authUser!.id),
       });

@@ -155,6 +155,12 @@ export function extractComparisonDimensions(query: string): string[] {
   if (/\b(model|llm|gpt|gemini|claude|llama|groq|ollama)\b/i.test(query)) {
     return ['Reasoning quality', 'Latency & throughput', 'Context window', 'Tool/multimodal support', 'Cost & privacy'];
   }
+  if (/\b(cloud|aws|gcp|azure|vercel|fly\.io|railway|docker|kubernetes|hosting|deploy)\b/i.test(query)) {
+    return ['Reliability & uptime', 'Scaling model', 'Pricing predictability', 'Developer workflow', 'Operational overhead'];
+  }
+  if (/\b(auth|oauth|jwt|session|security|encryption|stripe|payment)\b/i.test(query)) {
+    return ['Security posture', 'User experience', 'Integration complexity', 'Compliance & auditing', 'Failure recovery'];
+  }
   return ['Core strengths', 'Limitations & trade-offs', 'Cost/effort', 'Best-fit use cases'];
 }
 
@@ -289,6 +295,9 @@ export function buildReasoningPlan(
   ];
   if (verifiedMathResult) {
     directiveLines.push(`- Verified Calculation: ${verifiedMathResult.expression} = ${verifiedMathResult.value}`);
+  }
+  if (subQuestions.length >= 2) {
+    directiveLines.push(`- Sub-questions to address: ${subQuestions.map((s, idx) => `(${idx + 1}) ${s}`).join(' | ')}`);
   }
   if (comparisonDimensions.length > 0) {
     directiveLines.push(`- Comparison Criteria: ${comparisonDimensions.join(', ')}`);
