@@ -98,7 +98,7 @@ export function createDefaultTrainingState(): TrainingLoopState {
   };
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.VESPER_DATA_DIR || path.join(process.cwd(), 'data'));
 const STORE_PATH = path.join(DATA_DIR, 'kestrel-store.json');
 
 export const ADMIN_USER_ID = 'admin-owner';
@@ -270,8 +270,12 @@ function ensureLoaded(): PersistedStore {
         return cachedStore;
       }
     }
-  } catch {
-    // Fall back to fresh store if file is unreadable
+  } catch (err) {
+    // Never silently replace an unreadable existing store with an empty one.
+    if (fs.existsSync(STORE_PATH)) {
+      const detail = err instanceof Error ? err.message : 'Unknown read/parse error';
+      throw new Error(`Persistent store could not be loaded at ${STORE_PATH}: ${detail}. The original file was left untouched.`);
+    }
   }
   cachedStore = createInitialStore();
   persistStore();
@@ -279,13 +283,17 @@ function ensureLoaded(): PersistedStore {
 }
 
 export function persistStore(): void {
-  if (!cachedStore) {
-    return;
+  if (!cachedStore) return;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  // Same-directory temp + rename prevents crashes from leaving a partial JSON file.
+  const tempPath = `${STORE_PATH}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, JSON.stringify(cachedStore, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tempPath, STORE_PATH);
+  } catch (err) {
+    try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* keep original error */ }
+    throw err;
   }
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  fs.writeFileSync(STORE_PATH, JSON.stringify(cachedStore, null, 2), 'utf8');
 }
 
 export function getStore(): PersistedStore {

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import vm from 'node:vm';
+import { isIP } from 'node:net';
 import { sql } from 'drizzle-orm';
 import { db, isPostgresConfigured } from '../src/db/index.ts';
 import {
@@ -58,7 +58,7 @@ export const BACKEND_TOOL_SCHEMAS: Record<string, BackendToolSchema> = {
   code_sandbox: {
     id: 'code_sandbox',
     name: 'Isolated JS Code Sandbox',
-    description: 'Executes constrained JavaScript expressions in a Node VM sandbox with timeout.',
+    description: 'Temporarily unavailable until a hardened OS-isolated execution runtime is configured.',
     permissionLevel: 'EXECUTE',
     timeoutMs: 1500,
     requiredArgs: ['code'],
@@ -139,23 +139,24 @@ export function getBackendToolSchema(toolId: string): BackendToolSchema | undefi
 
 export function isPrivateOrUnsafeHost(rawUrl: string): boolean {
   try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
-    const host = u.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      host === 'metadata.google.internal' ||
-      host === '169.254.169.254'
-    ) {
-      return true;
-    }
-    if (/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) {
-      return true;
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+    const rawHost = url.hostname.toLowerCase();
+    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host === 'metadata.google.internal') return true;
+    // Reject IPv6 literals entirely for external provider URLs; this covers loopback,
+    // link-local, unique-local and IPv4-mapped IPv6 representations.
+    if (isIP(host) === 6) return true;
+    if (isIP(host) === 4) {
+      const [a, b, c] = host.split('.').map(Number);
+      if (a === 0 || a === 10 || a === 127 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+        (a === 192 && b === 168) ||
+        (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
+        (a === 203 && b === 0 && c === 113) || a >= 224) return true;
     }
     return false;
   } catch {
@@ -181,53 +182,10 @@ async function runDbInspect(): Promise<{ summary: string; data: unknown }> {
   };
 }
 
-function runCodeSandbox(code: string): { summary: string; data: unknown } {
-  const clean = code.trim();
-  if (!clean) throw new Error('Code snippet cannot be empty.');
-  if (clean.length > 4000) throw new Error('Code snippet exceeds 4000-character limit.');
-  if (/\b(process|require|import|globalThis|fetch|fs|child_process|eval|Function)\b/.test(clean)) {
-    throw new Error('Blocked unsafe identifier inside isolated code sandbox.');
-  }
-
-  const logs: string[] = [];
-  const sandboxConsole = {
-    log: (...items: unknown[]) => {
-      if (logs.length < 40) {
-        logs.push(items.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
-      }
-    },
-  };
-  const context = vm.createContext(
-    Object.freeze({
-      console: sandboxConsole,
-      Math,
-      JSON,
-      Date,
-      Array,
-      Object,
-      Number,
-      String,
-      Boolean,
-      RegExp,
-      Map,
-      Set,
-    }),
-  );
-
-  const script = new vm.Script(`"use strict";\n${clean}`, { filename: 'kestrel-sandbox.js' });
-  const result = script.runInContext(context, { timeout: 1000 });
-  const resultPreview =
-    result === undefined ? 'undefined' : typeof result === 'object' ? JSON.stringify(result) : String(result);
-
-  return {
-    summary: `Executed isolated JS snippet (${logs.length} log line(s), return=${resultPreview.slice(0, 120)}).`,
-    data: {
-      returnValue: resultPreview.slice(0, 2000),
-      logs,
-      isolated: true,
-      timeoutMs: 1000,
-    },
-  };
+function runCodeSandbox(_code: string): never {
+  // Node's vm module is not a security boundary. Never execute untrusted
+  // user/model code inside the application process.
+  throw new Error('Code execution is disabled until an OS-isolated runtime is configured.');
 }
 
 async function runFileDocExtractor(ownerId: string, args: Record<string, unknown>) {
@@ -410,6 +368,12 @@ export async function executeBackendTool(
   if (!schemaDef) {
     return finalize(false, `Unknown backend tool "${input.toolId}".`, {
       error: `Tool "${input.toolId}" has no registered backend implementation.`,
+    });
+  }
+
+  if (schemaDef.permissionLevel === 'ADMIN' && !input.isAdmin) {
+    return finalize(false, 'Denied ' + input.toolId + ' (admin required).', {
+      error: 'Admin role is required for this tool.',
     });
   }
 

@@ -16,6 +16,9 @@ function getSigningSecret(): string {
   if (configured && configured.length >= 16) {
     return configured;
   }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET must be configured with a stable random value in production; refusing to issue restart-unstable session tokens.');
+  }
   if (!cachedSigningSecret) {
     cachedSigningSecret = crypto.randomBytes(32).toString('hex');
   }

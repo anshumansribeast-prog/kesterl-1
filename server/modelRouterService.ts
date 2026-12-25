@@ -377,7 +377,7 @@ export async function callProviderCompletion(input: {
         throw new Error(`${input.provider} API key is not configured.`);
       }
       const endpoint = `${(creds.baseUrl || '').replace(/\/+$/, '')}/chat/completions`;
-      if (input.provider === 'openrouter' || input.provider === 'openai') {
+      if (input.provider === 'openrouter' || input.provider === 'openai' || input.provider === 'groq') {
         if (isPrivateOrUnsafeHost(endpoint)) {
           throw new Error(`Unsafe base URL rejected for provider ${input.provider}.`);
         }
@@ -392,6 +392,7 @@ export async function callProviderCompletion(input: {
       }
       const res = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: JSON.stringify({
           model: modelId,
@@ -436,6 +437,7 @@ export async function callProviderCompletion(input: {
       }
       const res = await fetch(endpoint, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': creds.apiKey,
