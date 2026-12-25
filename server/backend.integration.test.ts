@@ -49,28 +49,21 @@ test('SSRF protection blocks localhost, private ranges, and metadata IP', () => 
   assert.equal(isPrivateOrUnsafeHost('http://169.254.169.254/latest/meta-data'), true);
   assert.equal(isPrivateOrUnsafeHost('http://10.0.0.5/internal'), true);
   assert.equal(isPrivateOrUnsafeHost('http://192.168.1.1/admin'), true);
+  assert.equal(isPrivateOrUnsafeHost('http://100.64.0.1/internal'), true);
+  assert.equal(isPrivateOrUnsafeHost('http://[::1]:8080/secret'), true);
   assert.equal(isPrivateOrUnsafeHost('file:///etc/passwd'), true);
   assert.equal(isPrivateOrUnsafeHost('https://api.openai.com/v1/chat/completions'), false);
 });
 
-test('code_sandbox runs safe JS and blocks unsafe globals', async () => {
-  const okRes = await executeBackendTool({
+test('code_sandbox fails closed until an OS-isolated runtime is configured', async () => {
+  const result = await executeBackendTool({
     ownerId: 'u-test',
     conversationId: 'c-test',
     toolId: 'code_sandbox',
-    args: { code: 'console.log("hi"); 6 * 7' },
+    args: { code: '6 * 7' },
   });
-  assert.equal(okRes.ok, true);
-  assert.equal((okRes.data as { returnValue: string }).returnValue, '42');
-
-  const blockedRes = await executeBackendTool({
-    ownerId: 'u-test',
-    conversationId: 'c-test',
-    toolId: 'code_sandbox',
-    args: { code: 'require("fs").readFileSync("/etc/passwd")' },
-  });
-  assert.equal(blockedRes.ok, false);
-  assert.match(blockedRes.error || '', /Blocked unsafe/i);
+  assert.equal(result.ok, false);
+  assert.match(result.error || '', /OS-isolated runtime is configured/i);
 });
 
 test('toolExecutor enforces admin RBAC for db_inspect and honest error for unconfigured github_ops', async () => {
