@@ -907,7 +907,12 @@ function findBuiltinCorpusMatch(query: string): CorpusEntry | null {
           score += isMultiWord ? 5 : 3;
         }
       } else {
-        const re = new RegExp(`\\b${kwLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        const escaped = kwLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const stemEscaped =
+          kwLower.length >= 4 && kwLower.endsWith('s') && !kwLower.endsWith('ss')
+            ? kwLower.slice(0, -1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+            : escaped;
+        const re = new RegExp(`\\b(?:${escaped}|${stemEscaped}(?:s|es)?)\\b`, 'i');
         if (re.test(qLower)) {
           score += isMultiWord ? 4 : 1.5;
         }
@@ -920,7 +925,7 @@ function findBuiltinCorpusMatch(query: string): CorpusEntry | null {
       .split(/[^a-z0-9]+/)
       .filter((w) => w.length >= 4);
     for (const tw of topicWords) {
-      if (new RegExp(`\\b${tw}\\b`, 'i').test(qLower)) {
+      if (new RegExp(`\\b${tw}(?:s|es)?\\b`, 'i').test(qLower)) {
         score += 0.6;
       }
     }
@@ -1311,7 +1316,7 @@ export function runKestrelNativeEngine(input: {
 
   const containsQuestion =
     userQuery.includes('?') ||
-    /^(what|how|why|can|could|build|create|write|explain|tell me|show me)\b/i.test(
+    /^(what|what's|how|why|who|when|where|which|can|could|build|create|write|explain|define|describe|compare|difference|tell|show me|give me)\b/i.test(
       qLower,
     ) ||
     /(?:क्या|कैसे|क्यों|कौन|कहाँ|कब|बताओ|समझाओ|बनाओ|लिखो)/.test(userQuery);
@@ -1534,7 +1539,6 @@ export function runKestrelNativeEngine(input: {
         Boolean(corpusMatch.summaryHi) &&
         !topChunkHasDevanagari))
   ) {
-    const wantsDetail = isDetailRequest(userQuery);
     const useHindiCopy =
       (detectedLanguage.code === 'hi' || detectedLanguage.code === 'hi-Latn') &&
       Boolean(corpusMatch.summaryHi);
@@ -1546,19 +1550,18 @@ export function runKestrelNativeEngine(input: {
     const intro =
       followUp && previousTopic
         ? l(
-            `Building on **${corpusMatch.topic}**: `,
-            `**${corpusMatch.topic}** को आगे बढ़ाते हुए: `,
-            `**${corpusMatch.topic}** par aage baat karte hue: `,
+            `Building on **${corpusMatch.topic}**:\n\n`,
+            `**${corpusMatch.topic}** को आगे बढ़ाते हुए:\n\n`,
+            `**${corpusMatch.topic}** par aage:\n\n`,
           )
-        : '';
-    const answer = wantsDetail ? `${baseSummary} ${baseDetails}` : baseSummary;
+        : `**${corpusMatch.topic}**\n\n`;
+    const answer =
+      baseDetails && baseDetails.trim() && baseDetails.trim() !== baseSummary.trim()
+        ? `${baseSummary}\n\n${baseDetails}`
+        : baseSummary;
 
     return {
-      replyText: `${intro}${answer} ${l(
-        'Would you like an example or more detail on any part of this?',
-        'बताइए, क्या आप इसका कोड उदाहरण या कोई और पहलू समझना चाहेंगे?',
-        'Batayein, kya aapko iska example ya aur detail chahiye?',
-      )}`,
+      replyText: `${intro}${answer}`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
       detectedLanguage,
@@ -1573,7 +1576,7 @@ export function runKestrelNativeEngine(input: {
   if (contextChunksUsed.length > 0) {
     const primaryChunk = contextChunksUsed[0];
     const secondaryChunk = contextChunksUsed[1];
-    const wantsDetail = isDetailRequest(userQuery);
+    const wantsDetail = isDetailRequest(userQuery) || containsQuestion;
 
     const sourceIntro =
       primaryChunk.sourceType === 'project_profile'
@@ -1583,9 +1586,9 @@ export function runKestrelNativeEngine(input: {
             `Aapke project profile **${primaryChunk.title}** ke hisaab se: `,
           )
         : l(
-            `From your verified database entry on **${primaryChunk.title}**: `,
-            `सत्यापित डेटाबेस रिकॉर्ड (**${primaryChunk.title}**) के अनुसार: `,
-            `Verified database entry (**${primaryChunk.title}**) ke mutabik: `,
+            `**${primaryChunk.title}** — `,
+            `**${primaryChunk.title}** — `,
+            `**${primaryChunk.title}** — `,
           );
 
     const followUpPrefix =
@@ -1599,16 +1602,12 @@ export function runKestrelNativeEngine(input: {
 
     const bodyText = wantsDetail
       ? secondaryChunk && secondaryChunk.sourceId !== primaryChunk.sourceId
-        ? `${primaryChunk.text}\n\n${l('Related note from', 'संबंधित नोट', 'Related note')} **${secondaryChunk.title}**: ${secondaryChunk.text}`
+        ? `${primaryChunk.text}\n\n${l('Related context', 'संबंधित जानकारी', 'Related context')} (**${secondaryChunk.title}**): ${secondaryChunk.text}`
         : primaryChunk.text
-      : summarizeSentenceCount(primaryChunk.text, 3);
+      : summarizeSentenceCount(primaryChunk.text, 4);
 
     return {
-      replyText: `${followUpPrefix}${sourceIntro}${bodyText} ${l(
-        'Would you like me to go into more detail on that?',
-        'क्या आप चाहते हैं कि मैं इसे और विस्तार से समझाऊँ या इसका उदाहरण दूँ?',
-        'Kya main is par aur detail ya example doon?',
-      )}`,
+      replyText: `${followUpPrefix}${sourceIntro}${bodyText}`,
       verificationStatus: 'verified_database',
       modelUsed: 'kestrel-native-engine-v2',
       detectedLanguage,
@@ -1676,12 +1675,13 @@ export function runKestrelNativeEngine(input: {
   }
 
   const isCasualConversation =
-    /\b(friend|friends|dost|yaar|bhai|family|parivar|mood|happy|sad|tired|bored|story|joke|tea|chai|coffee|weather|day|life|advice|talk|chat)\b/i.test(
+    !containsQuestion &&
+    (/\b(friend|friends|dost|yaar|bhai|family|parivar|mood|happy|sad|tired|bored|story|joke|tea|chai|coffee|weather|day|life|advice|talk|chat)\b/i.test(
       userQuery,
     ) ||
-    /(?:दोस्त|मित्र|यार|भाई|परिवार|कहानी|चुटकुला|जोक|मौसम|चाय|कॉफ़ी|सलाह|मूड|तबीयत|ज़िंदगी|बातचीत|बात करो|सुनाओ)/.test(
-      userQuery,
-    );
+      /(?:दोस्त|मित्र|यार|भाई|परिवार|कहानी|चुटकुला|जोक|मौसम|चाय|कॉफ़ी|सलाह|मूड|तबीयत|ज़िंदगी|बातचीत|बात करो|सुनाओ)/.test(
+        userQuery,
+      ));
 
   if (isCasualConversation) {
     const mentionsFriend =

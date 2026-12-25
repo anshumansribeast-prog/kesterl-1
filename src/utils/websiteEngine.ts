@@ -754,11 +754,12 @@ export function escapeHtml(text: string): string {
 }
 
 export function extractDynamicSiteTitle(prompt: string, domainLabel: string): string {
-  const namedMatch = prompt.match(/(?:called|named)\s+["']?([^"'\n.,!?]{2,64})["']?/i);
+  const withoutDirective = prompt.replace(/\[Preferred layout:[^\]]*\]/gi, ' ').trim();
+  const namedMatch = withoutDirective.match(/(?:called|named)\s+["']?([^"'\n.,!?]{2,64})["']?/i);
   if (namedMatch?.[1]) {
     return namedMatch[1].replace(/[.,!?;:]+$/g, '').trim().slice(0, 64);
   }
-  const strippedDirectives = prompt
+  const strippedDirectives = withoutDirective
     .replace(
       /\b(?:in|with)\s+(?:a\s+)?(?:dark|light|crimson|red|emerald|green|rose|pink|purple|violet|navy|cobalt|royal|blue|teal|cyan|gold|amber|terracotta|orange|black|white|warm|minimal|modern)\b(?:\s+(?:red|green|pink|blue|purple|teal|orange|gold|mode|theme|palette|accent|color|colour|background|style))*/gi,
       ' ',
@@ -820,15 +821,20 @@ export function extractSubjectKeywords(prompt: string): string[] {
  * STAGE 1 & 2: Universal Intent Analysis & Dynamic Domain Identification.
  * Classifies the user request cleanly without relying on any cached or previous-project domain.
  */
-export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnalysis {
+export function analyzeWebsiteIntentAndDomain(
+  prompt: string,
+  precomputedClassification?: WebsiteIntentClassification,
+): WebsiteIntentAnalysis {
   const trimmed = prompt.trim();
-  const q = trimmed.toLowerCase();
+  const cleanPrompt = trimmed.replace(/\[Preferred layout:[^\]]*\]/gi, '').trim() || trimmed;
+  const q = cleanPrompt.toLowerCase();
+  const classifierResult = precomputedClassification ?? classifyWebsiteRequestIntent(trimmed);
 
   // Ambiguity check: extremely underspecified request with zero subject/goal
-  const subjectKeywords = extractSubjectKeywords(trimmed);
+  const subjectKeywords = extractSubjectKeywords(cleanPrompt);
   const isVeryGeneric =
-    trimmed.length < 18 &&
-    /^(make|create|build)\s+(a\s+)?(website|site|web page|page)\.?$/i.test(trimmed);
+    cleanPrompt.length < 18 &&
+    /^(make|create|build)\s+(a\s+)?(website|site|web page|page)\.?$/i.test(cleanPrompt);
 
   // Detect math / interactive game explicitly
   const isMathGame = /\b(math|algebra|equation|arithmetic|class 7)\b/i.test(q) && /\b(game|quiz|challenge)\b/i.test(q);
@@ -847,21 +853,21 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
         bonus += 8;
       }
       if (def.id === 'coding_education') {
-        const isPortfolioOrBlog = /\b(portfolio|resume|cv|hire me|freelancer|developer portfolio|saas|blog|magazine|newsletter|journal)\b/i.test(q);
+        const isPortfolioOrBlog = /\b(portfolio|resume|cv|case stud(?:y|ies)|hire me|freelancer|developer portfolio|saas|blog|magazine|newsletter|journal|substack)\b/i.test(q);
         if (!isPortfolioOrBlog && /\b(coding|code|programming|python|javascript|typescript|computer science|algorithms?|data structures?|learn)\b/i.test(q)) {
           bonus += 7;
         }
       }
-      if (def.id === 'portfolio' && /\b(portfolio|personal website|developer portfolio|resume website|cv website)\b/i.test(q)) {
+      if (def.id === 'portfolio' && /\b(portfolio|personal website|developer portfolio|resume website|cv website|case stud(?:y|ies)|hire me)\b/i.test(q)) {
         bonus += 8;
       }
-      if (def.id === 'saas' && /\b(saas|startup|landing page|developer tool|devtools|api platform)\b/i.test(q)) {
+      if (def.id === 'saas' && /\b(saas|startup|landing page|developer tool|devtools|api platform|waitlist|early access|pricing tiers)\b/i.test(q)) {
         bonus += 6;
       }
       if (def.id === 'fitness' && /\b(fitness|gym|workout|crossfit|training|bodybuilding)\b/i.test(q)) {
         bonus += 5;
       }
-      if (def.id === 'ecommerce' && /\b(e-?commerce|store|storefront|online shop|cart|checkout|marketplace|selling)\b/i.test(q)) {
+      if (def.id === 'ecommerce' && /\b(e-?commerce|store|storefront|online shop|cart|add to bag|shopping bag|checkout|marketplace|selling|boutique)\b/i.test(q)) {
         bonus += 6;
       }
       if (def.id === 'education' && /\b(online learning|learning platform|courses?|lessons?|lms)\b/i.test(q)) {
@@ -884,16 +890,50 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
   }
   domainScores.sort((a, b) => b.hits - a.hits);
 
+  const mapCategoryToDomainId = (cat: WebsiteIntentCategoryId): WebsiteDomainId => {
+    switch (cat) {
+      case 'portfolio':
+      case 'saas':
+      case 'ecommerce':
+      case 'culinary':
+      case 'healthcare':
+      case 'education':
+      case 'coding_education':
+      case 'finance':
+      case 'fitness':
+      case 'astronomy':
+      case 'automotive':
+      case 'interactive_game':
+        return cat;
+      default:
+        return 'custom_domain';
+    }
+  };
+
   const isBlogRequest =
-    /\b(blog|blogs|blogger|magazine|journal|newsletter|publication|digital publication|editorial)\b/i.test(q) &&
-    !/\b(portfolio|online store|e-?commerce|shopping cart|saas landing page)\b/i.test(q);
+    classifierResult.categoryId === 'blog' ||
+    (/\b(blog|blogs|blogger|magazine|journal|newsletter|publication|digital publication|editorial|substack|digest)\b/i.test(q) &&
+      !/\b(portfolio|online store|e-?commerce|shopping cart|saas landing page)\b/i.test(q));
 
   let primaryDomainId: WebsiteDomainId = 'custom_domain';
   const secondaryDomainIds: WebsiteDomainId[] = [];
-  if (isMathGame) {
+  if (classifierResult.overridden) {
+    primaryDomainId = mapCategoryToDomainId(classifierResult.categoryId);
+  } else if (isMathGame) {
     primaryDomainId = 'math_game';
-  } else if (isBlogRequest) {
+  } else if (classifierResult.categoryId === 'blog' || isBlogRequest) {
     primaryDomainId = 'custom_domain';
+  } else if (
+    classifierResult.categoryId === 'portfolio' ||
+    classifierResult.categoryId === 'saas' ||
+    classifierResult.categoryId === 'ecommerce'
+  ) {
+    primaryDomainId = classifierResult.categoryId;
+    for (const entry of domainScores) {
+      if (entry.id !== primaryDomainId) {
+        secondaryDomainIds.push(entry.id);
+      }
+    }
   } else if (domainScores.length > 0) {
     primaryDomainId = domainScores[0].id;
     for (let i = 1; i < domainScores.length; i++) {
@@ -927,31 +967,32 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
             .slice(0, 3)
             .map((w) => w.replace(/\b\w/g, (c) => c.toUpperCase()))
             .join(' ')
-        : 'Custom Domain Web Application');
+        : classifierResult.categoryLabel);
 
-  const siteTitle = extractDynamicSiteTitle(trimmed, domainLabel);
+  const siteTitle = extractDynamicSiteTitle(cleanPrompt, domainLabel);
 
   // Extract interactive features implied or requested
+  const isCoreBlog = classifierResult.categoryId === 'blog';
   const requestedFeatures: string[] = [];
-  if (primaryDomainId === 'interactive_game' || primaryDomainId === 'math_game' || isGameRequest) {
+  if (primaryDomainId === 'interactive_game' || primaryDomainId === 'math_game' || (isGameRequest && !classifierResult.overridden)) {
     requestedFeatures.push('playable_game_canvas', 'procedural_audio_synthesizer', 'score_and_lives_hud', 'keyboard_and_touch_controls');
   }
-  if (primaryDomainId === 'portfolio' || /\b(portfolio|developer portfolio|resume website)\b/i.test(q)) {
+  if (primaryDomainId === 'portfolio' || (!isCoreBlog && /\b(portfolio|developer portfolio|resume website)\b/i.test(q))) {
     requestedFeatures.push('portfolio_project_showcase', 'skills_matrix', 'contact_inquiry_form');
   }
-  if (primaryDomainId === 'saas' || /\b(saas|startup|landing page|developer tool|api)\b/i.test(q)) {
+  if (primaryDomainId === 'saas' || (!isCoreBlog && primaryDomainId !== 'portfolio' && /\b(saas|startup|landing page|developer tool)\b/i.test(q))) {
     requestedFeatures.push('saas_metrics_simulator', 'terminal_code_switcher', 'pricing_tier_matrix');
   }
-  if (primaryDomainId === 'fitness' || /\b(fitness|gym|workout|crossfit|training)\b/i.test(q)) {
+  if (primaryDomainId === 'fitness' || (!isCoreBlog && /\b(fitness|gym|workout|crossfit)\b/i.test(q))) {
     requestedFeatures.push('fitness_calorie_calculator', 'weekly_class_schedule', 'free_pass_reservation');
   }
-  if (primaryDomainId === 'ecommerce' || /\b(cart|checkout|buy|order|price|catalog|shop)\b/i.test(q)) {
+  if (primaryDomainId === 'ecommerce' || (!isCoreBlog && /\b(cart|checkout|add to bag|shopping bag)\b/i.test(q))) {
     requestedFeatures.push('interactive_catalog_filter', 'working_shopping_cart', 'checkout_order_confirmation');
   }
-  if (primaryDomainId === 'education' || primaryDomainId === 'astronomy' || /\b(course|lesson|learn|education|quiz|assessment|module)\b/i.test(q)) {
+  if (primaryDomainId === 'education' || primaryDomainId === 'astronomy' || (!isCoreBlog && primaryDomainId === 'custom_domain' && /\b(course|lesson|learn|education|quiz|assessment|module)\b/i.test(q))) {
     requestedFeatures.push('interactive_concept_explorer', 'assessment_quiz');
   }
-  if (primaryDomainId === 'education' || /\b(learning path|progress|curriculum|modules?|lms)\b/i.test(q)) {
+  if (primaryDomainId === 'education' || /\b(learning path|progress|curriculum|lms)\b/i.test(q)) {
     requestedFeatures.push('lesson_progress_tracker');
   }
   if (primaryDomainId === 'healthcare') {
@@ -963,7 +1004,7 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
   if (primaryDomainId === 'astronomy') {
     requestedFeatures.push('celestial_body_inspector', 'astrophysics_observational_data');
   }
-  if (primaryDomainId === 'finance' || /\b(calculator|analytics|portfolio|budget)\b/i.test(q)) {
+  if (primaryDomainId === 'finance' || (!isCoreBlog && primaryDomainId !== 'portfolio' && /\b(calculator|financial|budget)\b/i.test(q))) {
     requestedFeatures.push('interactive_financial_calculator', 'tabular_analytics_breakdown');
   }
   if (primaryDomainId === 'culinary') {
@@ -984,6 +1025,11 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
       id !== 'custom_domain' && id !== 'math_game' ? DOMAIN_DEFINITIONS[id].coreConcepts : [],
     ),
   ]);
+  if (isCoreBlog) {
+    allowedConceptSet.add('article');
+    allowedConceptSet.add('reading');
+    allowedConceptSet.add('newsletter');
+  }
 
   const secondaryKeywordsJoined = Array.from(allowedConceptSet).join(' ').toLowerCase();
   const excludedOffDomainTerms = (primaryDef?.irrelevantDriftTerms ?? [
@@ -1002,7 +1048,7 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
 
   return {
     rawPrompt: trimmed,
-    userGoal: trimmed,
+    userGoal: cleanPrompt,
     siteTitle,
     domainId: primaryDomainId,
     domainLabel,
@@ -1017,7 +1063,7 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
     expectedDomainConcepts: Array.from(allowedConceptSet).slice(0, 10),
     excludedOffDomainTerms,
     relevantNavLabels,
-    expectedOutcome: `A cohesive, domain-accurate, interactive ${domainLabel} website fulfilling: ${trimmed}`,
+    expectedOutcome: `A cohesive, domain-accurate, interactive ${domainLabel} website fulfilling: ${cleanPrompt}`,
     isClarificationNeeded: isVeryGeneric,
     clarificationQuestion: isVeryGeneric
       ? 'Could you share the subject, industry, target audience, or key features you want on this website (for example: astronomy education, e-commerce store, or healthcare clinic)?'
@@ -1902,6 +1948,7 @@ export function validateDomainConsistency(
 function renderDomainWebsiteHtml(
   intent: WebsiteIntentAnalysis,
   plan: WebsiteArchitecturePlan,
+  intentClassification?: WebsiteIntentClassification,
 ): string {
   const { visualIdentity: v, navigation } = plan;
   const title = escapeHtml(intent.siteTitle);
@@ -1909,7 +1956,7 @@ function renderDomainWebsiteHtml(
     .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
     .join('\n        ');
 
-  const explicitLayout = classifyWebsiteRequestIntent(intent.rawPrompt);
+  const explicitLayout = intentClassification ?? classifyWebsiteRequestIntent(intent.rawPrompt);
   if (explicitLayout.overridden) {
     if (explicitLayout.categoryId === 'portfolio') return buildPortfolioWebsite(title, navHtml, v, plan, intent);
     if (explicitLayout.categoryId === 'saas') return buildSaasWebsite(title, navHtml, v, plan, intent);
@@ -3102,7 +3149,7 @@ function buildEcommerceWebsite(
     }
   </style>
 </head>
-<body>
+<body data-vesper-layout="ecommerce_storefront">
   <header>
     <a href="#hero" class="brand">${title}</a>
     <nav>${navHtml}</nav>
@@ -3656,7 +3703,7 @@ export function runUniversalWebsitePipeline(input: {
     input.prompt,
     input.preferredLayoutCategory,
   );
-  const intent = analyzeWebsiteIntentAndDomain(input.prompt);
+  const intent = analyzeWebsiteIntentAndDomain(input.prompt, intentClassification);
   const initialTraceability = buildRequirementTraceabilitySpec(intent);
   const architecture = retrieveDomainKnowledgeAndArchitecture(intent);
 
@@ -3687,13 +3734,13 @@ export function runUniversalWebsitePipeline(input: {
     regenerationCount += 1;
   }
 
-  const rawGenerated = renderDomainWebsiteHtml(intent, architecture);
+  const rawGenerated = renderDomainWebsiteHtml(intent, architecture, intentClassification);
   html = formatHtmlDocument(rawGenerated) || rawGenerated;
 
   let validation = validateDomainConsistency(html, intent, initialTraceability);
   if (!validation.report.passed) {
     regenerationCount += 1;
-    const regenerated = renderDomainWebsiteHtml(intent, architecture);
+    const regenerated = renderDomainWebsiteHtml(intent, architecture, intentClassification);
     html = formatHtmlDocument(regenerated) || regenerated;
     validation = validateDomainConsistency(html, intent, initialTraceability);
   }

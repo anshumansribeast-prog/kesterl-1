@@ -84,6 +84,15 @@ export const BILINGUAL_CONCEPT_PAIRS: ReadonlyArray<readonly [string, string[]]>
   ['बुद्धिमत्ता', ['intelligence', 'ai']],
   ['मशीन', ['machine', 'ml']],
   ['लर्निंग', ['learning', 'ml']],
+  ['सूक्ष्मजीव', ['microorganism', 'microorganisms', 'microbe', 'bacteria', 'virus']],
+  ['जीवाणु', ['bacteria', 'bacterium', 'microorganism']],
+  ['विषाणु', ['virus', 'viruses', 'pathogen']],
+  ['अंग', ['organ', 'organs', 'anatomy', 'body']],
+  ['हृदय', ['heart', 'cardiovascular', 'organ']],
+  ['मस्तिष्क', ['brain', 'nervous', 'organ']],
+  ['फेफड़े', ['lungs', 'respiratory', 'organ']],
+  ['यकृत', ['liver', 'digestive', 'organ']],
+  ['गुर्दा', ['kidney', 'kidneys', 'renal', 'organ']],
 ];
 
 export function tokenizeForRetrieval(text: string): string[] {
@@ -173,13 +182,53 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function containsWholeOrStemToken(haystack: string, token: string): boolean {
-  if (!haystack.includes(token)) return false;
-  if (/[^\x00-\x7f]/.test(token)) {
-    return true;
+const IRREGULAR_STEM_PAIRS: Record<string, string[]> = {
+  bacteria: ['bacterium', 'bacterial'],
+  bacterium: ['bacteria', 'bacterial'],
+  fungi: ['fungus', 'fungal'],
+  fungus: ['fungi', 'fungal'],
+  protozoa: ['protozoan', 'protozoans'],
+  algae: ['alga', 'algal'],
+  nuclei: ['nucleus'],
+  stimuli: ['stimulus'],
+  children: ['child'],
+  teeth: ['tooth'],
+  feet: ['foot'],
+};
+
+function getTokenStemVariants(token: string): string[] {
+  const lower = token.toLowerCase();
+  const variants = new Set<string>([lower]);
+  if (IRREGULAR_STEM_PAIRS[lower]) {
+    for (const v of IRREGULAR_STEM_PAIRS[lower]) variants.add(v);
   }
-  const exactRe = new RegExp(`\\b${escapeRegExp(token)}(?:s|es|ed|ing)?\\b`, 'i');
-  return exactRe.test(haystack);
+  if (lower.length >= 5 && lower.endsWith('ies')) {
+    variants.add(`${lower.slice(0, -3)}y`);
+  } else if (lower.length >= 5 && lower.endsWith('ves')) {
+    variants.add(`${lower.slice(0, -3)}f`);
+    variants.add(`${lower.slice(0, -3)}fe`);
+  } else if (lower.length >= 5 && /(ches|shes|xes|zes|ses)$/.test(lower)) {
+    variants.add(lower.slice(0, -2));
+  } else if (lower.length >= 4 && lower.endsWith('s') && !lower.endsWith('ss') && !lower.endsWith('us') && !lower.endsWith('is')) {
+    variants.add(lower.slice(0, -1));
+  } else if (lower.length >= 6 && lower.endsWith('ing')) {
+    variants.add(lower.slice(0, -3));
+    variants.add(`${lower.slice(0, -3)}e`);
+  }
+  return Array.from(variants);
+}
+
+function containsWholeOrStemToken(haystack: string, token: string): boolean {
+  if (/[^\x00-\x7f]/.test(token)) {
+    return haystack.includes(token);
+  }
+  const variants = getTokenStemVariants(token);
+  for (const variant of variants) {
+    if (!haystack.includes(variant)) continue;
+    const exactRe = new RegExp(`\\b${escapeRegExp(variant)}(?:s|es|ed|ing|al|ic|s)?\\b`, 'i');
+    if (exactRe.test(haystack)) return true;
+  }
+  return false;
 }
 
 function scoreChunk(

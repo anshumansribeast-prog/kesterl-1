@@ -86,7 +86,7 @@ export function detectWebsiteIntent(query: string): boolean {
       q,
     );
   const hasWebTarget =
-    /(?:\b(?:website|web page|webpage|landing page|portfolio|web app|app|application|software|system|platform|tool|dashboard|tracker|cmms|erp|crm|hrms|hms|pos|wms|lms|kanban|helpdesk|ticketing|billing|invoicing|inventory|maintenance|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|online platform|web platform|marketplace|storefront|online store|online shop|shop|store|web portal|portal|blog(?!\s+post\b)|newsletter|magazine|publication|journal|saas|gallery)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम|सॉफ्टवेयर|सिस्टम|ऐप)/i.test(
+    /(?:\b(?:website|web page|webpage|landing page|portfolio|showcase|case stud(?:y|ies)|resume site|cv site|web app|app|application|software|system|platform|tool|dashboard|tracker|waitlist|pricing page|cmms|erp|crm|hrms|hms|pos|wms|lms|kanban|helpdesk|ticketing|billing|invoicing|inventory|maintenance|html|homepage|site|game|quiz|calculator|learning platform|e-?commerce platform|e-?commerce|ecommerce|online platform|web platform|marketplace|storefront|online store|online shop|boutique|shop|store|web portal|portal|blog(?!\s+post\b)|newsletter|magazine|publication|journal|digest|substack|devlog|essays|writeups|saas|gallery)\b|वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|गेम|सॉफ्टवेयर|सिस्टम|ऐप)/i.test(
       q,
     );
   return hasBuildVerb && hasWebTarget;
@@ -190,7 +190,7 @@ export function needsLiveWebEvidenceQuery(
 ): boolean {
   if (options?.voiceMode) return false;
   if (options?.shouldSearchLiveWeb) return true;
-  if (topRagScore >= 0.45) return false;
+  if (topRagScore >= 0.65) return false;
   if (detectConversationalIntent(query)) return false;
 
   const q = query.toLowerCase().trim();
@@ -206,7 +206,7 @@ export function needsLiveWebEvidenceQuery(
   // Coding / debugging / implementation prompts without time-sensitive or library-docs lookup are faster without web scraping
   if (
     detectCodingQueryIntent(query) &&
-    !/\b(explain|what is|how does|compare|difference between|consensus|protocol|spec|standard|rfc|docs|documentation|latest|version|changelog)\b/i.test(
+    !/\b(explain|what is|what are|how does|compare|difference between|consensus|protocol|spec|standard|rfc|docs|documentation|latest|version|changelog)\b/i.test(
       q,
     )
   ) {
@@ -222,18 +222,27 @@ export function needsLiveWebEvidenceQuery(
     return false;
   }
 
-  // Trigger live internet lookup whenever the prompt is a factual/informational query outside the local DB
+  // Trigger live internet lookup whenever the prompt is a factual/informational query outside strong local DB hits
   if (
-    /\b(latest|today|yesterday|news|score|weather|price|stock|release|version|changelog|who is|who was|when did|where is|history of|population of|capital of|founded|biography|election|president|prime minister|nasa|isro|rfc|documentation|docs|explain|what is|what are|how does|compare|difference between|consensus|protocol|spec|standard)\b/i.test(
+    /\b(latest|today|yesterday|news|score|weather|price|stock|release|version|changelog|who is|who was|when did|where is|why do|why does|why is|history of|population of|capital of|founded|biography|election|president|prime minister|nasa|isro|rfc|documentation|docs|explain|define|describe|overview|meaning of|what is|what are|what does|what do|what's|how does|how do|compare|difference between|consensus|protocol|spec|standard|tell me about)\b/i.test(
       q,
     )
   ) {
     return true;
   }
 
-  // Also check the internet for substantive out-of-database questions (3+ words or ending with ?)
-  const wordCount = q.split(/\s+/).filter(Boolean).length;
-  return q.includes('?') || wordCount >= 3;
+  // Also check the internet for substantive 1-2+ word factual noun lookups (excluding trivial ack words)
+  const words = q.replace(/[?!.,;:]+$/g, '').split(/\s+/).filter(Boolean);
+  if (words.length === 0) return false;
+  if (
+    words.length === 1 &&
+    /^(ok|okay|yes|no|yeah|nope|yep|sure|cool|nice|great|thanks|thank|test|testing|hmm|lol|wow|hi|hey|hello|bye)$/.test(
+      words[0],
+    )
+  ) {
+    return false;
+  }
+  return q.includes('?') || words.length >= 2 || (words[0].length >= 4 && /^[a-z\u0900-\u097f-]+$/i.test(words[0]));
 }
 
 const CONCEPT_SYNONYMS: Record<string, string[]> = {
@@ -310,12 +319,21 @@ export function scoreVerifiedFactMatch(
     const contentTokens = new Set(summaryRaw);
 
     let weightedHits = 0;
+    const stemOf = (t: string): string => {
+      if (t.length >= 5 && t.endsWith('ies')) return `${t.slice(0, -3)}y`;
+      if (t.length >= 5 && /(ches|shes|xes|zes|ses)$/.test(t)) return t.slice(0, -2);
+      if (t.length >= 4 && t.endsWith('s') && !t.endsWith('ss') && !t.endsWith('us')) return t.slice(0, -1);
+      return t;
+    };
+    const titleStems = new Set(titleRaw.map(stemOf));
+    const contentStems = new Set(summaryRaw.map(stemOf));
     for (const token of queryTokens) {
-      if (titleTokens.has(token)) {
+      const tokenStem = stemOf(token);
+      if (titleTokens.has(token) || titleStems.has(tokenStem)) {
         weightedHits += 1.5;
       } else if (tagTokens.has(token) || categoryTokens.has(token)) {
         weightedHits += 1.25;
-      } else if (contentTokens.has(token)) {
+      } else if (contentTokens.has(token) || contentStems.has(tokenStem)) {
         weightedHits += 1.0;
       } else {
         const hasPartial = Array.from(contentTokens).some(

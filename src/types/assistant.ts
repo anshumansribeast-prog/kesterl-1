@@ -129,6 +129,72 @@ export interface UsageQuotaStatus {
   windowDurationHours?: number;
 }
 
+export type TokenUsageCategoryKey =
+  | 'conversational'
+  | 'coding'
+  | 'web_search'
+  | 'knowledge_db'
+  | 'website_builder'
+  | 'media_studio'
+  | 'other';
+
+export interface TokenUsageEventRecord {
+  id: string;
+  category: TokenUsageCategoryKey;
+  modelUsed: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  createdAt: string;
+}
+
+export interface TokenUsageHourlyBucket {
+  label: string;
+  startIso: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  turns: number;
+}
+
+export interface TokenUsageCategorySummary {
+  key: TokenUsageCategoryKey;
+  label: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  turns: number;
+  sharePct: number;
+}
+
+export interface TokenUsageModelSummary {
+  modelUsed: string;
+  totalTokens: number;
+  turns: number;
+  sharePct: number;
+}
+
+export type QuotaHealthStatus = 'healthy' | 'warning' | 'critical' | 'unlimited';
+
+export interface TokenUsageBreakdown {
+  windowHours: number;
+  windowStartedAt: string;
+  totalTokens: number;
+  promptTokens: number;
+  completionTokens: number;
+  tokensLimit: number | null;
+  remainingTokens: number | null;
+  turns: number;
+  avgTokensPerTurn: number;
+  estimatedTurnsRemaining: number | null;
+  quotaPct: number;
+  status: QuotaHealthStatus;
+  hourlyBuckets: TokenUsageHourlyBucket[];
+  byCategory: TokenUsageCategorySummary[];
+  byModel: TokenUsageModelSummary[];
+  hasGranularEvents: boolean;
+}
+
 export interface ImageArtifact {
   id: string;
   prompt: string;

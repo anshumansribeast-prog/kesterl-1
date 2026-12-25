@@ -121,6 +121,7 @@ import {
   getUserPreferences,
   getUserSubscription,
   initSqliteDb,
+  listUserTokenEventsSince,
   listCategorizedMemories,
   listEvaluationBenchmarkRuns,
   listImprovementProposals,
@@ -156,6 +157,7 @@ import {
   sanitizeAndTokenizePaymentMethod,
   type NewPaymentMethodInput,
 } from './server/billingValidation.ts';
+import { buildTokenUsageBreakdown } from './src/utils/tokenAnalytics.ts';
 import {
   generateImageWithGemini,
   normalizeAspectRatio,
@@ -2133,6 +2135,29 @@ async function createApp() {
     res.json({ usage, subscription });
   });
 
+  app.get('/api/usage/tokens', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const subscription = getUserSubscription(authUser.id);
+    const usage = getDailyUsage(
+      authUser.id,
+      subscription.planId,
+      authUser.role === 'admin',
+    );
+    const windowStartIso =
+      usage.windowStartedAt || new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
+    const events = listUserTokenEventsSince(authUser.id, windowStartIso, 500);
+    const tokenBreakdown = buildTokenUsageBreakdown({
+      events,
+      windowStartedAt: usage.windowStartedAt,
+      tokensUsed: usage.tokensUsed ?? 0,
+      promptTokens: usage.promptTokens ?? 0,
+      completionTokens: usage.completionTokens ?? 0,
+      tokensLimit: usage.tokensLimit ?? null,
+      unlimited: usage.unlimited,
+    });
+    res.json({ usage, tokenBreakdown, subscription });
+  });
+
   app.post('/api/images/generate', requireAuth, async (req: AuthenticatedRequest, res) => {
     const authUser = req.authUser!;
     const { prompt, aspectRatio, quality } = req.body ?? {};
@@ -2663,6 +2688,17 @@ async function createApp() {
         subscription.planId,
         req.authUser!.role === 'admin',
       );
+      const windowStartIso =
+        usage.windowStartedAt || new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString();
+      const tokenBreakdown = buildTokenUsageBreakdown({
+        events: listUserTokenEventsSince(req.authUser!.id, windowStartIso, 500),
+        windowStartedAt: usage.windowStartedAt,
+        tokensUsed: usage.tokensUsed ?? 0,
+        promptTokens: usage.promptTokens ?? 0,
+        completionTokens: usage.completionTokens ?? 0,
+        tokensLimit: usage.tokensLimit ?? null,
+        unlimited: usage.unlimited,
+      });
       res.json({
         preferences: getUserPreferences(req.authUser!.id),
         languages: SUPPORTED_LANGUAGES,
@@ -2671,6 +2707,7 @@ async function createApp() {
         proposals: listImprovementProposals(),
         subscription,
         usage,
+        tokenBreakdown,
         stripeStatus: getPublicStripeStatus(Boolean(subscription.hasStripeSubscription)),
         plans: KESTREL_SUBSCRIPTION_PLANS,
         ledger: listSubscriptionLedger(req.authUser!.id),

@@ -25,17 +25,26 @@ export function cleanEvidenceSearchQuery(query: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
-  const stripped = unicodeClean
+  let stripped = unicodeClean
     .replace(
-      /^(?:what\s+is|what\s+are|who\s+is|define|explain|tell\s+me\s+about|how\s+does|how\s+do|write|create|show\s+me)\s+/i,
+      /^(?:can\s+you\s+(?:please\s+)?|could\s+you\s+(?:please\s+)?|please\s+|tell\s+me\s+(?:about\s+)?|give\s+me\s+(?:an?\s+)?(?:overview\s+of\s+)?|show\s+me\s+)/i,
       '',
     )
+    .replace(
+      /^(?:what(?:'s|\s+is|\s+are|\s+does|\s+do|\s+were|\s+was)|who(?:'s|\s+is|\s+are|\s+was|\s+were)|where(?:'s|\s+is|\s+are)|when\s+(?:did|was|were|is)|why\s+(?:do|does|did|is|are)|how\s+(?:do|does|did|is|are)|define|describe|explain|difference\s+between|overview\s+of|meaning\s+of)\s+/i,
+      '',
+    )
+    .replace(/^(?:the|a|an|my|our|your)\s+/i, '')
+    .replace(/\s+(?:mean|means|work|works|do|does|act|function|functions)$/i, '')
     .replace(
       /(?:क्या\s+है|क्या\s+हैं|कैसे\s+होता\s+है|कैसे\s+काम\s+करता\s+है|कैसे\s+काम\s+करते\s+हैं|के\s+बारे\s+में\s+बताओ|के\s+बारे\s+में\s+बताइए|समझाओ|बताओ|बताइए)/g,
       ' ',
     )
     .replace(/\s+/g, ' ')
     .trim();
+
+  // Strip trailing conversational fillers after initial pass (e.g. "in the human body" keeps key nouns intact)
+  stripped = stripped.replace(/^(?:the|a|an|my|our|your)\s+/i, '').trim();
 
   return (stripped.length >= 2 ? stripped : unicodeClean).slice(0, 140);
 }
@@ -242,7 +251,7 @@ interface WikiSearchItem {
 }
 
 async function fetchWikipediaSummaryNotes(input: {
-  wikiHost: 'en.wikipedia.org' | 'hi.wikipedia.org';
+  wikiHost: 'en.wikipedia.org' | 'hi.wikipedia.org' | 'simple.wikipedia.org';
   searchQuery: string;
   signal: AbortSignal;
   maxResults?: number;
@@ -300,6 +309,65 @@ async function fetchWikipediaSummaryNotes(input: {
       .filter((t): t is string => Boolean(t))
       .slice(0, input.maxResults ?? 2);
 
+    if (topTitles.length === 0) return [];
+
+    // Prefer full multi-paragraph MediaWiki plaintext extracts (richer than 1-sentence REST leads)
+    const extractRes = await fetch(
+      `https://${input.wikiHost}/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exchars=2600&redirects=1&titles=${encodeURIComponent(
+        topTitles.join('|'),
+      )}&format=json`,
+      {
+        signal: input.signal,
+        headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
+      },
+    ).catch(() => null);
+
+    if (extractRes && extractRes.ok) {
+      const extractJson = (await extractRes.json().catch(() => null)) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              title?: string;
+              extract?: string;
+              fullurl?: string;
+              missing?: string;
+            }
+          >;
+        };
+      } | null;
+      const titleRank = new Map<string, number>();
+      topTitles.forEach((t, idx) => titleRank.set(t.toLowerCase(), idx));
+      const cleanQueryLower = input.searchQuery.trim().toLowerCase();
+
+      const pages = Object.values(extractJson?.query?.pages ?? {})
+        .filter((p) => p && p.missing === undefined && p.extract && p.extract.trim().length > 60)
+        .map((p) => {
+          const pageTitle = (p.title || topTitles[0]).trim();
+          const uri =
+            p.fullurl ||
+            `https://${input.wikiHost}/wiki/${encodeURIComponent(pageTitle.replace(/ /g, '_'))}`;
+          return {
+            title: pageTitle,
+            uri,
+            extract: stripHtmlAndDecodeEntities(p.extract!).slice(0, 2400),
+          };
+        })
+        .sort((a, b) => {
+          const aExact = a.title.toLowerCase() === cleanQueryLower ? -1 : 0;
+          const bExact = b.title.toLowerCase() === cleanQueryLower ? -1 : 0;
+          if (aExact !== bExact) return aExact - bExact;
+          return (
+            (titleRank.get(a.title.toLowerCase()) ?? 99) -
+            (titleRank.get(b.title.toLowerCase()) ?? 99)
+          );
+        });
+      if (pages.length > 0) {
+        return pages.slice(0, input.maxResults ?? 2);
+      }
+    }
+
+    // Fallback to REST v1 summary endpoint if Action API extracts returned empty
     const summaries = await Promise.all(
       topTitles.map(async (title) => {
         try {
@@ -326,7 +394,7 @@ async function fetchWikipediaSummaryNotes(input: {
           return {
             title: pageTitle,
             uri,
-            extract: stripHtmlAndDecodeEntities(payload.extract).slice(0, 1600),
+            extract: stripHtmlAndDecodeEntities(payload.extract).slice(0, 1800),
           };
         } catch {
           return null;
@@ -363,7 +431,11 @@ async function fetchDuckDuckGoInstantAnswer(
       AbstractText?: string;
       AbstractURL?: string;
       AbstractSource?: string;
-      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+      RelatedTopics?: Array<{
+        Text?: string;
+        FirstURL?: string;
+        Topics?: Array<{ Text?: string; FirstURL?: string }>;
+      }>;
     } | null;
     if (!data) return null;
 
@@ -371,16 +443,25 @@ async function fetchDuckDuckGoInstantAnswer(
       return {
         title: `${data.AbstractSource || 'DuckDuckGo Reference'} — ${data.Heading || searchQuery}`,
         uri: data.AbstractURL,
-        text: stripHtmlAndDecodeEntities(data.AbstractText).slice(0, 1200),
+        text: stripHtmlAndDecodeEntities(data.AbstractText).slice(0, 1500),
       };
     }
 
-    const firstRelated = data.RelatedTopics?.find((t) => t.Text && t.FirstURL);
+    const flattenedRelated: Array<{ Text?: string; FirstURL?: string }> = [];
+    for (const item of data.RelatedTopics ?? []) {
+      if (item.Text && item.FirstURL) flattenedRelated.push(item);
+      if (Array.isArray(item.Topics)) {
+        for (const sub of item.Topics) {
+          if (sub.Text && sub.FirstURL) flattenedRelated.push(sub);
+        }
+      }
+    }
+    const firstRelated = flattenedRelated.find((t) => t.Text && t.FirstURL);
     if (firstRelated?.Text && firstRelated?.FirstURL) {
       return {
         title: data.Heading ? `DuckDuckGo — ${data.Heading}` : 'DuckDuckGo Reference',
         uri: firstRelated.FirstURL,
-        text: stripHtmlAndDecodeEntities(firstRelated.Text).slice(0, 900),
+        text: stripHtmlAndDecodeEntities(firstRelated.Text).slice(0, 1100),
       };
     }
     return null;
@@ -501,7 +582,7 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4500);
+  const timer = setTimeout(() => controller.abort(), 6200);
 
   const rawKeywords = tokenize(query).filter(
     (t) =>
@@ -539,7 +620,7 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
           ? plan.englishTechnicalQuery || ''
           : cleanQuery,
         signal: controller.signal,
-        maxResults: 2,
+        maxResults: 3,
       }),
       fetchDuckDuckGoInstantAnswer(ddgQuery, controller.signal),
       plan.isCodingQuery
@@ -553,7 +634,18 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
         : Promise.resolve([] as ParsedNewsItem[]),
     ]);
 
-    for (const s of [...hiWikiResults, ...enWikiResults]) {
+    const combinedWiki = [...hiWikiResults, ...enWikiResults];
+    if (combinedWiki.length === 0 && ddgQuery.length >= 2) {
+      const simpleWikiFallback = await fetchWikipediaSummaryNotes({
+        wikiHost: 'simple.wikipedia.org',
+        searchQuery: ddgQuery,
+        signal: controller.signal,
+        maxResults: 2,
+      });
+      combinedWiki.push(...simpleWikiFallback);
+    }
+
+    for (const s of combinedWiki) {
       addSource(`Wikipedia — ${s.title}`, s.uri);
       notes.push(`Wikipedia (${s.title}): ${s.extract}`);
     }

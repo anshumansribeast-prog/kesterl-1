@@ -141,19 +141,43 @@ function formatLiveEvidenceAnswer(
   contextText: string,
   langCode?: DetectedLanguageResult['code'],
 ): string {
-  const blocks = contextText
+  const rawBlocks = contextText
     .replace(/<[^>]+>/g, ' ')
     .split(/\n{2,}/)
-    .map((b) => b.replace(/\s+/g, ' ').trim())
-    .filter(Boolean)
-    .slice(0, 3);
-  if (blocks.length === 0) return '';
+    .map((b) =>
+      b
+        .replace(/^(?:Wikipedia|DuckDuckGo Reference|DuckDuckGo|MDN Web Docs|StackOverflow|Live News)\s*(?:\([^)]+\)|—[^:]+)?:\s*/i, '')
+        .replace(/={2,}\s*[^=]+\s*={2,}/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter((b) => b.length >= 25)
+    .slice(0, 4);
+  if (rawBlocks.length === 0) return '';
 
-  const bullets = blocks.map((block) => `- ${block.slice(0, 520)}`).join('\n');
+  const primaryBlock = rawBlocks[0];
+  const primarySentences = primaryBlock.match(/[^.!?।]+[.!?।]+/g) ?? [primaryBlock];
+  const leadSummary = primarySentences.slice(0, 3).join(' ').trim().slice(0, 650);
+  const remainderPrimary = primarySentences.slice(3, 7).join(' ').trim().slice(0, 650);
+
+  const detailPoints = [
+    ...(remainderPrimary ? [remainderPrimary] : []),
+    ...rawBlocks.slice(1).map((b) => b.slice(0, 520)),
+  ]
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const detailsSection =
+    detailPoints.length > 0
+      ? `\n\n### ${langCode === 'hi' ? 'मुख्य तथ्य और विवरण' : 'Key Details & Breakdown'}\n${detailPoints
+          .map((d) => `- ${d}`)
+          .join('\n')}`
+      : '';
+
   if (langCode === 'hi') {
-    return `**${topic}** के बारे में सत्यापित संदर्भ जानकारी यहाँ है:\n\n${bullets}\n\nअगर आपको इसका आसान हिंदी सारांश, कोड या वेबसाइट चाहिए तो बताइए।`;
+    return `**${topic}** — ${leadSummary}${detailsSection}`;
   }
-  return `Here is verified information gathered for **${topic}** from Vesper's autonomous reference pipeline:\n\n${bullets}\n\nLet me know if you want deeper technical detail, code examples, or a webpage built around this.`;
+  return `**${topic}** — ${leadSummary}${detailsSection}`;
 }
 
 export async function executeKestrelChatTurn(input: {
@@ -645,21 +669,20 @@ export async function executeKestrelChatTurn(input: {
       });
     }
 
-    // If local DB had no strong match and the query isn't a local handler/greeting, check the internet pipeline
+    // If local DB had no strong match (< 0.52) and the query isn't a specialized handler/greeting, check live web evidence
     const nativeTopScore = result.contextChunksUsed[0]?.score ?? 0;
     const isGenericOfflineReply =
       Boolean(result.usedFallback) ||
-      /not sure about that specific topic yet/i.test(result.replyText);
-    if (
+      /not sure about that specific topic yet|couldn't fetch a live answer/i.test(result.replyText);
+    const shouldQueryLiveWebOffline =
       !isSpecialLocalHandled &&
       internetLookupEnabled &&
       !result.artifact &&
-      isGenericOfflineReply &&
-      nativeTopScore < 0.45 &&
+      (isGenericOfflineReply || nativeTopScore < 0.52) &&
       needsLiveWebEvidenceQuery(trimmed, nativeTopScore, {
         shouldSearchLiveWeb: detectNewsOrTimeSensitiveIntent(trimmed),
-      })
-    ) {
+      });
+    if (shouldQueryLiveWebOffline) {
       const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
       const evidence = await fetchEvidence(trimmed).catch(() => ({
         contextText: '',
@@ -1129,6 +1152,37 @@ export async function executeKestrelChatTurn(input: {
     internetLookupEnabled && (shouldSearchLiveWeb || needsWebEvidence);
   const outerTimeoutMs = enableGoogleSearchForTurn ? 22000 : 18500;
 
+  const isAmbiguousRef =
+    /\b(meaning of this|what does this mean|what is this|explain this|about this)\b/i.test(
+      trimmed,
+    ) && trimmed.split(/\s+/).length <= 9;
+
+  // Proactively pre-fetch live web evidence whenever lookup is enabled & needed (feeds Gemini + fallback cleanly)
+  const fetchEvidenceFn = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
+  const preFetchedEvidence =
+    internetLookupEnabled && !isAmbiguousRef && (needsWebEvidence || enableGoogleSearchForTurn)
+      ? await Promise.race([
+          fetchEvidenceFn(trimmed).catch(() => ({
+            contextText: '',
+            sources: [] as GroundingSource[],
+          })),
+          new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
+            setTimeout(() => resolve({ contextText: '', sources: [] }), 4800),
+          ),
+        ])
+      : { contextText: '', sources: [] as GroundingSource[] };
+
+  const liveEvidenceInstructionBlock = preFetchedEvidence.contextText
+    ? `[LIVE INTERNET & REFERENCE EVIDENCE]\n${preFetchedEvidence.contextText}`
+    : '';
+
+  const enrichedFullSystemInstruction = [
+    fullSystemInstruction,
+    liveEvidenceInstructionBlock,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
   let streamedDeltaCount = 0;
   try {
     const generateReply = input.deps?.generateReply ?? generateChatGptStyleReply;
@@ -1141,12 +1195,13 @@ export async function executeKestrelChatTurn(input: {
 
     const geminiReply = await Promise.race([
       generateReply({
-        systemInstruction: fullSystemInstruction,
+        systemInstruction: enrichedFullSystemInstruction,
         history,
         userText: trimmed,
         attachments: input.attachments,
         enableGoogleSearch: enableGoogleSearchForTurn,
         needsWebEvidence,
+        preFetchedEvidence,
         reasoningMode: effectiveReasoningMode,
         maxContextTurns: effectiveMaxTurns,
         onDelta: onDeltaWrapper,
@@ -1161,20 +1216,22 @@ export async function executeKestrelChatTurn(input: {
     ]);
 
     const mergedSourcesMap = new Map<string, GroundingSource>();
-    for (const s of [...geminiReply.sources, ...datasetSources]) {
+    for (const s of [...geminiReply.sources, ...datasetSources, ...preFetchedEvidence.sources]) {
       if (!mergedSourcesMap.has(s.uri)) {
         mergedSourcesMap.set(s.uri, s);
       }
     }
     const mergedSources = Array.from(mergedSourcesMap.values()).slice(0, 8);
+    const hasInternetGrounding =
+      geminiReply.groundedFromGoogle || preFetchedEvidence.sources.length > 0;
 
-    const route: RouteDecision = geminiReply.groundedFromGoogle
+    const route: RouteDecision = hasInternetGrounding
       ? 'google_search'
       : contextChunksUsed.length > 0
         ? 'verified_database'
         : 'conversational';
 
-    const verificationStatus: VerificationStatus = geminiReply.groundedFromGoogle
+    const verificationStatus: VerificationStatus = hasInternetGrounding
       ? 'verified_web'
       : contextChunksUsed.length > 0
         ? 'verified_database'
@@ -1206,14 +1263,14 @@ export async function executeKestrelChatTurn(input: {
       },
       {
         label: 'Internet Lookup Pipeline',
-        detail: geminiReply.groundedFromGoogle
-          ? `Verified live from authoritative web sources (${geminiReply.sources.length} source${
-              geminiReply.sources.length === 1 ? '' : 's'
+        detail: hasInternetGrounding
+          ? `Verified live from authoritative web sources (${mergedSources.length} source${
+              mergedSources.length === 1 ? '' : 's'
             }).`
           : internetLookupEnabled
             ? 'Answered directly from local database & model reasoning.'
             : 'Internet lookup is disabled in Settings.',
-        status: geminiReply.groundedFromGoogle ? 'done' : 'skipped',
+        status: hasInternetGrounding ? 'done' : 'skipped',
       },
     ];
 
@@ -1228,7 +1285,7 @@ export async function executeKestrelChatTurn(input: {
       verificationStatus,
       providerUsed: 'gemini',
       modelUsed: geminiReply.modelUsed,
-      retrievedFromInternet: geminiReply.groundedFromGoogle,
+      retrievedFromInternet: hasInternetGrounding,
       sources: mergedSources,
       memoryNotesUsedCount: memoryNotesUsed.length,
       contextChunksUsed,
@@ -1267,14 +1324,25 @@ export async function executeKestrelChatTurn(input: {
 
     const isGenericFallback =
       Boolean(nativeResult.usedFallback) ||
-      /not sure about that specific topic yet/i.test(nativeResult.replyText);
+      /not sure about that specific topic yet|couldn't fetch a live answer/i.test(nativeResult.replyText);
 
-    if (!isGenericFallback || nativeResult.artifact || nativeResult.contextChunksUsed.length > 0) {
-      const effectiveChunks =
-        nativeResult.contextChunksUsed.length > 0
-          ? nativeResult.contextChunksUsed
-          : contextChunksUsed;
+    const effectiveChunks =
+      nativeResult.contextChunksUsed.length > 0
+        ? nativeResult.contextChunksUsed
+        : contextChunksUsed;
+    const effectiveTopScore = effectiveChunks[0]?.score ?? 0;
 
+    // Only bypass live internet lookup when we have generated code/artifact OR a genuinely strong DB match (>= 0.54)
+    const isGeneratedCodeAnswer = nativeResult.replyText.includes('```');
+    const hasStrongNativeAnswer =
+      Boolean(nativeResult.artifact) ||
+      isGeneratedCodeAnswer ||
+      (!isGenericFallback &&
+        (nativeResult.verificationStatus !== 'verified_database' ||
+          effectiveChunks.length === 0 ||
+          effectiveTopScore >= 0.54));
+
+    if (hasStrongNativeAnswer && (!isGenericFallback || nativeResult.artifact)) {
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
@@ -1317,26 +1385,28 @@ export async function executeKestrelChatTurn(input: {
       });
     }
 
-    const isAmbiguousRef =
-      /\b(meaning of this|what does this mean|what is this|explain this|about this)\b/i.test(
-        trimmed,
-      ) && trimmed.split(/\s+/).length <= 9;
-    const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
     const evidence =
       !internetLookupEnabled || isAmbiguousRef
         ? { contextText: '', sources: [] as GroundingSource[] }
-        : await fetchEvidence(trimmed).catch(() => ({
-            contextText: '',
-            sources: [] as GroundingSource[],
-          }));
+        : preFetchedEvidence.contextText
+          ? preFetchedEvidence
+          : await fetchEvidenceFn(trimmed).catch(() => ({
+              contextText: '',
+              sources: [] as GroundingSource[],
+            }));
     const synthesized = formatLiveEvidenceAnswer(
       trimmed,
       evidence.contextText,
       (nativeResult.detectedLanguage || detectedLanguage)?.code,
     );
 
-    const finalReply = synthesized || nativeResult.replyText;
     const hasWebEvidence = Boolean(synthesized && evidence.sources.length > 0);
+    // Combine authoritative database knowledge + live evidence when partial DB knowledge also matched
+    const finalReply = hasWebEvidence
+      ? !isGenericFallback && effectiveChunks.length > 0 && effectiveTopScore >= 0.35
+        ? `${synthesized}\n\n### Related Local Knowledge (${effectiveChunks[0].title})\n${effectiveChunks[0].text}`
+        : synthesized
+      : nativeResult.replyText;
 
     return finalizeTurn({
       startedAt,
@@ -1345,14 +1415,22 @@ export async function executeKestrelChatTurn(input: {
       userText: trimmed,
       history,
       replyText: finalReply,
-      route: hasWebEvidence ? 'google_search' : 'conversational',
-      verificationStatus: hasWebEvidence ? 'verified_web' : nativeResult.verificationStatus,
+      route: hasWebEvidence
+        ? 'google_search'
+        : effectiveChunks.length > 0
+          ? 'verified_database'
+          : 'conversational',
+      verificationStatus: hasWebEvidence
+        ? 'verified_web'
+        : effectiveChunks.length > 0
+          ? 'verified_database'
+          : nativeResult.verificationStatus,
       providerUsed: 'kestrel-native',
       modelUsed: hasWebEvidence ? 'kestrel-autonomous-evidence-v1' : nativeResult.modelUsed,
       retrievedFromInternet: hasWebEvidence,
-      sources: hasWebEvidence ? evidence.sources : datasetSources,
+      sources: hasWebEvidence ? [...evidence.sources, ...datasetSources].slice(0, 8) : datasetSources,
       memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
-      contextChunksUsed,
+      contextChunksUsed: effectiveChunks,
       extractedMemories: extractedMemories.map((m) => m.content),
       detectedLanguage,
       attachments: input.attachments,
@@ -1508,6 +1586,8 @@ function finalizeTurn(params: {
       promptTokens: promptTokensUsed,
       completionTokens: completionTokensUsed,
       totalTokens: totalTokensUsed,
+      route: params.route,
+      modelUsed: params.modelUsed,
     });
   } catch {
     // Never block chat delivery if usage counter write fails transiently

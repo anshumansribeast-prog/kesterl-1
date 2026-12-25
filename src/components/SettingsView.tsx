@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Check, Clock, Database, Globe, ShieldCheck, Sparkles } from 'lucide-react';
 import type {
   EvaluationMetricSummary,
@@ -9,6 +9,7 @@ import type {
   StripeBillingStatus,
   SubscriptionLedgerEntry,
   SubscriptionTierId,
+  TokenUsageBreakdown,
   UsageQuotaStatus,
   UserKestrelPreferences,
   UserSubscription,
@@ -26,6 +27,7 @@ import {
   PlansGrid,
 } from './PlansModal';
 import { DeploymentModal } from './DeploymentModal';
+import { ProTokenUsageChart } from './ProTokenUsageChart';
 
 interface SettingsViewProps {
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
@@ -63,8 +65,10 @@ export function SettingsView({
   const [languages, setLanguages] = useState<LanguageDefinition[]>([]);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
   const [localUsage, setLocalUsage] = useState<UsageQuotaStatus | null>(null);
+  const [tokenBreakdown, setTokenBreakdown] = useState<TokenUsageBreakdown | null>(null);
   const [localStripeStatus, setLocalStripeStatus] = useState<StripeBillingStatus | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const plansSectionRef = useRef<HTMLElement | null>(null);
   const [ledger, setLedger] = useState<SubscriptionLedgerEntry[]>([]);
   const [localPaymentMethods, setLocalPaymentMethods] = useState<PaymentMethodRecord[]>([]);
   const [dbInfo, setDbInfo] = useState<{
@@ -118,6 +122,7 @@ export function SettingsView({
         languages?: LanguageDefinition[];
         subscription?: UserSubscription;
         usage?: UsageQuotaStatus;
+        tokenBreakdown?: TokenUsageBreakdown;
         stripeStatus?: StripeBillingStatus;
         ledger?: SubscriptionLedgerEntry[];
         database?: { engine: string; migrationVersion: number; tables: Record<string, number> };
@@ -132,6 +137,7 @@ export function SettingsView({
       setLanguages(data.languages || []);
       if (data.subscription) setSubscription(data.subscription);
       if (data.usage) setLocalUsage(data.usage);
+      if (data.tokenBreakdown) setTokenBreakdown(data.tokenBreakdown);
       if (data.stripeStatus) setLocalStripeStatus(data.stripeStatus);
       setLedger(data.ledger || []);
       if (data.database) setDbInfo(data.database);
@@ -164,6 +170,21 @@ export function SettingsView({
   useEffect(() => {
     void loadSettings();
   }, [loadSettings]);
+
+  const handleRefreshTokenBreakdown = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/usage/tokens');
+      if (!res.ok) return;
+      const data = await safeParseJsonResponse<{
+        usage?: UsageQuotaStatus;
+        tokenBreakdown?: TokenUsageBreakdown;
+      }>(res);
+      if (data.usage) setLocalUsage(data.usage);
+      if (data.tokenBreakdown) setTokenBreakdown(data.tokenBreakdown);
+    } catch {
+      // Keep existing snapshot on transient refresh failure
+    }
+  }, [authFetch]);
 
   const activeUsage = externalUsage ?? localUsage;
 
@@ -307,7 +328,7 @@ export function SettingsView({
         )}
 
         {/* Subscription Plans & Payment Methods */}
-        <section className="space-y-4">
+        <section ref={plansSectionRef} className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
@@ -455,6 +476,17 @@ export function SettingsView({
               </div>
             </div>
           )}
+
+          <ProTokenUsageChart
+            planId={subscription?.planId ?? activeUsage?.planId ?? 'free'}
+            usage={activeUsage ?? null}
+            breakdown={tokenBreakdown}
+            isAdmin={Boolean(archSnapshot)}
+            onRefresh={handleRefreshTokenBreakdown}
+            onUpgradeClick={() => {
+              plansSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          />
         </section>
 
         {/* Multilingual, Internet Lookup & Safety Settings */}

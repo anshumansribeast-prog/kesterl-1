@@ -515,5 +515,139 @@ test('parseImageDataUrlPart validates safe raster images and forwards image atta
   assert.equal(rewound?.messages.length, 0);
 });
 
+test('chatOrchestrator answers microorganism and human organ questions thoroughly even offline and never hijacks with casual chat', async () => {
+  const { cleanEvidenceSearchQuery } = await import('./newsSync.ts');
+  assert.equal(cleanEvidenceSearchQuery('what does my organs do?'), 'organs');
+  assert.equal(cleanEvidenceSearchQuery('what is a microorganism?'), 'microorganism');
+
+  const microTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-micro-${Date.now()}`,
+    userText: 'what is microorganism',
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: HIGH_DEMAND_ERR,
+      fetchEvidence: async () => ({
+        contextText:
+          'Wikipedia (Microorganism): A microorganism, or microbe, is an organism of microscopic size, which may exist in its single-celled form or as a colony of cells.',
+        sources: [
+          {
+            title: 'Wikipedia — Microorganism',
+            uri: 'https://en.wikipedia.org/wiki/Microorganism',
+          },
+        ],
+      }),
+    },
+  });
+
+  assert.match(microTurn.assistantMessage.content, /bacteria|archaea|microscopic|microbe/i);
+  assert.doesNotMatch(microTurn.assistantMessage.content, /couldn't fetch|tell me a little more/i);
+
+  const organTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-organs-${Date.now()}`,
+    userText: 'what does human organs do in our life?',
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: HIGH_DEMAND_ERR,
+      fetchEvidence: async () => ({
+        contextText:
+          'Wikipedia (Organ (biology)): In a multicellular organism, an organ is a collection of tissues joined in a structural unit to serve a common function.',
+        sources: [
+          {
+            title: 'Wikipedia — Organ (biology)',
+            uri: 'https://en.wikipedia.org/wiki/Organ_(biology)',
+          },
+        ],
+      }),
+    },
+  });
+
+  assert.match(organTurn.assistantMessage.content, /heart|lungs|brain|kidneys|liver|tissues/i);
+  assert.doesNotMatch(organTurn.assistantMessage.content, /day going so far|chat about that/i);
+});
+
+test('chatOrchestrator proactively injects live web evidence into Gemini prompt and falls back cleanly on weak RAG matches', async () => {
+  let capturedPrompt = '';
+  const liveTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-live-inject-${Date.now()}`,
+    userText: 'what is the JADES-GS-z14-0 galaxy discovery?',
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      fetchEvidence: async () => ({
+        contextText:
+          'Wikipedia (JADES-GS-z14-0): JADES-GS-z14-0 is a high-redshift Lyman-break galaxy in Fornax observed by the James Webb Space Telescope.',
+        sources: [
+          {
+            title: 'Wikipedia — JADES-GS-z14-0',
+            uri: 'https://en.wikipedia.org/wiki/JADES-GS-z14-0',
+          },
+        ],
+      }),
+      generateReply: async (input) => {
+        capturedPrompt = input.systemInstruction;
+        return {
+          text: 'JADES-GS-z14-0 is one of the earliest and most distant galaxies ever confirmed by JWST.',
+          modelUsed: 'gemini-3.5-flash-lite',
+          groundedFromGoogle: false,
+          sources: [],
+        };
+      },
+    },
+  });
+
+  assert.match(capturedPrompt, /LIVE INTERNET & REFERENCE EVIDENCE/);
+  assert.match(capturedPrompt, /high-redshift Lyman-break galaxy/);
+  assert.equal(liveTurn.assistantMessage.verificationStatus, 'verified_web');
+  assert.equal(liveTurn.assistantMessage.sources?.[0]?.uri, 'https://en.wikipedia.org/wiki/JADES-GS-z14-0');
+
+  // Even when a weak partial fact exists (score < 0.54), live web lookup is NOT suppressed on Gemini failure
+  const weakPartialFact: VerifiedFact = {
+    id: 'fact-weak-partial',
+    topic: 'General Cellular Enzyme Overview',
+    summary: 'Cells utilize specialized biological catalysts across tissues.',
+    category: 'Biology',
+    sourceUrls: ['https://example.com/cell'],
+    sourceTitles: ['General Biology'],
+    confidence: 0.7,
+    verifiedAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  let fallbackWebFetched = false;
+  const weakRagTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-weak-rag-${Date.now()}`,
+    userText: 'Explain mitochondrial enzymes in cellular respiration',
+    extraVerifiedFacts: [weakPartialFact],
+    deps: {
+      hasGeminiKey: () => true,
+      embed: async () => undefined,
+      generateReply: HIGH_DEMAND_ERR,
+      fetchEvidence: async () => {
+        fallbackWebFetched = true;
+        return {
+          contextText:
+            'Wikipedia (Mitochondrion): Mitochondria generate most of the chemical energy via oxidative phosphorylation and electron transport enzymes.',
+          sources: [
+            {
+              title: 'Wikipedia — Mitochondrion',
+              uri: 'https://en.wikipedia.org/wiki/Mitochondrion',
+            },
+          ],
+        };
+      },
+    },
+  });
+
+  assert.equal(fallbackWebFetched, true);
+  assert.equal(weakRagTurn.assistantMessage.verificationStatus, 'verified_web');
+  assert.match(weakRagTurn.assistantMessage.content, /oxidative phosphorylation/i);
+});
+
 
 

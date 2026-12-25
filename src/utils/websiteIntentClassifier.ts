@@ -49,6 +49,51 @@ export type WebsiteLayoutTemplateId =
   | 'community_impact'
   | 'bento_service_hub';
 
+export type CoreWebsiteLayoutCategory = 'portfolio' | 'saas' | 'ecommerce' | 'blog';
+
+export interface CoreWebsiteLayoutTrackSpec {
+  categoryId: CoreWebsiteLayoutCategory;
+  shortLabel: string;
+  layoutTemplateId: WebsiteLayoutTemplateId;
+}
+
+export const CORE_WEBSITE_LAYOUT_TRACKS: readonly CoreWebsiteLayoutTrackSpec[] = [
+  {
+    categoryId: 'portfolio',
+    shortLabel: 'Portfolio',
+    layoutTemplateId: 'portfolio_showcase',
+  },
+  {
+    categoryId: 'saas',
+    shortLabel: 'SaaS Landing',
+    layoutTemplateId: 'saas_product_landing',
+  },
+  {
+    categoryId: 'ecommerce',
+    shortLabel: 'E-Commerce',
+    layoutTemplateId: 'ecommerce_storefront',
+  },
+  {
+    categoryId: 'blog',
+    shortLabel: 'Blog',
+    layoutTemplateId: 'blog_publication',
+  },
+];
+
+export function toCoreWebsiteLayoutTrack(
+  categoryId: WebsiteIntentCategoryId,
+): CoreWebsiteLayoutCategory | null {
+  if (
+    categoryId === 'portfolio' ||
+    categoryId === 'saas' ||
+    categoryId === 'ecommerce' ||
+    categoryId === 'blog'
+  ) {
+    return categoryId;
+  }
+  return null;
+}
+
 export interface WebsiteLayoutSpec {
   categoryId: WebsiteIntentCategoryId;
   categoryLabel: string;
@@ -71,6 +116,7 @@ export interface WebsiteIntentClassification {
   categoryLabel: string;
   layoutTemplateId: WebsiteLayoutTemplateId;
   layoutLabel: string;
+  coreLayoutTrack: CoreWebsiteLayoutCategory | null;
   confidence: number;
   matchedSignals: string[];
   recommendedComponents: string[];
@@ -156,13 +202,24 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'e-commerce platform',
       'online shop',
       'shopping cart',
+      'shopping bag',
+      'add to cart',
+      'add to bag',
       'product catalog',
+      'product grid',
+      'product page',
       'storefront',
       'telescope store',
       'clothing store',
       'shoe store',
       'sneaker store',
       'candle shop',
+      'gift shop',
+      'd2c brand',
+      'dtc store',
+      'price filters',
+      'free shipping',
+      'promo code',
     ],
     keywords: [
       'ecommerce',
@@ -171,11 +228,14 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'shop',
       'checkout',
       'cart',
+      'bag',
+      'wishlist',
       'marketplace',
       'boutique',
       'merch',
       'merchandise',
       'products',
+      'product',
       'sneakers',
       'apparel',
       'jewelry',
@@ -185,9 +245,22 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'retail',
       'buy',
       'sell',
+      'selling',
+      'shoppers',
       'inventory',
+      'sku',
     ],
-    priorityBoost: (q) => (/\b(cart|checkout|e-?commerce|storefront|online store)\b/i.test(q) ? 4 : 0),
+    antiPatterns: [/\b(blog|newsletter|magazine|publication|journal)\s+(?:about|for|on|covering)\b/i],
+    priorityBoost: (q) => {
+      let boost = 0;
+      if (/\b(cart|add to bag|shopping bag|checkout|e-?commerce|storefront|online store|online shop|buy now|shoppers)\b/i.test(q)) {
+        boost += 6;
+      }
+      if (/\b(selling|shop|boutique|store)\b/i.test(q) && /\b(products?|catalog|prices?|filter|bag|wishlist|shipping)\b/i.test(q)) {
+        boost += 4;
+      }
+      return boost;
+    },
   },
   {
     categoryId: 'portfolio',
@@ -210,10 +283,25 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'portfolio website',
       'portfolio site',
       'resume website',
+      'resume site',
       'cv website',
+      'cv site',
       'personal website',
       'case studies',
+      'case study',
+      'selected work',
+      'selected works',
+      'work samples',
+      'career timeline',
+      'client work',
+      'product designer',
+      'ux designer',
+      'ui/ux designer',
+      'creative director',
+      'freelance engineer',
+      'freelance designer',
       'hire me',
+      'about me',
     ],
     keywords: [
       'portfolio',
@@ -229,9 +317,20 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'engineer',
       'illustrator',
       'filmmaker',
+      'bio',
+      'skills',
     ],
-    antiPatterns: [/\bonline store\b|\be-?commerce\b|\bshopping cart\b/i],
-    priorityBoost: (q) => (/\b(portfolio|resume website|cv website)\b/i.test(q) ? 5 : 0),
+    antiPatterns: [/\bonline store\b|\be-?commerce\b|\bshopping cart\b|\badd to cart\b|\badd to bag\b|\bcheckout\b/i],
+    priorityBoost: (q) => {
+      let boost = 0;
+      if (/\b(portfolio|resume website|cv website|hire me|case stud(?:y|ies)|selected works?|work samples)\b/i.test(q)) {
+        boost += 6;
+      }
+      if (/\b(cv|resume|bio|about me|client work)\b/i.test(q) && /\b(showcase|projects|designer|developer|engineer|creative|work)\b/i.test(q)) {
+        boost += 5;
+      }
+      return boost;
+    },
   },
   {
     categoryId: 'saas',
@@ -248,18 +347,30 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
     ],
     phrases: [
       'saas landing page',
+      'saas landing',
       'saas platform',
       'saas website',
       'startup landing page',
       'product landing page',
+      'software landing page',
+      'app landing page',
       'developer tool',
       'api platform',
       'cloud platform',
       'b2b saas',
+      'b2b software',
       'pricing page',
+      'pricing tiers',
       'software product',
       'analytics platform',
       'ai platform',
+      'waitlist page',
+      'early access',
+      'free trial',
+      'book a demo',
+      'request demo',
+      'feature grid',
+      'annual billing',
     ],
     keywords: [
       'saas',
@@ -274,14 +385,25 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'api',
       'sdk',
       'subscription',
-      'pricing',
-      'tiers',
-      'metrics',
       'workflow',
       'automation',
-      'landing',
+      'waitlist',
+      'copilot',
+      'integrations',
+      'enterprise',
+      'uptime',
     ],
-    priorityBoost: (q) => (/\b(saas|b2b|startup landing|developer tool|api platform)\b/i.test(q) ? 5 : 0),
+    antiPatterns: [/\b(blog|newsletter|magazine|publication|journal|essays)\s+(?:about|for|on|covering)\b/i],
+    priorityBoost: (q) => {
+      let boost = 0;
+      if (/\b(saas|b2b\s+(?:saas|software|platform)|startup landing|developer tool|api platform|pricing tiers|waitlist|early access)\b/i.test(q)) {
+        boost += 6;
+      }
+      if (/\b(landing page|free trial|request demo|book a demo)\b/i.test(q) && /\b(saas|software|app|product|startup|api|platform|waitlist|b2b|tool)\b/i.test(q)) {
+        boost += 3;
+      }
+      return boost;
+    },
   },
   {
     categoryId: 'blog',
@@ -312,6 +434,13 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'article platform',
       'writing platform',
       'content hub',
+      'substack style',
+      'substack-style',
+      'digital digest',
+      'weekly essays',
+      'reading time',
+      'article archive',
+      'latest posts',
     ],
     keywords: [
       'blog',
@@ -336,8 +465,23 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'digest',
       'dispatches',
       'changelog',
+      'substack',
+      'writeups',
+      'devlog',
     ],
-    priorityBoost: (q) => (/\b(blog|newsletter|magazine|publication|journal)\b/i.test(q) ? 5 : 0),
+    priorityBoost: (q) => {
+      let boost = 0;
+      if (/\b(blog|newsletter|magazine|publication|journal|substack)\b/i.test(q)) {
+        boost += 6;
+      }
+      if (/\b(essays|articles|digest|dispatches|writeups|editorial|reading time|devlog)\b/i.test(q)) {
+        boost += 4;
+      }
+      if (/\b(blog|newsletter|magazine|publication|journal|essays|digest)\s+(?:about|for|on|covering)\b/i.test(q)) {
+        boost += 6;
+      }
+      return boost;
+    },
   },
   {
     categoryId: 'coding_education',
@@ -382,7 +526,7 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'cs50',
       'leetcode',
     ],
-    antiPatterns: [/\b(portfolio|resume|cv|blog|magazine|newsletter)\b/i],
+    antiPatterns: [/\b(portfolio|resume|cv|case stud(?:y|ies)|hire me|blog|magazine|newsletter|substack)\b/i],
   },
   {
     categoryId: 'culinary',
@@ -430,9 +574,13 @@ export const WEBSITE_LAYOUT_CATALOG: readonly WebsiteLayoutSpec[] = [
       'matcha',
       'food',
     ],
-    antiPatterns: [/\bfood blog\b|\brecipe blog\b/i],
+    antiPatterns: [
+      /\bfood blog\b|\brecipe blog\b|\b(blog|newsletter|magazine)\s+(?:about|for|on|covering)\b/i,
+      /\b(add to cart|add to bag|shopping cart|shopping bag|e-?commerce|online store|online shop|storefront|checkout)\b/i,
+    ],
     priorityBoost: (q) =>
-      /\b(restaurant|cafe|bakery|bistro|roastery|pizza|sushi)\b/i.test(q) && !/\bblog\b/i.test(q)
+      /\b(restaurant|cafe|bakery|bistro|roastery|pizza|sushi)\b/i.test(q) &&
+      !/\b(blog|newsletter|magazine|add to cart|add to bag|shopping cart|checkout|e-?commerce|online store)\b/i.test(q)
         ? 4
         : 0,
   },
@@ -883,6 +1031,7 @@ export function classifyWebsiteRequestIntent(
       categoryLabel: preset.categoryLabel,
       layoutTemplateId: preset.layoutTemplateId,
       layoutLabel: preset.layoutLabel,
+      coreLayoutTrack: toCoreWebsiteLayoutTrack(preset.categoryId),
       confidence: 1,
       matchedSignals: ['user-selected override'],
       recommendedComponents: [...preset.recommendedComponents],
@@ -893,27 +1042,26 @@ export function classifyWebsiteRequestIntent(
   }
 
   const trimmed = prompt.trim();
-  if (!overrideCategory) {
-    const directive = trimmed.match(/\[Preferred layout:\s*([a-z_ -]+)\]/i);
-    if (directive?.[1]) {
-      const normalized = directive[1].trim().toLowerCase().replace(/[\s-]+/g, '_');
-      const matchSpec = WEBSITE_LAYOUT_CATALOG.find(
-        (item) => item.categoryId === normalized || item.layoutTemplateId === normalized,
-      );
-      if (matchSpec) {
-        return {
-          categoryId: matchSpec.categoryId,
-          categoryLabel: matchSpec.categoryLabel,
-          layoutTemplateId: matchSpec.layoutTemplateId,
-          layoutLabel: matchSpec.layoutLabel,
-          confidence: 1,
-          matchedSignals: ['user-selected override'],
-          recommendedComponents: [...matchSpec.recommendedComponents],
-          secondaryCategories: [],
-          reason: `Layout pinned to ${matchSpec.layoutLabel} (${matchSpec.categoryLabel}).`,
-          overridden: true,
-        };
-      }
+  const directive = trimmed.match(/\[Preferred layout:\s*([a-z_ -]+)\]/i);
+  if (directive?.[1]) {
+    const normalized = directive[1].trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const matchSpec = WEBSITE_LAYOUT_CATALOG.find(
+      (item) => item.categoryId === normalized || item.layoutTemplateId === normalized,
+    );
+    if (matchSpec) {
+      return {
+        categoryId: matchSpec.categoryId,
+        categoryLabel: matchSpec.categoryLabel,
+        layoutTemplateId: matchSpec.layoutTemplateId,
+        layoutLabel: matchSpec.layoutLabel,
+        coreLayoutTrack: toCoreWebsiteLayoutTrack(matchSpec.categoryId),
+        confidence: 1,
+        matchedSignals: ['user-selected override'],
+        recommendedComponents: [...matchSpec.recommendedComponents],
+        secondaryCategories: [],
+        reason: `Layout pinned to ${matchSpec.layoutLabel} (${matchSpec.categoryLabel}).`,
+        overridden: true,
+      };
     }
   }
   const lower = trimmed.toLowerCase();
@@ -925,6 +1073,7 @@ export function classifyWebsiteRequestIntent(
       categoryLabel: fallback.categoryLabel,
       layoutTemplateId: fallback.layoutTemplateId,
       layoutLabel: fallback.layoutLabel,
+      coreLayoutTrack: null,
       confidence: 0.55,
       matchedSignals: [],
       recommendedComponents: [...fallback.recommendedComponents],
@@ -967,7 +1116,7 @@ export function classifyWebsiteRequestIntent(
     if (spec.antiPatterns && score > 0) {
       for (const anti of spec.antiPatterns) {
         if (anti.test(lower)) {
-          score -= 4;
+          score -= 5;
         }
       }
     }
@@ -986,6 +1135,7 @@ export function classifyWebsiteRequestIntent(
       categoryLabel: fallback.categoryLabel,
       layoutTemplateId: fallback.layoutTemplateId,
       layoutLabel: fallback.layoutLabel,
+      coreLayoutTrack: null,
       confidence: 0.62,
       matchedSignals: [],
       recommendedComponents: [...fallback.recommendedComponents],
@@ -1022,6 +1172,7 @@ export function classifyWebsiteRequestIntent(
     categoryLabel: winner.spec.categoryLabel,
     layoutTemplateId: winner.spec.layoutTemplateId,
     layoutLabel: winner.spec.layoutLabel,
+    coreLayoutTrack: toCoreWebsiteLayoutTrack(winner.spec.categoryId),
     confidence,
     matchedSignals: winner.matchedSignals,
     recommendedComponents: [...winner.spec.recommendedComponents],

@@ -216,6 +216,9 @@ async function streamWithModelFallback(
     const onExternalAbort = () => controller.abort();
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
+    const attemptTimeoutMs =
+      i === 0 && schedule.length > 1 ? Math.min(timeoutMs, 6500) : timeoutMs;
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     let emitted = false;
     let fullText = '';
@@ -235,21 +238,27 @@ async function streamWithModelFallback(
         },
       };
 
-      timer = setTimeout(() => {
-        controller.abort();
-      }, timeoutMs);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Model ${step.model} timed out after ${attemptTimeoutMs}ms`));
+        }, attemptTimeoutMs);
+      });
 
       let promptTokens = 0;
       let completionTokens = 0;
       let totalTokens = 0;
 
-      const stream = await ai.models.generateContentStream(params);
+      const stream = await Promise.race([
+        ai.models.generateContentStream(params),
+        timeoutPromise,
+      ]);
       for await (const chunk of stream) {
         if (controller.signal.aborted) {
           throw new Error(
             externalSignal?.aborted
               ? 'Request cancelled by user.'
-              : `Model ${step.model} timed out after ${timeoutMs}ms`,
+              : `Model ${step.model} timed out after ${attemptTimeoutMs}ms`,
           );
         }
         const chunkText = typeof chunk.text === 'string' ? chunk.text : '';
@@ -399,6 +408,7 @@ export async function generateChatGptStyleReply(input: {
   attachments?: MultimodalAttachment[];
   enableGoogleSearch?: boolean;
   needsWebEvidence?: boolean;
+  preFetchedEvidence?: { contextText: string; sources: GroundingSource[] };
   voiceMode?: boolean;
   reasoningMode?: ReasoningEffort;
   maxContextTurns?: number;
@@ -476,8 +486,24 @@ export async function generateChatGptStyleReply(input: {
   const enableSearch = input.enableGoogleSearch === true;
   const detectedUrls = extractUrlsFromText(input.userText);
   const shouldFetchExternalEvidence = enableSearch || input.needsWebEvidence === true;
-  const searchTimeoutMs = input.voiceMode ? 4500 : requestedMode === 'deep' ? 13000 : 8500;
-  const directTimeoutMs = input.voiceMode ? 4000 : requestedMode === 'deep' ? 13000 : 8000;
+  const searchTimeoutMs = input.voiceMode ? 4500 : requestedMode === 'deep' ? 11000 : 8000;
+  const directTimeoutMs = input.voiceMode ? 4000 : requestedMode === 'deep' ? 11000 : 7500;
+
+  // Kick off live web evidence concurrently when needed (unless orchestrator already passed fresh evidence)
+  const evidencePromise: Promise<{ contextText: string; sources: GroundingSource[] }> =
+    input.preFetchedEvidence && input.preFetchedEvidence.contextText
+      ? Promise.resolve(input.preFetchedEvidence)
+      : shouldFetchExternalEvidence
+        ? Promise.race([
+            fetchWikipediaAndGoogleEvidence(input.userText).catch(() => ({
+              contextText: '',
+              sources: [] as GroundingSource[],
+            })),
+            new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
+              setTimeout(() => resolve({ contextText: '', sources: [] }), 5500),
+            ),
+          ])
+        : Promise.resolve({ contextText: '', sources: [] });
 
   if (
     (enableSearch || detectedUrls.length > 0) &&
@@ -487,6 +513,13 @@ export async function generateChatGptStyleReply(input: {
     if (enableSearch) activeTools.push({ googleSearch: {} });
     if (detectedUrls.length > 0) activeTools.push({ urlContext: {} });
 
+    const preWarmEvidence = input.preFetchedEvidence?.contextText
+      ? input.preFetchedEvidence
+      : { contextText: '', sources: [] as GroundingSource[] };
+    const searchSystemInstruction = preWarmEvidence.contextText
+      ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${preWarmEvidence.contextText}`
+      : baseSystemInstruction;
+
     let toolEmitted = false;
     try {
       const streamed = await streamWithModelFallback(
@@ -494,7 +527,7 @@ export async function generateChatGptStyleReply(input: {
           model,
           contents,
           config: {
-            systemInstruction: baseSystemInstruction,
+            systemInstruction: searchSystemInstruction,
             tools: activeTools,
             thinkingConfig: { thinkingLevel: targetThinkingLevel },
           },
@@ -510,12 +543,25 @@ export async function generateChatGptStyleReply(input: {
         input.abortSignal,
       );
       const rawText = streamed.text.trim();
-      if (rawText && (!enableSearch || streamed.sources.length > 0 || toolEmitted)) {
+      const concurrentEvidence = await Promise.race([
+        evidencePromise,
+        new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
+          setTimeout(() => resolve({ contextText: '', sources: [] }), 300),
+        ),
+      ]);
+      const combinedSources =
+        streamed.sources.length > 0
+          ? streamed.sources
+          : concurrentEvidence.sources.length > 0
+            ? concurrentEvidence.sources
+            : preWarmEvidence.sources;
+
+      if (rawText && (!enableSearch || combinedSources.length > 0 || toolEmitted)) {
         return {
           text: formatMarkdownCodeBlocks(rawText),
-          sources: streamed.sources,
+          sources: combinedSources,
           modelUsed: streamed.modelUsed,
-          groundedFromGoogle: streamed.sources.length > 0,
+          groundedFromGoogle: combinedSources.length > 0,
           ...(streamed.usage ? { usage: streamed.usage } : {}),
         };
       }
@@ -531,21 +577,11 @@ export async function generateChatGptStyleReply(input: {
     }
   }
 
-  // Pull fast multi-source live internet evidence whenever live search is needed OR local RAG lacks coverage
-  const evidence = shouldFetchExternalEvidence
-    ? await Promise.race([
-        fetchWikipediaAndGoogleEvidence(input.userText).catch(() => ({
-          contextText: '',
-          sources: [] as GroundingSource[],
-        })),
-        new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
-          setTimeout(() => resolve({ contextText: '', sources: [] }), 3500),
-        ),
-      ])
-    : { contextText: '', sources: [] };
+  // Ensure live internet evidence is resolved and injected whenever live search is needed OR local RAG lacks coverage
+  const evidence = await evidencePromise;
 
   const enrichedSystemInstruction = evidence.contextText
-    ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${evidence.contextText}\n\nSynthesize verified facts from the evidence above and your own expertise into a clear, accurate, comprehensive response matching the user's language.`
+    ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${evidence.contextText}\n\nSynthesize verified facts from the evidence above and your own expertise into a razor-sharp, authoritative, comprehensive response matching the user's language.`
     : baseSystemInstruction;
 
   const streamed = await streamWithModelFallback(

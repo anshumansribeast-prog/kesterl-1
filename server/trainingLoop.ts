@@ -329,28 +329,32 @@ function clearScheduledTimer(): void {
 
 export function ensureBaselineVerifiedSeeds(): number {
   const existing = listAllVerifiedFacts();
-  const state = getTrainingState();
-  if (existing.length > 0 || state.cyclesCompleted > 0) {
-    return 0;
-  }
+  const existingById = new Map(existing.map((f) => [f.id, f]));
+  const allFoundations = [...BASELINE_VERIFIED_SEEDS, ...toVerifiedFactsFromMaxPack()];
+
   let seeded = 0;
-  for (const seed of BASELINE_VERIFIED_SEEDS) {
-    upsertVerifiedFact({ ...seed });
-    seeded += 1;
+  for (const seed of allFoundations) {
+    const prev = existingById.get(seed.id);
+    if (!prev || prev.summary.trim().length < seed.summary.trim().length) {
+      upsertVerifiedFact({
+        ...seed,
+        ...(prev?.embedding ? { embedding: prev.embedding } : {}),
+      });
+      seeded += 1;
+    }
   }
-  for (const maxSeed of toVerifiedFactsFromMaxPack()) {
-    upsertVerifiedFact({ ...maxSeed });
-    seeded += 1;
+
+  if (seeded > 0) {
+    appendTrainingLog({
+      id: `tlog-${crypto.randomUUID().slice(0, 8)}`,
+      timestamp: new Date().toISOString(),
+      topic: 'Max-Knowledge Reference Foundations',
+      category: 'System',
+      status: 'info',
+      sourceCount: seeded,
+      detail: `Synced ${seeded} authoritative multi-domain reference record(s) across AI, engineering, microbiology, anatomy, science, economics, and civics.`,
+    });
   }
-  appendTrainingLog({
-    id: `tlog-${crypto.randomUUID().slice(0, 8)}`,
-    timestamp: new Date().toISOString(),
-    topic: 'Max-Knowledge Reference Foundations',
-    category: 'System',
-    status: 'info',
-    sourceCount: seeded,
-    detail: `Initialized ${seeded} authoritative multi-domain reference records across AI, engineering, science, math, and civics.`,
-  });
   return seeded;
 }
 

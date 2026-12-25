@@ -48,6 +48,8 @@ import {
   isWindowExpired,
   USAGE_WINDOW_HOURS,
 } from '../src/utils/usageWindow.ts';
+import { mapRouteToTokenCategory } from '../src/utils/tokenAnalytics.ts';
+import type { TokenUsageCategoryKey, TokenUsageEventRecord } from '../src/types/assistant.ts';
 
 let dbInstance: DatabaseSync | null = null;
 let currentDbPath: string | null = null;
@@ -408,6 +410,23 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       ALTER TABLE usage_window_counters ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE usage_window_counters ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE usage_window_counters ADD COLUMN completion_tokens INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 8,
+    name: 'user_token_usage_events',
+    sql: `
+      CREATE TABLE IF NOT EXISTS user_token_events (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        category TEXT NOT NULL,
+        model_used TEXT NOT NULL,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_token_events_user_created ON user_token_events(user_id, created_at DESC);
     `,
   },
 ];
@@ -884,7 +903,14 @@ export function getDailyUsage(
 
 export function recordTokenUsage(
   userId: string,
-  input: { promptTokens?: number; completionTokens?: number; totalTokens?: number },
+  input: {
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    route?: string;
+    modelUsed?: string;
+    category?: TokenUsageCategoryKey;
+  },
 ): void {
   const db = getDb();
   const nowMs = Date.now();
@@ -896,6 +922,10 @@ export function recordTokenUsage(
     Math.round(input.totalTokens ?? 0),
   );
   if (totalDelta <= 0) return;
+
+  const category: TokenUsageCategoryKey =
+    input.category ?? mapRouteToTokenCategory(input.route);
+  const modelUsed = (input.modelUsed || 'vesper-engine').trim().slice(0, 64);
 
   db.exec('BEGIN TRANSACTION;');
   try {
@@ -937,11 +967,55 @@ export function recordTokenUsage(
          WHERE user_id = ?`,
       ).run(totalDelta, promptDelta, completionDelta, nowIso, userId);
     }
+
+    db.prepare(
+      `INSERT INTO user_token_events (id, user_id, category, model_used, prompt_tokens, completion_tokens, total_tokens, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      `tok-${crypto.randomUUID().slice(0, 12)}`,
+      userId,
+      category,
+      modelUsed,
+      promptDelta,
+      completionDelta,
+      totalDelta,
+      nowIso,
+    );
+
     db.exec('COMMIT;');
   } catch (err) {
     db.exec('ROLLBACK;');
     throw err;
   }
+}
+
+export function listUserTokenEventsSince(
+  userId: string,
+  sinceIso: string,
+  limit = 500,
+): TokenUsageEventRecord[] {
+  const safeLimit = Math.max(1, Math.min(1000, Math.round(limit)));
+  const rows = getDb()
+    .prepare(
+      `SELECT id, category, model_used, prompt_tokens, completion_tokens, total_tokens, created_at
+       FROM user_token_events
+       WHERE user_id = ? AND created_at >= ?
+       ORDER BY created_at DESC
+       LIMIT ?`,
+    )
+    .all(userId, sinceIso, safeLimit) as Record<string, unknown>[];
+
+  return rows.map((r) => ({
+    id: String(r.id),
+    category: mapRouteToTokenCategory(String(r.category || 'conversational')) === 'other'
+      ? ((String(r.category || 'other') as TokenUsageCategoryKey) || 'other')
+      : (String(r.category) as TokenUsageCategoryKey),
+    modelUsed: String(r.model_used || 'vesper-engine'),
+    promptTokens: Number(r.prompt_tokens ?? 0),
+    completionTokens: Number(r.completion_tokens ?? 0),
+    totalTokens: Number(r.total_tokens ?? 0),
+    createdAt: String(r.created_at),
+  }));
 }
 
 export function consumeDailyQuota(

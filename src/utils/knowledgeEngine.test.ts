@@ -109,5 +109,28 @@ describe('knowledgeEngine', () => {
       needsLiveWebEvidenceQuery('Latest TypeScript 5.8 news today', 0.9, { shouldSearchLiveWeb: true }),
       true,
     );
+    assert.equal(needsLiveWebEvidenceQuery('microorganism', 0.1), true);
+    assert.equal(needsLiveWebEvidenceQuery('define osmosis', 0.1), true);
+    assert.equal(needsLiveWebEvidenceQuery('what does my organs do', 0.48), true);
+    assert.equal(needsLiveWebEvidenceQuery('what is microorganism', 0.1), true);
+  });
+
+  it('matches plural queries against singular scientific verified facts via stemming', () => {
+    const bioFacts: VerifiedFact[] = [
+      {
+        id: 'fact-organ',
+        topic: 'Human Organ Systems & Anatomy',
+        summary: 'An organ is a collection of tissues performing vital physiological work such as pumping blood (heart) or filtering waste (kidneys).',
+        category: 'Biology',
+        sourceUrls: ['https://en.wikipedia.org/wiki/Organ_(biology)'],
+        sourceTitles: ['Wikipedia — Organ'],
+        confidence: 0.99,
+        verifiedAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+    const matches = findMatchingVerifiedFacts('what do human organs do', bioFacts, undefined, 0.3);
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].fact.id, 'fact-organ');
   });
 });

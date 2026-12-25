@@ -80,6 +80,7 @@ import {
   isWindowExpired,
   USAGE_WINDOW_HOURS,
 } from '../utils/usageWindow.ts';
+import { buildTokenUsageBreakdown } from '../utils/tokenAnalytics.ts';
 import {
   buildOfflineAuditReport,
   createDefaultProjectProfiles,
@@ -3057,8 +3058,44 @@ export async function handleOfflineApiRequest(
     });
   }
 
+  if (method === 'GET' && pathname === '/api/usage/tokens') {
+    const sub = getOfflineSubscription(store, authUser.id);
+    const usage = getOfflineDailyUsage(
+      store,
+      authUser.id,
+      sub.planId,
+      authUser.role === 'admin',
+    );
+    const tokenBreakdown = buildTokenUsageBreakdown({
+      events: [],
+      windowStartedAt: usage.windowStartedAt,
+      tokensUsed: usage.tokensUsed ?? 0,
+      promptTokens: usage.promptTokens ?? 0,
+      completionTokens: usage.completionTokens ?? 0,
+      tokensLimit: usage.tokensLimit ?? null,
+      unlimited: usage.unlimited,
+    });
+    return jsonResponse({ usage, tokenBreakdown, subscription: sub });
+  }
+
   // --- Settings & Self-Evaluation ---
   if (method === 'GET' && pathname === '/api/settings/kestrel') {
+    const sub = getOfflineSubscription(store, authUser.id);
+    const usage = getOfflineDailyUsage(
+      store,
+      authUser.id,
+      sub.planId,
+      authUser.role === 'admin',
+    );
+    const tokenBreakdown = buildTokenUsageBreakdown({
+      events: [],
+      windowStartedAt: usage.windowStartedAt,
+      tokensUsed: usage.tokensUsed ?? 0,
+      promptTokens: usage.promptTokens ?? 0,
+      completionTokens: usage.completionTokens ?? 0,
+      tokensLimit: usage.tokensLimit ?? null,
+      unlimited: usage.unlimited,
+    });
     return jsonResponse({
       preferences: getOfflinePreferences(store, authUser.id),
       languages: SUPPORTED_LANGUAGES,
@@ -3076,13 +3113,9 @@ export async function handleOfflineApiRequest(
       },
       evaluation: computeOfflineEvaluationSummary(store),
       proposals: store.improvementProposals,
-      subscription: getOfflineSubscription(store, authUser.id),
-      usage: getOfflineDailyUsage(
-        store,
-        authUser.id,
-        getOfflineSubscription(store, authUser.id).planId,
-        authUser.role === 'admin',
-      ),
+      subscription: sub,
+      usage,
+      tokenBreakdown,
       plans: KESTREL_SUBSCRIPTION_PLANS,
       ledger: store.subscriptionLedger.filter((l) => l.userId === authUser.id),
     });

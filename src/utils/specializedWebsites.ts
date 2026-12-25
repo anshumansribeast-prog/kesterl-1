@@ -373,7 +373,7 @@ export function buildPortfolioWebsite(
     }
   </style>
 </head>
-<body>
+<body data-vesper-layout="portfolio_showcase">
   <header>
     <a href="#hero" class="brand">
       <div class="status-dot"></div>
@@ -807,7 +807,7 @@ export function buildSaasWebsite(
     }
   </style>
 </head>
-<body>
+<body data-vesper-layout="saas_product_landing">
   <header>
     <a href="#hero" class="brand">⚡ ${safeTitle}</a>
     <nav>${navHtml}</nav>

@@ -42,6 +42,7 @@ import {
   getUserSubscription,
 } from './sqliteDb.ts';
 import { createDefaultProjectProfiles } from './websiteAuditor.ts';
+import { toVerifiedFactsFromMaxPack } from './maxKnowledgePack.ts';
 
 export interface UserRecord {
   id: string;
@@ -216,9 +217,22 @@ function ensureLoaded(): PersistedStore {
             Array.isArray(parsed.projectProfiles) && parsed.projectProfiles.length > 0
               ? [...parsed.projectProfiles]
               : createDefaultProjectProfiles(ADMIN_USER_ID),
-          verifiedFacts: Array.isArray(parsed.verifiedFacts)
-            ? parsed.verifiedFacts
-            : [],
+          verifiedFacts: (() => {
+            const loadedFacts: VerifiedFact[] = Array.isArray(parsed.verifiedFacts)
+              ? parsed.verifiedFacts
+              : [];
+            const byId = new Map(loadedFacts.map((f) => [f.id, f]));
+            for (const foundation of toVerifiedFactsFromMaxPack()) {
+              const prev = byId.get(foundation.id);
+              if (!prev || prev.summary.trim().length < foundation.summary.trim().length) {
+                byId.set(foundation.id, {
+                  ...foundation,
+                  ...(prev?.embedding ? { embedding: prev.embedding } : {}),
+                });
+              }
+            }
+            return Array.from(byId.values());
+          })(),
           trainingState:
             parsed.trainingState && typeof parsed.trainingState === 'object'
               ? {

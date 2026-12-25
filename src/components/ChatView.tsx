@@ -47,9 +47,11 @@ import { safeParseJsonResponse } from '../utils/kestrelApi';
 import { WEBSITE_TEMPLATES } from '../utils/websiteTemplates';
 import {
   classifyWebsiteRequestIntent,
+  CORE_WEBSITE_LAYOUT_TRACKS,
   WEBSITE_LAYOUT_CATALOG,
   type WebsiteIntentCategoryId,
 } from '../utils/websiteIntentClassifier';
+import { detectWebsiteIntent } from '../utils/knowledgeEngine';
 import { VesperMark } from './Sidebar';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
 
@@ -628,9 +630,7 @@ export function ChatView({
           : 'auto');
 
     const isWebsitePromptDraft =
-      routeToUse === 'website_builder' ||
-      (/\b(build|create|make|design|generate|develop)\b/i.test(text) &&
-        /\b(website|site|webpage|landing page|portfolio|store|shop|blog|magazine)\b/i.test(text));
+      routeToUse === 'website_builder' || detectWebsiteIntent(text);
     const finalPrompt =
       isWebsitePromptDraft && layoutOverride !== 'auto' && !textOverride
         ? `${text}\n\n[Preferred layout: ${layoutOverride.replace(/_/g, ' ')}]`
@@ -649,11 +649,7 @@ export function ChatView({
 
   const showLiveClassifier =
     (forceRoute === 'website_builder' && (draft.trim().length > 0 || layoutOverride !== 'auto')) ||
-    (draft.trim().length >= 8 &&
-      /\b(build|create|make|design|generate|develop)\b/i.test(draft) &&
-      /\b(website|web site|site|webpage|landing page|portfolio|store|online shop|blog(?!\s+post\b)|magazine|newsletter|publication|restaurant|cafe|clinic|gallery)\b/i.test(
-        draft,
-      ));
+    (draft.trim().length >= 8 && detectWebsiteIntent(draft));
 
   const liveSiteIntent = useMemo(() => {
     if (!showLiveClassifier) return null;
@@ -1348,29 +1344,62 @@ export function ChatView({
                 data-testid="website-intent-classifier-bar"
                 className="mb-2 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3 py-2 text-xs dark:border-[#3A3832] dark:bg-[#23221E]"
               >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 truncate">
-                      <Layout className="h-3.5 w-3.5 shrink-0 text-[#D97757]" />
-                      <span className="shrink-0 font-semibold text-[#D97757]">
-                        {liveSiteIntent.overridden ? 'Pinned:' : 'Auto-Detected:'}
-                      </span>
-                      <span className="font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
-                        {liveSiteIntent.categoryLabel}
-                      </span>
-                      <span className="truncate text-[#6E6B63] dark:text-[#A39F95]">
-                        · {liveSiteIntent.layoutLabel}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
-                        ({Math.round(liveSiteIntent.confidence * 100)}%)
-                      </span>
-                    </div>
-                    <p
-                      className="mt-0.5 truncate text-[11px] text-[#6E6B63] dark:text-[#A39F95]"
-                      title={liveSiteIntent.recommendedComponents.join(' · ')}
-                    >
-                      Components: {liveSiteIntent.recommendedComponents.slice(0, 3).join(' · ')}
-                    </p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Layout className="h-3.5 w-3.5 shrink-0 text-[#D97757]" />
+                    <span className="shrink-0 font-semibold text-[#D97757]">
+                      {liveSiteIntent.overridden ? 'Pinned:' : 'Auto-Detected:'}
+                    </span>
+                    <span className="truncate font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                      {liveSiteIntent.categoryLabel}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                      ({Math.round(liveSiteIntent.confidence * 100)}%)
+                    </span>
+                    <span className="hidden xl:inline truncate text-[#6E6B63] dark:text-[#A39F95]">
+                      · {liveSiteIntent.layoutLabel}
+                    </span>
+                  </div>
+                  <p
+                    className="mt-0.5 truncate text-[11px] text-[#6E6B63] dark:text-[#A39F95]"
+                    title={liveSiteIntent.recommendedComponents.join(' · ')}
+                  >
+                    {liveSiteIntent.matchedSignals.length > 0 && !liveSiteIntent.overridden
+                      ? `Signals: ${liveSiteIntent.matchedSignals.slice(0, 3).join(', ')} · `
+                      : ''}
+                    Components: {liveSiteIntent.recommendedComponents.slice(0, 3).join(' · ')}
+                  </p>
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E3DA]/80 pt-1.5 dark:border-[#3A3832]/80">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-[#6E6B63] dark:text-[#A39F95]">
+                      Core layouts:
+                    </span>
+                    {CORE_WEBSITE_LAYOUT_TRACKS.map((track) => {
+                      const isSelected = liveSiteIntent.categoryId === track.categoryId;
+                      const isPinned = layoutOverride === track.categoryId;
+                      return (
+                        <button
+                          key={track.categoryId}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            setLayoutOverride((prev) =>
+                              prev === track.categoryId ? 'auto' : track.categoryId,
+                            )
+                          }
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            isSelected
+                              ? isPinned
+                                ? 'border-[#D97757] bg-[#D97757] text-white'
+                                : 'border-[#D97757] bg-[#D97757]/12 text-[#B85A3A] dark:text-[#F09A7E]'
+                              : 'border-[#E6E3DA] bg-[#FFFFFF] text-[#5C5952] hover:border-[#D97757]/60 hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                          }`}
+                        >
+                          {track.shortLabel}
+                        </button>
+                      );
+                    })}
                   </div>
                   <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
                     <span className="hidden sm:inline">Layout:</span>
@@ -1380,7 +1409,7 @@ export function ChatView({
                       onChange={(e) =>
                         setLayoutOverride(e.target.value as 'auto' | WebsiteIntentCategoryId)
                       }
-                      className="rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2 py-1 text-[11px] font-medium text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                      className="max-w-[190px] rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2 py-1 text-[11px] font-medium text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
                     >
                       <option value="auto">Auto-detect</option>
                       {WEBSITE_LAYOUT_CATALOG.map((spec) => (
