@@ -1,0 +1,334 @@
+/**
+ * Vesper Core — Modular Reasoning Engine (Phase 2A)
+ *
+ * Provides structured problem decomposition, task classification, deterministic
+ * math verification, comparative analysis scaffolding, uncertainty detection,
+ * and explicit separation between verified evidence and unverified assumptions.
+ */
+
+import { safeEvaluateMathExpression } from '../knowledgeIngestion.ts';
+import type { VesperCoreModule } from './contracts.ts';
+
+export type ReasoningTaskKind =
+  | 'mathematical'
+  | 'logical'
+  | 'comparative'
+  | 'planning'
+  | 'coding'
+  | 'factual'
+  | 'contextual'
+  | 'conversational';
+
+export type EpistemicConfidence = 'verified' | 'supported' | 'assumed' | 'uncertain';
+
+export interface EpistemicClaim {
+  statement: string;
+  status: EpistemicConfidence;
+  source?: string;
+}
+
+export interface ReasoningStep {
+  index: number;
+  kind: 'decompose' | 'verify' | 'analyze' | 'synthesize' | 'uncertainty_check';
+  title: string;
+  detail: string;
+}
+
+export interface ReasoningPlan {
+  taskKind: ReasoningTaskKind;
+  complexity: 'low' | 'medium' | 'high';
+  steps: ReasoningStep[];
+  subQuestions: string[];
+  comparisonDimensions: string[];
+  verifiedMathResult?: { expression: string; value: number };
+  uncertaintyFlags: string[];
+  claims: EpistemicClaim[];
+  directiveBlock: string;
+}
+
+export interface ReasoningEvidenceSummary {
+  verifiedFactsCount: number;
+  knowledgeChunksCount: number;
+  webSourcesCount: number;
+  memoryNotesCount: number;
+  topRetrievalScore?: number;
+}
+
+export function classifyReasoningTask(query: string): ReasoningTaskKind {
+  const q = query.trim();
+  if (!q) return 'conversational';
+
+  if (
+    /^\s*(?:calculate|compute|solve|what\s+is)?\s*[-+]?[\d(][\d\s+\-*/%^().,]*[\d)]\s*\??\s*$/i.test(q) ||
+    /\b(derive|equation|probability|integral|derivative|percentage|compound interest|sum of)\b/i.test(q)
+  ) {
+    return 'mathematical';
+  }
+  if (
+    /\b(compare|versus|vs\.?|difference between|pros and cons|trade-?offs?|which is better)\b/i.test(q)
+  ) {
+    return 'comparative';
+  }
+  if (
+    /\b(plan|roadmap|step[- ]by[- ]step|strategy|architecture|how should i build|milestone|schedule)\b/i.test(q)
+  ) {
+    return 'planning';
+  }
+  if (
+    /\b(if\s+.+\s+then|logical|deduce|syllogism|fallacy|contradict|prove|implies|necessary and sufficient)\b/i.test(q)
+  ) {
+    return 'logical';
+  }
+  if (
+    /\b(code|debug|refactor|function|class|typescript|javascript|python|sql|api|bug|stack trace|test)\b/i.test(q)
+  ) {
+    return 'coding';
+  }
+  if (
+    /\b(my |i told you|remember|earlier|previous|last message|we discussed|our project)\b/i.test(q)
+  ) {
+    return 'contextual';
+  }
+  if (
+    /\b(who|what|when|where|define|explain|history|latest|current|price|release|version)\b/i.test(q)
+  ) {
+    return 'factual';
+  }
+  return 'conversational';
+}
+
+export function extractSubQuestions(query: string): string[] {
+  const cleaned = query.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+
+  const parts = cleaned
+    .split(/(?:\?\s+|\n+|;\s+|\band\s+also\s+|\badditionally\b)/i)
+    .map((p) => p.replace(/^[-*\d.)\s]+/, '').trim())
+    .filter((p) => p.length >= 6);
+
+  if (parts.length <= 1) {
+    return [cleaned.slice(0, 220)];
+  }
+  return Array.from(new Set(parts)).slice(0, 5).map((p) => p.slice(0, 220));
+}
+
+export function detectUncertaintyFlags(
+  query: string,
+  evidence: ReasoningEvidenceSummary,
+): string[] {
+  const flags: string[] = [];
+  const timeSensitive = /\b(today|now|current|latest|2025|2026|2027|stock|price|breaking|live|news|weather)\b/i.test(
+    query,
+  );
+  if (timeSensitive && evidence.webSourcesCount === 0) {
+    flags.push('Time-sensitive request without live web citations; verify recency before stating current values.');
+  }
+  if (
+    /\b(predict|forecast|will .+ happen|future|guaranteed|definitely)\b/i.test(query)
+  ) {
+    flags.push('Future prediction requested; distinguish projections/assumptions from verified historical facts.');
+  }
+  if (
+    evidence.verifiedFactsCount === 0 &&
+    evidence.knowledgeChunksCount === 0 &&
+    evidence.webSourcesCount === 0 &&
+    /\b(exact|official|citation|stat|study|percent|law|medical|legal|dosage)\b/i.test(query)
+  ) {
+    flags.push('High-precision factual query with zero retrieved reference chunks; avoid fabricating exact figures or citations.');
+  }
+  if (typeof evidence.topRetrievalScore === 'number' && evidence.topRetrievalScore > 0 && evidence.topRetrievalScore < 0.38) {
+    flags.push(`Low retrieval confidence (${Math.round(evidence.topRetrievalScore * 100)}%); treat retrieved snippets cautiously.`);
+  }
+  return flags;
+}
+
+export function extractComparisonDimensions(query: string): string[] {
+  if (!/\b(compare|versus|vs\.?|difference between|pros and cons|trade-?offs?|which is better)\b/i.test(query)) {
+    return [];
+  }
+  if (/\b(database|sql|postgres|sqlite|mongo|mysql|redis)\b/i.test(query)) {
+    return ['Data model', 'Scalability', 'Consistency & transactions', 'Latency', 'Operational complexity'];
+  }
+  if (/\b(react|vue|angular|svelte|next|vite|framework)\b/i.test(query)) {
+    return ['Developer ergonomics', 'Bundle & runtime performance', 'Ecosystem', 'SSR/SPA flexibility', 'Learning curve'];
+  }
+  if (/\b(model|llm|gpt|gemini|claude|llama|groq|ollama)\b/i.test(query)) {
+    return ['Reasoning quality', 'Latency & throughput', 'Context window', 'Tool/multimodal support', 'Cost & privacy'];
+  }
+  return ['Core strengths', 'Limitations & trade-offs', 'Cost/effort', 'Best-fit use cases'];
+}
+
+export function tryVerifyArithmetic(query: string): { expression: string; value: number } | undefined {
+  const candidate = query
+    .replace(/^(?:what\s+is|calculate|compute|solve|evaluate)\s+/i, '')
+    .replace(/[?=].*$/, '')
+    .trim();
+  if (!/^[-+]?[\d(][\d\s+\-*/%^().,]*[\d)]$/.test(candidate)) {
+    return undefined;
+  }
+  if (!/[+\-*/%^]/.test(candidate)) {
+    return undefined;
+  }
+  const normalized = candidate.replace(/,/g, '').replace(/\^/g, '**');
+  const res = safeEvaluateMathExpression(normalized);
+  if (res.ok && typeof res.value === 'number' && Number.isFinite(res.value)) {
+    return { expression: candidate, value: res.value };
+  }
+  return undefined;
+}
+
+export function buildReasoningPlan(
+  query: string,
+  evidence: ReasoningEvidenceSummary = {
+    verifiedFactsCount: 0,
+    knowledgeChunksCount: 0,
+    webSourcesCount: 0,
+    memoryNotesCount: 0,
+  },
+): ReasoningPlan {
+  const taskKind = classifyReasoningTask(query);
+  const subQuestions = extractSubQuestions(query);
+  const uncertaintyFlags = detectUncertaintyFlags(query, evidence);
+  const comparisonDimensions = extractComparisonDimensions(query);
+  const verifiedMathResult =
+    taskKind === 'mathematical' ? tryVerifyArithmetic(query) : undefined;
+
+  const complexity: ReasoningPlan['complexity'] =
+    query.length > 260 || subQuestions.length >= 3 || taskKind === 'planning' || taskKind === 'comparative'
+      ? 'high'
+      : query.length > 90 || taskKind === 'logical' || taskKind === 'coding' || taskKind === 'mathematical'
+        ? 'medium'
+        : 'low';
+
+  const steps: ReasoningStep[] = [
+    {
+      index: 1,
+      kind: 'decompose',
+      title: 'Problem decomposition',
+      detail: `Classified as "${taskKind}" (${complexity} complexity) with ${subQuestions.length} core sub-question(s).`,
+    },
+  ];
+
+  if (verifiedMathResult) {
+    steps.push({
+      index: steps.length + 1,
+      kind: 'verify',
+      title: 'Deterministic arithmetic verification',
+      detail: `Verified ${verifiedMathResult.expression} = ${verifiedMathResult.value} via safe parser.`,
+    });
+  } else {
+    steps.push({
+      index: steps.length + 1,
+      kind: 'verify',
+      title: 'Evidence grounding check',
+      detail: `Available: ${evidence.verifiedFactsCount} verified fact(s), ${evidence.knowledgeChunksCount} doc chunk(s), ${evidence.webSourcesCount} web source(s), ${evidence.memoryNotesCount} memory note(s).`,
+    });
+  }
+
+  steps.push({
+    index: steps.length + 1,
+    kind: 'analyze',
+    title: taskKind === 'comparative' ? 'Structured comparative analysis' : 'Multi-step reasoning',
+    detail:
+      comparisonDimensions.length > 0
+        ? `Evaluate across: ${comparisonDimensions.join(', ')}.`
+        : 'Reason through premises, edge cases, and practical constraints step by step.',
+  });
+
+  if (uncertaintyFlags.length > 0) {
+    steps.push({
+      index: steps.length + 1,
+      kind: 'uncertainty_check',
+      title: 'Uncertainty & assumption guard',
+      detail: uncertaintyFlags.join(' '),
+    });
+  }
+
+  steps.push({
+    index: steps.length + 1,
+    kind: 'synthesize',
+    title: 'Self-verified synthesis',
+    detail: 'Clearly separate verified information from assumptions or estimates.',
+  });
+
+  const claims: EpistemicClaim[] = [];
+  if (verifiedMathResult) {
+    claims.push({
+      statement: `${verifiedMathResult.expression} = ${verifiedMathResult.value}`,
+      status: 'verified',
+      source: 'deterministic_math_parser',
+    });
+  }
+  if (evidence.webSourcesCount > 0) {
+    claims.push({
+      statement: `${evidence.webSourcesCount} live web reference(s) available for factual verification.`,
+      status: 'verified',
+      source: 'web_grounding',
+    });
+  }
+  if (evidence.verifiedFactsCount + evidence.knowledgeChunksCount > 0) {
+    claims.push({
+      statement: `${evidence.verifiedFactsCount + evidence.knowledgeChunksCount} indexed knowledge record(s) matched.`,
+      status:
+        typeof evidence.topRetrievalScore === 'number' && evidence.topRetrievalScore >= 0.45
+          ? 'supported'
+          : 'uncertain',
+      source: 'knowledge_retrieval',
+    });
+  }
+  for (const flag of uncertaintyFlags) {
+    claims.push({
+      statement: flag,
+      status: 'uncertain',
+      source: 'uncertainty_detector',
+    });
+  }
+
+  const directiveLines: string[] = [
+    `[VESPER REASONING PROTOCOL — ${taskKind.toUpperCase()} / ${complexity.toUpperCase()}]`,
+  ];
+  if (verifiedMathResult) {
+    directiveLines.push(`- Verified Calculation: ${verifiedMathResult.expression} = ${verifiedMathResult.value}`);
+  }
+  if (comparisonDimensions.length > 0) {
+    directiveLines.push(`- Comparison Criteria: ${comparisonDimensions.join(', ')}`);
+  }
+  if (uncertaintyFlags.length > 0) {
+    directiveLines.push(`- Uncertainty Flags: ${uncertaintyFlags.join(' | ')}`);
+  }
+  directiveLines.push(
+    '- Epistemic Honesty: Explicitly distinguish verified facts/calculations from assumptions, estimates, or unconfirmed details.',
+  );
+
+  return {
+    taskKind,
+    complexity,
+    steps,
+    subQuestions,
+    comparisonDimensions,
+    verifiedMathResult,
+    uncertaintyFlags,
+    claims,
+    directiveBlock: directiveLines.join('\n'),
+  };
+}
+
+export const reasoningEngineModule: VesperCoreModule = {
+  id: 'vesper-reasoning-engine',
+  name: 'Vesper Reasoning Engine',
+  version: '2.0.0',
+  category: 'reasoning',
+  capabilities: [
+    'problem_decomposition',
+    'deterministic_math_verification',
+    'comparative_analysis',
+    'uncertainty_detection',
+    'epistemic_separation',
+  ],
+  getHealth: () => ({
+    ok: true,
+    status: 'healthy',
+    detail: 'Reasoning planner, deterministic verifier, and uncertainty guards operational.',
+    checkedAt: new Date().toISOString(),
+  }),
+};

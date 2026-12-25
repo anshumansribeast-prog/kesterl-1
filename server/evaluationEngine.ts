@@ -3,6 +3,10 @@ import type {
   ImprovementProposal,
 } from '../src/types/assistant.ts';
 import {
+  buildHonestImprovementRecord,
+  classifyImprovementKind,
+} from './core/learningEngine.ts';
+import {
   addImprovementProposal,
   getEvaluationSummary,
   listImprovementProposals,
@@ -42,12 +46,14 @@ export function submitUserEvaluationFeedback(input: {
   });
 
   if (!input.helpful) {
+    const rawRec =
+      input.note?.trim() ||
+      'Review retrieval depth, grounding evidence, and prompt clarity for this query pattern.';
+    const honest = buildHonestImprovementRecord({ summary: rawRec });
     addImprovementProposal({
-      category: 'User Feedback Audit',
+      category: `User Feedback (${honest.kind.replace(/_/g, ' ')})`,
       failurePattern: input.requestSummary.slice(0, 120),
-      recommendation:
-        input.note?.trim() ||
-        'Review retrieval depth and specialist agent routing for this prompt pattern.',
+      recommendation: honest.summary,
     });
   }
 
@@ -68,15 +74,18 @@ export function runControlledSelfEvaluationPass(): {
         p.status === 'pending_review',
     );
     if (!alreadyProposed && fail.count >= 1) {
+      const baseRec =
+        fail.category === 'agent_execution_timeout'
+          ? 'Reduce subtask payload size or enable bounded chunking for long pipelines.'
+          : fail.category === 'approval_required_pause'
+            ? 'Approval Gate functioned as designed; keep destructive mutations under human review.'
+            : `Add targeted regression test case covering "${fail.category}" before revising prompt or retrieval rules.`;
+      const kind = classifyImprovementKind(baseRec);
+      const honest = buildHonestImprovementRecord({ summary: baseRec, kind });
       addImprovementProposal({
-        category: 'Automated Benchmark Review',
+        category: `Automated Review (${honest.kind.replace(/_/g, ' ')})`,
         failurePattern: fail.category,
-        recommendation:
-          fail.category === 'agent_execution_timeout'
-            ? 'Reduce specialist subtask payload size or enable parallel chunking for long pipelines.'
-            : fail.category === 'approval_required_pause'
-              ? 'Approval Gate functioned as designed; keep destructive mutations under human review.'
-              : `Add targeted regression test case covering "${fail.category}" before revising orchestrator prompt rules.`,
+        recommendation: honest.summary,
       });
     }
   }

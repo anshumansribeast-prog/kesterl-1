@@ -3,6 +3,7 @@ import type {
   ModelProviderStatus,
   ToolDefinition,
 } from '../types/assistant.ts';
+import { FAST_LITE_MODEL, PRIMARY_MODEL } from './modelRouter.ts';
 
 const BUILT_IN_TS = '2026-01-01T00:00:00.000Z';
 
@@ -786,8 +787,8 @@ export const BUILT_IN_OFFLINE_PROVIDERS: ModelProviderStatus[] = [
     name: 'Google AI (Gemini)',
     configured: false,
     healthy: false,
-    defaultModel: 'gemini-4-hydrogen',
-    models: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    defaultModel: PRIMARY_MODEL,
+    models: [PRIMARY_MODEL, FAST_LITE_MODEL],
     notes: 'Requires live server with GEMINI_API_KEY configured (automatically bridges when online).',
     totalCalls: 0,
     successRate: 100,

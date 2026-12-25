@@ -58,7 +58,10 @@ export async function kestrelFetch(
 
   let res: Response;
   try {
-    res = await fetch(input, init);
+    const fetchInit: RequestInit = isApiRequestUrl(input)
+      ? { ...init, credentials: init.credentials ?? 'include' }
+      : init;
+    res = await fetch(input, fetchInit);
   } catch {
     return handleOfflineApiRequest(input, init);
   }

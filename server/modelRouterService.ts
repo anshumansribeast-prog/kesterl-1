@@ -8,6 +8,9 @@ import {
   pgRecordModelTestResult,
   pgRecordModelUsage,
 } from '../src/db/postgresRepo.ts';
+import { FAST_LITE_MODEL, PRIMARY_MODEL } from '../src/utils/modelRouter.ts';
+import { normalizeProviderError } from './core/modelRegistry.ts';
+import { observability } from './core/observability.ts';
 import { decryptSecret } from './cryptoVault.ts';
 import { generateChatGptStyleReply, getGeminiModelCooldownSnapshot, hasGeminiApiKey } from './gemini.ts';
 import { listModelUsageLogs, recordModelUsage } from './sqliteDb.ts';
@@ -68,8 +71,8 @@ async function resolveProviderCredentials(
     case 'gemini':
       return {
         apiKey: dbApiKey || process.env.GEMINI_API_KEY?.trim(),
-        defaultModel: matched?.defaultModel || 'gemini-4-hydrogen',
-        fallbackModel: matched?.fallbackModel || 'gemini-3.5-flash-lite',
+        defaultModel: matched?.defaultModel || PRIMARY_MODEL,
+        fallbackModel: matched?.fallbackModel || FAST_LITE_MODEL,
         timeoutMs,
       };
     case 'openai':
@@ -172,8 +175,8 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
       name: 'Google AI (Gemini)',
       configured: hasGeminiApiKey(),
       healthy: hasGeminiApiKey(),
-      defaultModel: 'gemini-4-hydrogen',
-      models: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+      defaultModel: PRIMARY_MODEL,
+      models: [PRIMARY_MODEL, FAST_LITE_MODEL],
       notes: hasGeminiApiKey()
         ? 'Server-side GEMINI_API_KEY active with Google Search grounding & embeddings.'
         : 'Set GEMINI_API_KEY or configure in Model Centre.',
@@ -274,9 +277,9 @@ export function selectOptimalModelRoute(input: {
 
   if (providers.find((p) => p.id === 'gemini')?.configured) {
     const cooldowns = getGeminiModelCooldownSnapshot();
-    const primaryCooling = Boolean(cooldowns['gemini-4-hydrogen']?.coolingDown);
+    const primaryCooling = Boolean(cooldowns[PRIMARY_MODEL]?.coolingDown);
     const modelId =
-      taskType === 'simple_chat' || primaryCooling ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
+      taskType === 'simple_chat' || primaryCooling ? FAST_LITE_MODEL : PRIMARY_MODEL;
     return {
       provider: 'gemini',
       modelId,
@@ -513,7 +516,8 @@ export async function callProviderCompletion(input: {
 
     throw new Error(`Provider "${input.provider}" is not an external completion API.`);
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Model completion failed';
+    const normalized = normalizeProviderError(err);
+    const errMsg = `[${normalized.code}] ${normalized.message}`;
     recordOutcome({
       success: false,
       promptTokens: estimateTokens(input.systemInstruction + input.userText),
@@ -609,6 +613,15 @@ export function logModelRouterExecution(input: {
   const totalTokens =
     (input.promptTokens ?? 0) + (input.completionTokens ?? 0) ||
     Math.max(12, Math.ceil(input.textLength / 4));
+
+  observability.recordModelCall({
+    provider: input.provider,
+    success: input.success,
+    promptTokens: input.promptTokens ?? Math.round(totalTokens * 0.6),
+    completionTokens: input.completionTokens ?? Math.round(totalTokens * 0.4),
+    totalTokens,
+    errorMessage: input.errorText,
+  });
 
   void pgRecordModelUsage({
     ownerId: input.ownerId ?? null,

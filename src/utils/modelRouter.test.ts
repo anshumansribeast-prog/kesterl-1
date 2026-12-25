@@ -111,6 +111,6 @@ describe('modelRouter', () => {
     );
     assert.equal(formatted.statusCode, 200);
     assert.equal(formatted.retryable, false);
-    assert.match(formatted.message, /zero delay/i);
+    assert.match(formatted.message, /backup engine/i);
   });
 });

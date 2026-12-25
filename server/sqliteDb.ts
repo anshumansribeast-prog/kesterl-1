@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { PRIMARY_MODEL } from '../src/utils/modelRouter.ts';
 import type {
   AgentInstance,
   ApprovalRequest,
@@ -69,7 +70,7 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
         voice_input_enabled INTEGER NOT NULL DEFAULT 1,
         voice_output_enabled INTEGER NOT NULL DEFAULT 0,
         preferred_model_provider TEXT NOT NULL DEFAULT 'auto',
-        preferred_model_id TEXT NOT NULL DEFAULT 'gemini-4-hydrogen',
+        preferred_model_id TEXT NOT NULL DEFAULT '${PRIMARY_MODEL}',
         require_approval_for_sensitive_tools INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT NOT NULL
       );
@@ -1074,7 +1075,7 @@ export function getUserPreferences(userId: string): UserKestrelPreferences {
       voiceRate: 0.96,
       voicePitch: 1.02,
       preferredModelProvider: 'auto',
-      preferredModelId: 'gemini-4-hydrogen',
+      preferredModelId: PRIMARY_MODEL,
       requireApprovalForSensitiveTools: true,
       updatedAt: now,
     };

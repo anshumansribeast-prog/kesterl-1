@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Clock, Database, Globe, ShieldCheck, Sparkles } from 'lucide-react';
+import { Activity, Check, Clock, Database, Globe, ShieldCheck, Sparkles } from 'lucide-react';
 import type {
   EvaluationMetricSummary,
   ImprovementProposal,
@@ -76,6 +76,33 @@ export function SettingsView({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showDeployModal, setShowDeployModal] = useState(false);
+  const [archSnapshot, setArchSnapshot] = useState<{
+    coreVersion: string;
+    modules: Array<{
+      id: string;
+      name: string;
+      version: string;
+      category: string;
+      health: { ok: boolean; status: string; detail: string };
+    }>;
+    modelRegistry: Array<{ id: string; provider: string; tier: string }>;
+    database: {
+      activeEngine: string;
+      schemaVersion: number;
+      postgresConfigured: boolean;
+      postgresReachable: boolean;
+      sqliteBytes: number;
+    };
+    observability: {
+      apiRequestsTotal: number;
+      apiErrorsTotal: number;
+      modelCallsTotal: number;
+      modelFailuresTotal: number;
+      toolFailuresTotal: number;
+      dbErrorsTotal: number;
+      latencyMs: { p50: number; p95: number; p99: number };
+    };
+  } | null>(null);
 
   const loadSettings = useCallback(async () => {
     setError(null);
@@ -114,6 +141,16 @@ export function SettingsView({
         if (Array.isArray(pmData.paymentMethods)) {
           setLocalPaymentMethods(pmData.paymentMethods);
         }
+      }
+
+      const archRes = await authFetch('/api/admin/architecture');
+      if (archRes.ok) {
+        const archData = await safeParseJsonResponse<typeof archSnapshot>(archRes);
+        if (archData?.coreVersion) {
+          setArchSnapshot(archData);
+        }
+      } else {
+        setArchSnapshot(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load settings.');
@@ -598,9 +635,79 @@ export function SettingsView({
             </button>
           </div>
           <p className="text-xs text-[#6E6B63] dark:text-[#A39F95] leading-relaxed">
-            Publish Kestrel to Vercel or Netlify with automated build configurations, config generator (`vercel.json`, `netlify.toml`), and environment secret guidance.
+            Publish Vesper to Vercel or Netlify with automated build configurations, config generator (`vercel.json`, `netlify.toml`), and environment secret guidance.
           </p>
         </section>
+
+        {/* Admin-Only Architecture & Observability */}
+        {archSnapshot && (
+          <section className="space-y-4 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-[#D97757]" />
+                <h3 className="font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                  Architecture &amp; Observability
+                </h3>
+              </div>
+              <span className="font-mono text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                Core v{archSnapshot.coreVersion} · {archSnapshot.modelRegistry.length} models
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+              <div className="rounded-xl bg-[#FAF9F5] p-3 dark:bg-[#21201D]">
+                <div className="text-[#6E6B63] dark:text-[#A39F95]">API p50 / p95 / p99</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-[#1A1918] tabular-nums dark:text-[#F0EEE6]">
+                  {archSnapshot.observability.latencyMs.p50} / {archSnapshot.observability.latencyMs.p95} / {archSnapshot.observability.latencyMs.p99} ms
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#FAF9F5] p-3 dark:bg-[#21201D]">
+                <div className="text-[#6E6B63] dark:text-[#A39F95]">API / Model Errors</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-[#1A1918] tabular-nums dark:text-[#F0EEE6]">
+                  {archSnapshot.observability.apiErrorsTotal} / {archSnapshot.observability.modelFailuresTotal}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#FAF9F5] p-3 dark:bg-[#21201D]">
+                <div className="text-[#6E6B63] dark:text-[#A39F95]">Tool / DB Errors</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-[#1A1918] tabular-nums dark:text-[#F0EEE6]">
+                  {archSnapshot.observability.toolFailuresTotal} / {archSnapshot.observability.dbErrorsTotal}
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#FAF9F5] p-3 dark:bg-[#21201D]">
+                <div className="text-[#6E6B63] dark:text-[#A39F95]">Database</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-[#1A1918] dark:text-[#F0EEE6]">
+                  {archSnapshot.database.activeEngine} v{archSnapshot.database.schemaVersion}
+                </div>
+                <div className="mt-0.5 text-[10px] text-[#6E6B63] dark:text-[#A39F95]">
+                  PG: {archSnapshot.database.postgresConfigured ? (archSnapshot.database.postgresReachable ? 'reachable' : 'offline') : 'unconfigured'}
+                </div>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#E6E3DA] border-t border-[#E6E3DA] pt-1 text-xs dark:divide-[#3A3832] dark:border-[#3A3832]">
+              {archSnapshot.modules.map((mod) => (
+                <div key={mod.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div>
+                    <span className="font-semibold text-[#1A1918] dark:text-[#F0EEE6]">{mod.name}</span>
+                    <span className="ml-2 font-mono text-[10px] text-[#6E6B63] dark:text-[#A39F95]">v{mod.version}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="text-[#6E6B63] dark:text-[#A39F95]">{mod.health.detail}</span>
+                    <span
+                      className={`font-mono font-semibold ${
+                        mod.health.status === 'healthy'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {mod.health.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </div>
 
       <DeploymentModal

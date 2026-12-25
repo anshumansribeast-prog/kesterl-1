@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { AuthUser } from '../src/types/assistant.ts';
-import { verifySessionToken } from './auth.ts';
+import { verifySessionTokenPersistent } from './auth.ts';
 import { logger } from './logger.ts';
 
 export type WsEventType =
@@ -50,13 +50,14 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
   wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 1024 });
 
   wss.on('connection', (ws, req) => {
-    const reqUrl = new URL(req.url || '/ws', 'http://localhost');
-    const tokenFromQuery = reqUrl.searchParams.get('token')?.trim() || '';
     const authHeader = req.headers.authorization;
     const tokenFromHeader = authHeader?.startsWith('Bearer ')
       ? authHeader.slice(7).trim()
       : '';
-    const initialToken = tokenFromQuery || tokenFromHeader;
+    const cookieHeader = req.headers.cookie || '';
+    const cookieMatch = cookieHeader.match(/(?:^|;\s*)vesper_session=([^;]+)/);
+    const tokenFromCookie = cookieMatch?.[1] ? decodeURIComponent(cookieMatch[1]) : '';
+    const initialToken = tokenFromHeader || tokenFromCookie;
 
     let session: AuthenticatedSocket | null = null;
 
@@ -81,13 +82,17 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
     };
 
     if (initialToken) {
-      const verified = verifySessionToken(initialToken);
-      if (verified) {
-        registerSession(verified.user);
-      } else {
-        ws.close(4001, 'Invalid or expired session token');
-        return;
-      }
+      void verifySessionTokenPersistent(initialToken)
+        .then((verified) => {
+          if (verified) {
+            registerSession(verified.user);
+          } else {
+            ws.close(4001, 'Invalid or expired session token');
+          }
+        })
+        .catch(() => {
+          ws.close(4001, 'Invalid or expired session token');
+        });
     }
 
     ws.on('pong', () => {
@@ -103,12 +108,17 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
         };
 
         if (msg.type === 'auth' && typeof msg.token === 'string') {
-          const verified = verifySessionToken(msg.token.trim());
-          if (!verified) {
-            ws.close(4001, 'Authentication failed');
-            return;
-          }
-          registerSession(verified.user);
+          void verifySessionTokenPersistent(msg.token.trim())
+            .then((verified) => {
+              if (!verified) {
+                ws.close(4001, 'Authentication failed');
+                return;
+              }
+              registerSession(verified.user);
+            })
+            .catch(() => {
+              ws.close(4001, 'Authentication failed');
+            });
           return;
         }
 

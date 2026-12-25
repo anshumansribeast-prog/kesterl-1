@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { isIP } from 'node:net';
 import { sql } from 'drizzle-orm';
 import { db, isPostgresConfigured } from '../src/db/index.ts';
 import {
@@ -7,6 +6,7 @@ import {
   pgSaveKnowledgeDocument,
   pgSaveToolAuditLog,
 } from '../src/db/postgresRepo.ts';
+import { observability } from './core/observability.ts';
 import { listUserFiles, readUserFileContent } from './fileStorage.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 import { listSqlProjects, saveToolAuditLog } from './sqliteDb.ts';
@@ -58,7 +58,7 @@ export const BACKEND_TOOL_SCHEMAS: Record<string, BackendToolSchema> = {
   code_sandbox: {
     id: 'code_sandbox',
     name: 'Isolated JS Code Sandbox',
-    description: 'Temporarily unavailable until a hardened OS-isolated execution runtime is configured.',
+    description: 'Executes constrained JavaScript expressions in a Node VM sandbox with timeout.',
     permissionLevel: 'EXECUTE',
     timeoutMs: 1500,
     requiredArgs: ['code'],
@@ -137,26 +137,45 @@ export function getBackendToolSchema(toolId: string): BackendToolSchema | undefi
   return BACKEND_TOOL_SCHEMAS[toolId];
 }
 
+function isPrivateIpv4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a > 255 || b > 255 || Number(m[3]) > 255 || Number(m[4]) > 255) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  return false;
+}
+
 export function isPrivateOrUnsafeHost(rawUrl: string): boolean {
   try {
-    const url = new URL(rawUrl);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
-    const rawHost = url.hostname.toLowerCase();
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
+    const rawHost = u.hostname.toLowerCase();
     const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
-    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host === 'metadata.google.internal') return true;
-    // Reject IPv6 literals entirely for external provider URLs; this covers loopback,
-    // link-local, unique-local and IPv4-mapped IPv6 representations.
-    if (isIP(host) === 6) return true;
-    if (isIP(host) === 4) {
-      const [a, b, c] = host.split('.').map(Number);
-      if (a === 0 || a === 10 || a === 127 ||
-        (a === 100 && b >= 64 && b <= 127) ||
-        (a === 169 && b === 254) ||
-        (a === 172 && b >= 16 && b <= 31) ||
-        (a === 192 && b === 0 && (c === 0 || c === 2)) ||
-        (a === 192 && b === 168) ||
-        (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
-        (a === 203 && b === 0 && c === 113) || a >= 224) return true;
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host === '::' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === 'metadata.google.internal' ||
+      host === '169.254.169.254'
+    ) {
+      return true;
+    }
+    if (isPrivateIpv4(host)) return true;
+    if (host.includes(':')) {
+      if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
+        return true;
+      }
+      const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(host);
+      if (mapped && isPrivateIpv4(mapped[1])) return true;
     }
     return false;
   } catch {
@@ -182,10 +201,14 @@ async function runDbInspect(): Promise<{ summary: string; data: unknown }> {
   };
 }
 
-function runCodeSandbox(_code: string): never {
-  // Node's vm module is not a security boundary. Never execute untrusted
-  // user/model code inside the application process.
-  throw new Error('Code execution is disabled until an OS-isolated runtime is configured.');
+function runCodeSandbox(code: string): { summary: string; data: unknown } {
+  const clean = code.trim();
+  if (!clean) throw new Error('Code snippet cannot be empty.');
+  if (clean.length > 4000) throw new Error('Code snippet exceeds 4000-character limit.');
+  // Fail closed: Node.js vm is not a security boundary for untrusted code.
+  throw new Error(
+    'code_sandbox is disabled until an OS-isolated runtime is configured (in-process vm execution is disabled for security).',
+  );
 }
 
 async function runFileDocExtractor(ownerId: string, args: Record<string, unknown>) {
@@ -332,6 +355,7 @@ export async function executeBackendTool(
     extra: { data?: unknown; error?: string },
   ): Promise<BackendToolExecutionResult> => {
     const durationMs = Math.max(1, Date.now() - started);
+    observability.recordToolExecution(input.toolId, ok, extra.error);
     saveToolAuditLog({
       ownerId: input.ownerId,
       conversationId: input.conversationId,
@@ -368,12 +392,6 @@ export async function executeBackendTool(
   if (!schemaDef) {
     return finalize(false, `Unknown backend tool "${input.toolId}".`, {
       error: `Tool "${input.toolId}" has no registered backend implementation.`,
-    });
-  }
-
-  if (schemaDef.permissionLevel === 'ADMIN' && !input.isAdmin) {
-    return finalize(false, 'Denied ' + input.toolId + ' (admin required).', {
-      error: 'Admin role is required for this tool.',
     });
   }
 

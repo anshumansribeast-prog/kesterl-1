@@ -90,6 +90,17 @@ import {
 } from './store.ts';
 import { loadSystemPrompt } from './systemPrompt.ts';
 import {
+  buildReasoningPlan,
+  buildSafeEditWorkflow,
+  classifyCodingTask,
+  classifyVesperIntent,
+  classifyWebsiteAndGenerateIdeas,
+  compressMemoriesToBudget,
+  mapMemoryNotesToLayers,
+  observability,
+  type VesperIntentResult,
+} from './core/index.ts';
+import {
   parseTrainingChatCommand,
   runMaxKnowledgeTrainingSession,
   startTrainingLoop,
@@ -198,6 +209,16 @@ export async function executeKestrelChatTurn(input: {
   const userPrefs = getUserPreferences(input.authUser.id);
   const internetLookupEnabled = userPrefs.internetLookupEnabled !== false;
   const currentProjects = isAdmin ? listProjectProfiles() : [];
+  const vesperIntent: VesperIntentResult = classifyVesperIntent(trimmed, {
+    hasExistingWebsiteArtifact: history.some((m) => Boolean(m.artifact)),
+  });
+  const intentTraceBase = {
+    intent: vesperIntent.intent,
+    confidence: vesperIntent.confidence,
+    topic: vesperIntent.topic,
+    subIntents: vesperIntent.subIntents,
+    tone: vesperIntent.tone,
+  };
 
   const updatedProjectsMap = new Map<string, ProjectWebsiteProfile>();
   const fedProjectConfirmations: ProjectWebsiteProfile[] = [];
@@ -805,6 +826,14 @@ export async function executeKestrelChatTurn(input: {
       });
     }
 
+    // Classify the website type & generate tailored topic-matched ideas before building (no fixed template)
+    const websiteIdeas = classifyWebsiteAndGenerateIdeas(trimmed);
+    const websiteIntentTrace = {
+      ...intentTraceBase,
+      websiteArchetype: websiteIdeas.archetypeLabel,
+      websiteIdeas: websiteIdeas.recommendedSections.slice(0, 6),
+    };
+
     // Strictly isolate context to same-domain website refinements (prevents cross-project domain leakage)
     const isolatedHistory = filterDomainIsolatedHistory(trimmed, history);
     const recentSummary = isolatedHistory
@@ -818,6 +847,7 @@ export async function executeKestrelChatTurn(input: {
       const site = await generateSite({
         prompt: trimmed,
         recentContext: recentSummary,
+        websiteConceptBrief: websiteIdeas.briefPromptBlock,
       });
 
       const verifiedSite = runUniversalWebsitePipeline({
@@ -826,16 +856,18 @@ export async function executeKestrelChatTurn(input: {
         externalCandidateTitle: site.title,
       });
 
+      const baseReply =
+        verifiedSite.regenerationCount === 0 && site.replyText
+          ? site.replyText
+          : verifiedSite.replyText;
+
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText:
-          verifiedSite.regenerationCount === 0 && site.replyText
-            ? site.replyText
-            : verifiedSite.replyText,
+        replyText: `${websiteIdeas.briefSummaryLine}\n\n${baseReply}`,
         route: 'website_builder',
         verificationStatus: 'website_artifact',
         providerUsed: 'gemini',
@@ -848,10 +880,20 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: 0,
         contextChunksUsed: [],
         extractedMemories: extractedMemories.map((m) => m.content),
+        vesperIntent: {
+          ...websiteIntentTrace,
+          websiteLayout: verifiedSite.intentClassification.layoutLabel,
+          websiteComponents: verifiedSite.intentClassification.recommendedComponents,
+        },
         steps: [
           {
-            label: 'Intent & Domain Identification',
-            detail: `Classified domain as "${verifiedSite.intent.domainLabel}" (${verifiedSite.intent.visualThemeMode} theme).`,
+            label: 'Intent & Website Classification',
+            detail: `${vesperIntent.summary} → ${verifiedSite.intentClassification.categoryLabel} (${Math.round(verifiedSite.intentClassification.confidence * 100)}%)`,
+            status: 'done',
+          },
+          {
+            label: 'Topic-Matched Idea Generation',
+            detail: `Selected "${verifiedSite.intentClassification.layoutLabel}" with ${verifiedSite.intentClassification.recommendedComponents.length} tailored components.`,
             status: 'done',
           },
           {
@@ -865,6 +907,10 @@ export async function executeKestrelChatTurn(input: {
           title: verifiedSite.title,
           html: verifiedSite.html,
           createdAt: new Date().toISOString(),
+          websiteCategory: verifiedSite.intentClassification.categoryLabel,
+          websiteLayout: verifiedSite.intentClassification.layoutLabel,
+          websiteComponents: verifiedSite.intentClassification.recommendedComponents,
+          websiteClassificationConfidence: verifiedSite.intentClassification.confidence,
         },
       });
     } catch {
@@ -878,7 +924,7 @@ export async function executeKestrelChatTurn(input: {
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText: pipelineResult.replyText,
+        replyText: `${websiteIdeas.briefSummaryLine}\n\n${pipelineResult.replyText}`,
         route: 'website_builder',
         verificationStatus: 'website_artifact',
         providerUsed: 'kestrel-native',
@@ -888,10 +934,20 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: 0,
         contextChunksUsed: [],
         extractedMemories: extractedMemories.map((m) => m.content),
+        vesperIntent: {
+          ...websiteIntentTrace,
+          websiteLayout: pipelineResult.intentClassification.layoutLabel,
+          websiteComponents: pipelineResult.intentClassification.recommendedComponents,
+        },
         steps: [
           {
-            label: 'Domain Understanding & Requirements',
-            detail: `Identified "${pipelineResult.intent.domainLabel}" and traced ${pipelineResult.traceability.length} requirements.`,
+            label: 'Intent & Website Classification',
+            detail: `${vesperIntent.summary} → ${pipelineResult.intentClassification.categoryLabel} (${Math.round(pipelineResult.intentClassification.confidence * 100)}%)`,
+            status: 'done',
+          },
+          {
+            label: 'Topic-Matched Idea Generation',
+            detail: `Selected "${pipelineResult.intentClassification.layoutLabel}" with ${pipelineResult.intentClassification.recommendedComponents.length} tailored components.`,
             status: 'done',
           },
           {
@@ -905,17 +961,22 @@ export async function executeKestrelChatTurn(input: {
           title: pipelineResult.title,
           html: pipelineResult.html,
           createdAt: new Date().toISOString(),
+          websiteCategory: pipelineResult.intentClassification.categoryLabel,
+          websiteLayout: pipelineResult.intentClassification.layoutLabel,
+          websiteComponents: pipelineResult.intentClassification.recommendedComponents,
+          websiteClassificationConfidence: pipelineResult.intentClassification.confidence,
         },
       });
     }
   }
 
-  // 5. Autonomous Hybrid Pipeline: Verified Dataset + Memory Notes + Gemini with Seamless Self-Reliant Fallback
-  const memoryNotesUsed = selectMemoryNotesForTurn(
-    updatedOwnerMemories,
-    trimmed,
-    10,
-  );
+  // 5. Autonomous Hybrid Pipeline: 6-Layer Memory + Intent + Reasoning/Coding Intelligence + Hybrid RAG
+  const layeredMemories = mapMemoryNotesToLayers(updatedOwnerMemories);
+  const compressedMemories = compressMemoriesToBudget(layeredMemories, trimmed, 500);
+  const memoryNotesUsed =
+    compressedMemories.selected.length > 0
+      ? selectMemoryNotesForTurn(updatedOwnerMemories, trimmed, 10)
+      : [];
   const rememberedName = extractRememberedUserName(updatedOwnerMemories);
   const accountDisplayName = sanitizeAccountDisplayName(input.authUser.name);
   const knownName = rememberedName || accountDisplayName;
@@ -928,6 +989,7 @@ export async function executeKestrelChatTurn(input: {
       (d) => Array.isArray(d.embedding) && d.embedding.length > 0,
     );
 
+  const retrievalStartMs = Date.now();
   const queryEmbedding = input.deps?.embed
     ? await input.deps.embed(trimmed)
     : hasStoredEmbeddings
@@ -948,10 +1010,28 @@ export async function executeKestrelChatTurn(input: {
     topK: 5,
     minScore: 0.24,
   });
+  observability.recordRetrievalLatency(Date.now() - retrievalStartMs);
+
+  const reasoningPlan = buildReasoningPlan(trimmed, {
+    verifiedFactsCount: combinedVerifiedFacts.length,
+    knowledgeChunksCount: contextChunksUsed.length,
+    webSourcesCount: 0,
+    memoryNotesCount: compressedMemories.selected.length,
+    topRetrievalScore: contextChunksUsed[0]?.score,
+  });
+  const codingDirectiveBlock =
+    vesperIntent.intent === 'coding'
+      ? `[VESPER CODING INTELLIGENCE — ${classifyCodingTask(trimmed).toUpperCase()}]\n${buildSafeEditWorkflow(
+          vesperIntent.topic,
+        )
+          .slice(0, 4)
+          .map((s) => `${s.step}. ${s.action}`)
+          .join('\n')}`
+      : '';
 
   const memoryBlock = [
     knownName ? `- User's preferred name: ${knownName}` : '',
-    formatMemoryNotesBlock(memoryNotesUsed),
+    compressedMemories.formattedBlock || formatMemoryNotesBlock(memoryNotesUsed),
   ]
     .filter(Boolean)
     .join('\n');
@@ -980,6 +1060,13 @@ export async function executeKestrelChatTurn(input: {
       memoryNotesBlock: memoryBlock,
       contextBlock,
     }),
+    `[VESPER INTENT]\n- ${vesperIntent.summary}\n- Tone: ${vesperIntent.tone}${
+      vesperIntent.subIntents.length > 0
+        ? `\n- Secondary Intents: ${vesperIntent.subIntents.join(', ')}`
+        : ''
+    }`,
+    reasoningPlan.directiveBlock,
+    codingDirectiveBlock,
     detectedLanguage.code === 'hi'
       ? 'LANGUAGE DIRECTIVE: Reply naturally in clear Hindi (Devanagari).'
       : detectedLanguage.code === 'hi-Latn'
@@ -1148,7 +1235,15 @@ export async function executeKestrelChatTurn(input: {
       detectedLanguage,
       reasoningMode: effectiveReasoningMode,
       attachments: input.attachments,
-      steps,
+      vesperIntent: intentTraceBase,
+      steps: [
+        {
+          label: 'Vesper Intent & Reasoning Plan',
+          detail: `${vesperIntent.summary} · ${reasoningPlan.taskKind} (${reasoningPlan.complexity})`,
+          status: 'done',
+        },
+        ...steps,
+      ],
     });
   } catch (err) {
     if (input.abortSignal?.aborted || streamedDeltaCount > 0) {
@@ -1201,7 +1296,13 @@ export async function executeKestrelChatTurn(input: {
         detectedLanguage: nativeResult.detectedLanguage || detectedLanguage,
         attachments: input.attachments,
         artifact: nativeResult.artifact,
+        vesperIntent: intentTraceBase,
         steps: [
+          {
+            label: 'Vesper Intent Classification',
+            detail: vesperIntent.summary,
+            status: 'done',
+          },
           {
             label: 'Knowledge Base & Native Engine',
             detail:
@@ -1253,7 +1354,13 @@ export async function executeKestrelChatTurn(input: {
       extractedMemories: extractedMemories.map((m) => m.content),
       detectedLanguage,
       attachments: input.attachments,
+      vesperIntent: intentTraceBase,
       steps: [
+        {
+          label: 'Vesper Intent Classification',
+          detail: vesperIntent.summary,
+          status: 'done',
+        },
         {
           label: 'Internet Lookup Pipeline',
           detail: hasWebEvidence
@@ -1289,6 +1396,7 @@ function finalizeTurn(params: {
   updatedProjectProfiles?: ProjectWebsiteProfile[];
   detectedLanguage?: DetectedLanguageResult;
   attachments?: MultimodalAttachment[];
+  vesperIntent?: PipelineTrace['vesperIntent'];
 }): ExecutedChatTurn {
   const isAdmin = params.authUser.role === 'admin';
   const trace: PipelineTrace | undefined = isAdmin
@@ -1314,6 +1422,7 @@ function finalizeTurn(params: {
         sources: params.sources,
         steps: params.steps,
         detectedLanguage: params.detectedLanguage,
+        ...(params.vesperIntent ? { vesperIntent: params.vesperIntent } : {}),
       }
     : undefined;
 

@@ -158,7 +158,7 @@ export function formatFriendlyModelError(err: unknown): {
   if (isDailyQuotaError(err) || isQuotaError(err)) {
     return {
       message:
-        'Kestrel is processing your query directly on your dataset with zero delay.',
+        'Primary model reached its rate or quota limit. Vesper switched to its backup engine to answer your query.',
       statusCode: 200,
       retryable: false,
     };
@@ -166,7 +166,7 @@ export function formatFriendlyModelError(err: unknown): {
   if (isTransientError(err)) {
     return {
       message:
-        'Kestrel is processing your query directly on your dataset with zero delay.',
+        'Primary model is temporarily busy. Vesper switched to its backup engine to answer your query.',
       statusCode: 200,
       retryable: false,
     };

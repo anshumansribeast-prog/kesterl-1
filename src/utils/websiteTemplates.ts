@@ -36,6 +36,20 @@ export const WEBSITE_TEMPLATES: WebsiteTemplatePreset[] = [
     prompt: 'Create a high-energy athletic fitness center website featuring a class schedule grid, live BMI and daily calorie target calculator, and free trial pass request form.',
   },
   {
+    id: 'blog-publication',
+    name: 'Blog & Publication',
+    category: 'Editorial',
+    description: 'Featured lead essay, category filter pills, article reader modal, and newsletter signup.',
+    prompt: 'Create a modern tech blog and editorial publication website with a featured lead article, category filters, searchable archive, article reader modal, author bio, and newsletter signup.',
+  },
+  {
+    id: 'ecommerce-store',
+    name: 'E-Commerce Store',
+    category: 'Retail',
+    description: 'Category chips, filterable product catalog, slide-over shopping cart, and checkout.',
+    prompt: 'Create a clean e-commerce online store for artisan ceramics with category filters, product catalog cards, working shopping cart drawer, and checkout form.',
+  },
+  {
     id: 'arcade-game',
     name: '2D Arcade Canvas Game',
     category: 'Gaming',

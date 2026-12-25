@@ -6,6 +6,12 @@ import {
   buildSaasWebsite,
   buildFitnessWebsite,
 } from './specializedWebsites.ts';
+import { buildDynamicCustomWebsite } from './dynamicWebsiteTemplates.ts';
+import {
+  classifyWebsiteRequestIntent,
+  type WebsiteIntentCategoryId,
+  type WebsiteIntentClassification,
+} from './websiteIntentClassifier.ts';
 
 export type WebsiteDomainId =
   | 'astronomy'
@@ -125,6 +131,7 @@ export interface WebsitePipelineResult {
   html: string;
   replyText: string;
   intent: WebsiteIntentAnalysis;
+  intentClassification: WebsiteIntentClassification;
   architecture: WebsiteArchitecturePlan;
   traceability: RequirementTraceabilityItem[];
   consistencyReport: DomainConsistencyReport;
@@ -840,8 +847,8 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
         bonus += 8;
       }
       if (def.id === 'coding_education') {
-        const isPortfolioOrResume = /\b(portfolio|resume|cv|hire me|freelancer|developer portfolio|saas)\b/i.test(q);
-        if (!isPortfolioOrResume && /\b(coding|code|programming|python|javascript|typescript|computer science|algorithms?|data structures?|learn)\b/i.test(q)) {
+        const isPortfolioOrBlog = /\b(portfolio|resume|cv|hire me|freelancer|developer portfolio|saas|blog|magazine|newsletter|journal)\b/i.test(q);
+        if (!isPortfolioOrBlog && /\b(coding|code|programming|python|javascript|typescript|computer science|algorithms?|data structures?|learn)\b/i.test(q)) {
           bonus += 7;
         }
       }
@@ -877,10 +884,16 @@ export function analyzeWebsiteIntentAndDomain(prompt: string): WebsiteIntentAnal
   }
   domainScores.sort((a, b) => b.hits - a.hits);
 
+  const isBlogRequest =
+    /\b(blog|blogs|blogger|magazine|journal|newsletter|publication|digital publication|editorial)\b/i.test(q) &&
+    !/\b(portfolio|online store|e-?commerce|shopping cart|saas landing page)\b/i.test(q);
+
   let primaryDomainId: WebsiteDomainId = 'custom_domain';
   const secondaryDomainIds: WebsiteDomainId[] = [];
   if (isMathGame) {
     primaryDomainId = 'math_game';
+  } else if (isBlogRequest) {
+    primaryDomainId = 'custom_domain';
   } else if (domainScores.length > 0) {
     primaryDomainId = domainScores[0].id;
     for (let i = 1; i < domainScores.length; i++) {
@@ -1896,6 +1909,32 @@ function renderDomainWebsiteHtml(
     .map((item) => `<a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a>`)
     .join('\n        ');
 
+  const explicitLayout = classifyWebsiteRequestIntent(intent.rawPrompt);
+  if (explicitLayout.overridden) {
+    if (explicitLayout.categoryId === 'portfolio') return buildPortfolioWebsite(title, navHtml, v, plan, intent);
+    if (explicitLayout.categoryId === 'saas') return buildSaasWebsite(title, navHtml, v, plan, intent);
+    if (explicitLayout.categoryId === 'ecommerce') return buildEcommerceWebsite(title, navHtml, v, plan, intent.rawPrompt);
+    if (explicitLayout.categoryId === 'culinary') return buildCulinaryWebsite(title, navHtml, v, plan, intent.rawPrompt);
+    if (explicitLayout.categoryId === 'fitness') return buildFitnessWebsite(title, navHtml, v, plan, intent);
+    if (explicitLayout.categoryId === 'healthcare') return buildHealthcareWebsite(title, navHtml, v, plan, intent.rawPrompt);
+    if (explicitLayout.categoryId === 'education') return buildEducationWebsite(title, navHtml, v, plan);
+    if (explicitLayout.categoryId === 'coding_education') return buildCodingEducationWebsite(title, navHtml, v, plan, intent, sharedBaseStyles(v));
+    if (explicitLayout.categoryId === 'finance') return buildFinanceWebsite(title, navHtml, v, plan);
+    if (explicitLayout.categoryId === 'astronomy') return buildAstronomyWebsite(title, navHtml, v, plan);
+    if (explicitLayout.categoryId === 'automotive') return buildAutomotiveWebsite(title, navHtml, v, plan);
+    if (explicitLayout.categoryId === 'interactive_game') return buildPlayableGameWebsite(title, navHtml, v, plan, intent);
+    const dynamicId =
+      explicitLayout.layoutTemplateId === 'blog_publication' ||
+      explicitLayout.layoutTemplateId === 'editorial_gallery' ||
+      explicitLayout.layoutTemplateId === 'event_schedule' ||
+      explicitLayout.layoutTemplateId === 'real_estate_listings' ||
+      explicitLayout.layoutTemplateId === 'community_impact' ||
+      explicitLayout.layoutTemplateId === 'bento_service_hub'
+        ? explicitLayout.layoutTemplateId
+        : 'bento_service_hub';
+    return buildDynamicCustomWebsite(title, navHtml, v, plan, intent, sharedBaseStyles(v), dynamicId);
+  }
+
   if (intent.domainId === 'astronomy') {
     return buildAstronomyWebsite(title, navHtml, v, plan);
   }
@@ -1932,7 +1971,7 @@ function renderDomainWebsiteHtml(
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
     return buildPlayableGameWebsite(title, navHtml, v, plan, intent);
   }
-  return buildCustomDomainWebsite(title, navHtml, v, plan, intent);
+  return buildDynamicCustomWebsite(title, navHtml, v, plan, intent, sharedBaseStyles(v));
 }
 
 function sharedBaseStyles(v: DomainVisualIdentity): string {
@@ -3603,187 +3642,6 @@ function buildMathGameWebsite(title: string): string {
 </html>`;
 }
 
-function buildCustomDomainWebsite(
-  title: string,
-  navHtml: string,
-  v: DomainVisualIdentity,
-  plan: WebsiteArchitecturePlan,
-  intent: WebsiteIntentAnalysis,
-): string {
-  const q = intent.rawPrompt.toLowerCase();
-  const concepts = intent.expectedDomainConcepts.length > 0
-    ? intent.expectedDomainConcepts
-    : ['overview', 'highlights', 'approach', 'details'];
-
-  const wantsPricing = /\b(pricing|price|plans?|packages?|membership|rates?|fees?|tiers?)\b/i.test(q);
-  const wantsFaq = /\b(faq|questions?|q&a|help|support)\b/i.test(q);
-  const wantsGallery = /\b(gallery|photos?|images?|visuals?|showcase|collection|lookbook|wedding|photography|travel|art|museum)\b/i.test(q);
-  const wantsTestimonials = /\b(testimonial|testimonials|reviews?|stories|clients?|ratings?)\b/i.test(q);
-  const wantsBooking = /\b(book|booking|reserve|reservation|schedule|appointment|consult|consultation|rsvp)\b/i.test(q);
-
-  const explorerTopics = concepts.slice(0, 6).map((term, idx) => ({
-    id: `topic-${idx + 1}`,
-    title: term.replace(/\b\w/g, (c) => c.toUpperCase()),
-    detail: `Dedicated overview, key specifications, and curated highlights focused on ${term} for ${intent.domainLabel}.`,
-  }));
-
-  const dynamicNav = [
-    `<a href="#explorer">${wantsGallery ? 'Gallery' : 'Overview'}</a>`,
-    ...(wantsPricing ? ['<a href="#pricing">Pricing</a>'] : []),
-    ...(wantsFaq ? ['<a href="#faq">FAQ</a>'] : []),
-    `<a href="#contact">${wantsBooking ? 'Book Now' : 'Contact'}</a>`,
-  ].join('\n        ');
-
-  const pricingSection = wantsPricing
-    ? `
-    <section id="pricing">
-      <div class="section-head">
-        <h2>Plans &amp; Packages</h2>
-        <p>Transparent tiers crafted for ${escapeHtml(intent.domainLabel)}.</p>
-      </div>
-      <div class="card-grid">
-        <article class="panel"><h3>Starter</h3><div class="mono" style="font-size:1.85rem;font-weight:800;margin:0.5rem 0;color:${v.accent};">$49</div><p style="color:${v.textMuted};font-size:0.9rem;">Essential package covering core consultation, planning brief, and digital delivery.</p></article>
-        <article class="panel" style="border-color:${v.accent};"><h3>Signature</h3><div class="mono" style="font-size:1.85rem;font-weight:800;margin:0.5rem 0;color:${v.accent};">$129</div><p style="color:${v.textMuted};font-size:0.9rem;">Full-service experience with dedicated scheduling, revisions, and priority support.</p></article>
-        <article class="panel"><h3>Bespoke</h3><div class="mono" style="font-size:1.85rem;font-weight:800;margin:0.5rem 0;color:${v.accent};">$299</div><p style="color:${v.textMuted};font-size:0.9rem;">Tailored end-to-end partnership crafted around your exact goals and timeline.</p></article>
-      </div>
-    </section>`
-    : '';
-
-  const faqSection = wantsFaq
-    ? `
-    <section id="faq" class="panel">
-      <div class="section-head">
-        <h2>Frequently Asked Questions</h2>
-        <p>Quick answers about getting started with ${title}.</p>
-      </div>
-      <div style="display:grid;gap:0.75rem;">
-        <details style="padding:0.85rem;border:1px solid ${v.border};border-radius:0.65rem;background:${v.surfaceAlt};"><summary style="cursor:pointer;font-weight:600;">How do I get started with ${title}?</summary><p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.9rem;">Use the inquiry form below to share your timeline and preferences—we follow up promptly with tailored next steps.</p></details>
-        <details style="padding:0.85rem;border:1px solid ${v.border};border-radius:0.65rem;background:${v.surfaceAlt};"><summary style="cursor:pointer;font-weight:600;">Can everything be customized to my request?</summary><p style="margin-top:0.5rem;color:${v.textMuted};font-size:0.9rem;">Yes. Every aspect of our ${escapeHtml(intent.domainLabel)} workflow adapts directly to your scope and priorities.</p></details>
-      </div>
-    </section>`
-    : '';
-
-  const testimonialsSection = wantsTestimonials
-    ? `
-    <section id="reviews">
-      <div class="section-head">
-        <h2>Featured Feedback</h2>
-        <p>What visitors and clients appreciate about ${title}.</p>
-      </div>
-      <div class="card-grid">
-        <article class="panel"><p style="font-size:0.94rem;">&ldquo;Thoughtful execution from first brief to final delivery—clear communication and genuine attention to detail.&rdquo;</p><div style="margin-top:0.75rem;font-size:0.82rem;color:${v.accent};font-weight:600;">— Verified Guest</div></article>
-        <article class="panel"><p style="font-size:0.94rem;">&ldquo;Clean layout, fast answers, and everything we needed for ${escapeHtml(intent.domainLabel)} in one place.&rdquo;</p><div style="margin-top:0.75rem;font-size:0.82rem;color:${v.accent};font-weight:600;">— Returning Client</div></article>
-      </div>
-    </section>`
-    : '';
-
-  const heroArt = `
-    <svg viewBox="0 0 420 260" style="width:100%;height:auto;border-radius:0.85rem;display:block;border:1px solid ${v.border};" role="img" aria-label="${title} visual">
-      <defs>
-        <linearGradient id="customHeroGrad" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="${v.surfaceAlt}" />
-          <stop offset="100%" stop-color="${v.accentSoft}" />
-        </linearGradient>
-      </defs>
-      <rect width="420" height="260" fill="url(#customHeroGrad)" />
-      <circle cx="315" cy="90" r="88" fill="${v.accent}" opacity="0.2" />
-      <circle cx="120" cy="185" r="70" fill="${v.accent}" opacity="0.14" />
-      <rect x="48" y="48" width="180" height="14" rx="7" fill="${v.accent}" opacity="0.85" />
-      <rect x="48" y="76" width="250" height="10" rx="5" fill="${v.textMuted}" opacity="0.4" />
-      <rect x="48" y="96" width="210" height="10" rx="5" fill="${v.textMuted}" opacity="0.28" />
-      <rect x="48" y="138" width="102" height="72" rx="12" fill="${v.surface}" stroke="${v.border}" />
-      <rect x="164" y="138" width="102" height="72" rx="12" fill="${v.surface}" stroke="${v.border}" />
-      <rect x="280" y="138" width="92" height="72" rx="12" fill="${v.accent}" opacity="0.82" />
-    </svg>`;
-
-  const heroDescription = `Explore curated highlights, transparent options, and direct scheduling tailored specifically for ${title}.`;
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${title} — ${escapeHtml(intent.domainLabel)}</title>
-  <style>${sharedBaseStyles(v)}</style>
-</head>
-<body>
-  <header>
-    <a href="#hero" class="brand">${title}</a>
-    <nav>${dynamicNav || navHtml}</nav>
-    <a href="#contact" class="btn-primary">${wantsBooking ? 'Book Now' : escapeHtml(plan.primaryCtaLabel)}</a>
-  </header>
-
-  <main>
-    <section id="hero" class="hero-grid">
-      <div class="hero-copy">
-        <div class="kicker">${escapeHtml(intent.domainLabel)}</div>
-        <h1>${title}</h1>
-        <p>${heroDescription}</p>
-        <div class="hero-actions">
-          <a href="#explorer" class="btn-primary">${wantsGallery ? 'View Gallery' : 'Explore Highlights'}</a>
-          <a href="#contact" class="btn-secondary">${wantsBooking ? 'Reserve a Date' : 'Get in Touch'}</a>
-        </div>
-      </div>
-      <div class="panel" style="padding:1rem;">
-        ${heroArt}
-      </div>
-    </section>
-
-    <section id="explorer" class="panel">
-      <div class="section-head">
-        <h2>${wantsGallery ? 'Curated Showcase & Highlights' : `${escapeHtml(intent.domainLabel)} Highlights`}</h2>
-        <p>Filter key topics and sections tailored directly to your request.</p>
-      </div>
-      <input id="topic-filter" type="search" placeholder="Search highlights..." style="max-width:24rem;margin-bottom:1.25rem;" />
-      <div class="card-grid" id="topic-grid"></div>
-    </section>
-    ${pricingSection}
-    ${testimonialsSection}
-    ${faqSection}
-
-    <section id="contact" class="panel">
-      <div class="section-head">
-        <h2>${wantsBooking ? 'Book a Consultation or Reserve' : 'Connect With Us'}</h2>
-        <p>Share your email and request details for ${title}.</p>
-      </div>
-      <form id="custom-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
-        <input id="custom-name" type="text" required placeholder="Your name" style="flex:1;min-width:160px;" />
-        <input id="custom-email" type="email" required placeholder="you@example.com" style="flex:1;min-width:220px;" />
-        <button type="submit" class="btn-primary">${wantsBooking ? 'Confirm Booking' : 'Send Inquiry'}</button>
-      </form>
-      <div id="custom-status" style="margin-top:0.75rem;color:${v.accent};font-weight:600;"></div>
-    </section>
-  </main>
-
-  <footer>${title} · ${escapeHtml(intent.domainLabel)}</footer>
-
-  <script>
-    const TOPICS = ${JSON.stringify(explorerTopics)};
-    function renderTopics(filterText) {
-      const grid = document.getElementById('topic-grid');
-      const matches = TOPICS.filter(function(t) {
-        return !filterText || (t.title + ' ' + t.detail).toLowerCase().includes(filterText);
-      });
-      grid.innerHTML = matches.map(function(t) {
-        return '<article class="panel"><div style="width:36px;height:4px;border-radius:999px;background:${v.accent};margin-bottom:0.75rem;"></div><h3>' + t.title + '</h3><p style="margin-top:0.45rem;color:${v.textMuted};font-size:0.9rem;">' + t.detail + '</p></article>';
-      }).join('') || '<div class="panel">No matching highlights found.</div>';
-    }
-    document.getElementById('topic-filter').addEventListener('input', function(e) {
-      renderTopics(e.target.value.trim().toLowerCase());
-    });
-    document.getElementById('custom-form').addEventListener('submit', function(e) {
-      e.preventDefault();
-      var name = document.getElementById('custom-name').value.trim();
-      var email = document.getElementById('custom-email').value.trim();
-      document.getElementById('custom-status').textContent = 'Received for ' + name + ' (' + email + '). We will respond shortly.';
-      e.target.reset();
-    });
-    renderTopics('');
-  </script>
-</body>
-</html>`;
-}
-
 /**
  * Execute the complete 11-stage Universal Domain-Aware Website Generation Pipeline
  * cleanly, validating domain consistency and auto-correcting any template/domain drift.
@@ -3792,7 +3650,12 @@ export function runUniversalWebsitePipeline(input: {
   prompt: string;
   externalCandidateHtml?: string;
   externalCandidateTitle?: string;
+  preferredLayoutCategory?: WebsiteIntentCategoryId;
 }): WebsitePipelineResult {
+  const intentClassification = classifyWebsiteRequestIntent(
+    input.prompt,
+    input.preferredLayoutCategory,
+  );
   const intent = analyzeWebsiteIntentAndDomain(input.prompt);
   const initialTraceability = buildRequirementTraceabilitySpec(intent);
   const architecture = retrieveDomainKnowledgeAndArchitecture(intent);
@@ -3813,6 +3676,7 @@ export function runUniversalWebsitePipeline(input: {
         html,
         replyText: buildWebsiteSummaryReply(intent, firstCheck.report),
         intent,
+        intentClassification,
         architecture,
         traceability: firstCheck.updatedTraceability,
         consistencyReport: firstCheck.report,
@@ -3839,6 +3703,7 @@ export function runUniversalWebsitePipeline(input: {
     html,
     replyText: buildWebsiteSummaryReply(intent, validation.report),
     intent,
+    intentClassification,
     architecture,
     traceability: validation.updatedTraceability,
     consistencyReport: validation.report,

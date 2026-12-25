@@ -18,6 +18,10 @@ import { encryptSecret, isVaultSecretConfigured, maskSecret } from './server/cry
 import { logger } from './server/logger.ts';
 import { createRateLimiter } from './server/rateLimiter.ts';
 import {
+  getVesperArchitectureSnapshot,
+  observability,
+} from './server/core/index.ts';
+import {
   listUserFiles,
   removeUserUploadedFile,
   saveUserUploadedFile,
@@ -196,12 +200,53 @@ interface AuthenticatedRequest extends Request {
   authToken?: string;
 }
 
+const SESSION_COOKIE_NAME = 'vesper_session';
+const SESSION_COOKIE_MAX_AGE_SEC = 30 * 24 * 60 * 60;
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string {
+  if (!cookieHeader) return '';
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eqIdx + 1).trim());
+      } catch {
+        return '';
+      }
+    }
+  }
+  return '';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const sameSite = isHttps ? 'None' : 'Lax';
+  const secureFlag = isHttps ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${SESSION_COOKIE_MAX_AGE_SEC}; SameSite=${sameSite}${secureFlag}`,
+  );
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const sameSite = isHttps ? 'None' : 'Lax';
+  const secureFlag = isHttps ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0; SameSite=${sameSite}${secureFlag}`,
+  );
+}
+
 function getBearerToken(req: Request): string {
   const header = req.headers.authorization || '';
   if (header.startsWith('Bearer ')) {
     return header.slice(7).trim();
   }
-  return '';
+  return parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME);
 }
 
 async function requireAuth(
@@ -399,6 +444,13 @@ async function createApp() {
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self';",
+    );
+    if (req.path.startsWith('/api')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
     const origin = req.headers.origin;
     if (origin) {
       const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
@@ -414,6 +466,12 @@ async function createApp() {
         res.status(204).end();
         return;
       }
+    }
+    if (req.path.startsWith('/api')) {
+      const reqStart = Date.now();
+      res.on('finish', () => {
+        observability.recordApiRequest(Date.now() - reqStart, res.statusCode);
+      });
     }
     next();
   });
@@ -446,6 +504,27 @@ async function createApp() {
       },
       websocket: wsStats,
       vaultConfigured: isVaultSecretConfigured(),
+    });
+  });
+
+  app.get('/api/ready', async (_req, res) => {
+    let sqliteReady = false;
+    try {
+      const diag = getDatabaseDiagnostics();
+      sqliteReady = Boolean(diag);
+    } catch {
+      sqliteReady = false;
+    }
+    const pgHealth = await pingPostgres();
+    const ready = sqliteReady;
+    res.status(ready ? 200 : 503).json({
+      status: ready ? 'ready' : 'not_ready',
+      timestamp: new Date().toISOString(),
+      sqlite: sqliteReady,
+      postgres: {
+        configured: pgHealth.configured,
+        connected: pgHealth.connected,
+      },
     });
   });
 
@@ -553,6 +632,19 @@ async function createApp() {
       res.json(backup);
     } catch {
       res.status(500).json({ error: 'Failed to export database backup.' });
+    }
+  });
+
+  app.get('/api/admin/architecture', requireAdmin, async (_req, res) => {
+    try {
+      const snapshot = await getVesperArchitectureSnapshot();
+      res.json(snapshot);
+    } catch (err) {
+      observability.recordUnhandledError(
+        'admin-architecture',
+        err instanceof Error ? err.message : 'Snapshot failed',
+      );
+      res.status(500).json({ error: 'Unable to load architecture diagnostics.' });
     }
   });
 
@@ -701,6 +793,7 @@ async function createApp() {
       hashPassword(password),
     );
     const token = issueSessionToken(user);
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       user,
@@ -738,6 +831,7 @@ async function createApp() {
       createdAt: existing.createdAt,
     };
     const token = issueSessionToken(user);
+    setSessionCookie(req, res, token);
     res.json({
       token,
       user,
@@ -745,9 +839,10 @@ async function createApp() {
     });
   });
 
-  app.post('/api/auth/guest', (_req, res) => {
+  app.post('/api/auth/guest', (req, res) => {
     const user = createGuestAccount();
     const token = issueSessionToken(user);
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       user,
@@ -777,6 +872,7 @@ async function createApp() {
         email: verified.email,
       });
       const token = issueSessionToken(user);
+      setSessionCookie(req, res, token);
       res.json({
         token,
         user,
@@ -814,6 +910,7 @@ async function createApp() {
 
     const adminUser = getAdminProfile();
     const token = issueSessionToken(adminUser);
+    setSessionCookie(req, res, token);
     res.status(201).json({
       token,
       user: adminUser,
@@ -851,6 +948,7 @@ async function createApp() {
 
     const adminUser = getAdminProfile();
     const token = issueSessionToken(adminUser);
+    setSessionCookie(req, res, token);
     res.json({
       token,
       user: adminUser,
@@ -863,6 +961,7 @@ async function createApp() {
     if (token) {
       revokeSessionToken(token);
     }
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -1093,7 +1192,11 @@ async function createApp() {
             createdAt: outcome.assistantMessage.createdAt,
           },
         ],
-      }).catch(() => {});
+      }).catch((err: unknown) => {
+        observability.recordDbError(
+          `pgUpsertConversationAndMessages: ${err instanceof Error ? err.message : 'write failed'}`,
+        );
+      });
 
       broadcastToUser(
         authUser.id,
@@ -1282,7 +1385,11 @@ async function createApp() {
             createdAt: outcome.assistantMessage.createdAt,
           },
         ],
-      }).catch(() => {});
+      }).catch((err: unknown) => {
+        observability.recordDbError(
+          `pgUpsertConversationAndMessages (stream): ${err instanceof Error ? err.message : 'write failed'}`,
+        );
+      });
 
       broadcastToUser(
         authUser.id,
@@ -2613,7 +2720,7 @@ async function createApp() {
 
   app.post(
     '/api/evaluations/run',
-    requireAuth,
+    requireAdmin,
     (_req: AuthenticatedRequest, res) => {
       const result = runControlledSelfEvaluationPass();
       res.json({
@@ -2625,7 +2732,7 @@ async function createApp() {
 
   app.post(
     '/api/evaluations/proposals/:id',
-    requireAuth,
+    requireAdmin,
     (req: AuthenticatedRequest, res) => {
       const { decision } = req.body ?? {};
       if (decision !== 'accepted' && decision !== 'dismissed') {
@@ -2799,9 +2906,22 @@ export class ErrorOverlay extends HTMLElement {}
   attachWebSocketServer(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
+    if (isProduction && !process.env.SESSION_SECRET?.trim()) {
+      logger.warn('security', 'SESSION_SECRET is not set; using ephemeral in-memory signing secret.');
+    }
     logger.info('server', `Vesper server listening on http://0.0.0.0:${PORT}`);
     initTrainingLoopOnServerStart();
   });
+
+  const gracefulShutdown = (signal: string) => {
+    logger.info('server', `Received ${signal}; shutting down gracefully.`);
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref();
+  };
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 createApp();

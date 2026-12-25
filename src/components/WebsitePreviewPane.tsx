@@ -12,6 +12,8 @@ import {
   Minimize2,
   Monitor,
   Smartphone,
+  Tablet,
+  Type as TypeIcon,
   X,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
@@ -19,6 +21,11 @@ import type { WebsiteArtifact } from '../types/assistant';
 import { formatHtmlDocument } from '../utils/codeFormatter';
 import { downloadWebsiteProjectZip } from '../utils/websiteZipExporter';
 import { splitArtifactCodeFiles, highlightCode } from '../utils/codeHighlighter';
+import {
+  applyGoogleFontPairing,
+  detectActiveFontPairingId,
+  GOOGLE_FONT_PAIRINGS,
+} from '../utils/typographyPairings';
 import { SeoMetaEditorModal } from './SeoMetaEditorModal';
 
 interface WebsitePreviewPaneProps {
@@ -34,8 +41,11 @@ export function WebsitePreviewPane({
   const [tab, setTab] = useState<'preview' | 'code'>('preview');
   const [codeFile, setCodeFile] = useState<'html' | 'css' | 'js'>('html');
   const [currentHtml, setCurrentHtml] = useState(artifact.html);
+  const [fontPairingId, setFontPairingId] = useState<string>(() =>
+    detectActiveFontPairingId(artifact.html),
+  );
   const [showSeoModal, setShowSeoModal] = useState(false);
-  const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [isExpanded, setIsExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [exportedZip, setExportedZip] = useState(false);
@@ -43,7 +53,13 @@ export function WebsitePreviewPane({
 
   useEffect(() => {
     setCurrentHtml(artifact.html);
+    setFontPairingId(detectActiveFontPairingId(artifact.html));
   }, [artifact.html]);
+
+  const handleFontPairingChange = (nextPairingId: string) => {
+    setFontPairingId(nextPairingId);
+    setCurrentHtml((prev) => applyGoogleFontPairing(prev, nextPairingId));
+  };
 
   const formattedHtml = useMemo(
     () => formatHtmlDocument(currentHtml) || currentHtml,
@@ -118,8 +134,12 @@ export function WebsitePreviewPane({
           <h2 className="truncate font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {artifact.title}
           </h2>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {isVideoArtifact ? 'Live Animated Video Player' : 'Interactive Software & Web Artifact'}
+          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">
+            {isVideoArtifact
+              ? 'Live Animated Video Player'
+              : artifact.websiteCategory && artifact.websiteLayout
+                ? `${artifact.websiteCategory} · ${artifact.websiteLayout}`
+                : 'Interactive Software & Web Artifact'}
           </p>
         </div>
 
@@ -164,6 +184,18 @@ export function WebsitePreviewPane({
                 }`}
               >
                 <Monitor className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewport('tablet')}
+                aria-label="Tablet preview width"
+                className={`rounded-md p-1.5 transition-colors ${
+                  viewport === 'tablet'
+                    ? 'bg-white text-zinc-900 shadow-xs dark:bg-zinc-900 dark:text-zinc-100'
+                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400'
+                }`}
+              >
+                <Tablet className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -275,6 +307,36 @@ export function WebsitePreviewPane({
         </div>
       </div>
 
+      {tab === 'preview' && !isVideoArtifact && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-4 py-1.5 dark:border-zinc-800 dark:bg-zinc-900/60">
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="vesper-font-pairing-select"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
+            >
+              <TypeIcon className="h-3.5 w-3.5 text-[#D97757]" />
+              <span>Typography</span>
+            </label>
+            <select
+              id="vesper-font-pairing-select"
+              aria-label="Select Google Fonts heading and body pairing"
+              value={fontPairingId}
+              onChange={(e) => handleFontPairingChange(e.target.value)}
+              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+            >
+              {GOOGLE_FONT_PAIRINGS.map((preset) => (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label} ({preset.category})
+                </option>
+              ))}
+            </select>
+          </div>
+          <span className="hidden font-mono text-[11px] text-zinc-500 dark:text-zinc-400 sm:inline">
+            Live Google Fonts pairing · included in HTML &amp; ZIP export
+          </span>
+        </div>
+      )}
+
       {tab === 'code' && (
         <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50 px-4 py-1.5 dark:border-zinc-800 dark:bg-zinc-900/60">
           <div className="flex items-center gap-1.5">
@@ -322,7 +384,11 @@ export function WebsitePreviewPane({
         {tab === 'preview' ? (
           <div
             className={`mx-auto h-full overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xs transition-all dark:border-zinc-800 ${
-              viewport === 'mobile' ? 'max-w-[390px]' : 'w-full'
+              viewport === 'mobile'
+                ? 'max-w-[390px]'
+                : viewport === 'tablet'
+                  ? 'max-w-[768px]'
+                  : 'w-full'
             }`}
           >
             <iframe

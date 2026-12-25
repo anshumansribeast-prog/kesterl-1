@@ -525,6 +525,17 @@ export interface PipelineTrace {
   summonedAgents?: OrchestratedAgentSummary[];
   pendingApprovalId?: string;
   executionMode?: 'parallel' | 'sequential' | 'hybrid';
+  vesperIntent?: {
+    intent: string;
+    confidence: number;
+    topic: string;
+    subIntents: string[];
+    tone: string;
+    websiteArchetype?: string;
+    websiteLayout?: string;
+    websiteComponents?: string[];
+    websiteIdeas?: string[];
+  };
 }
 
 export interface WebsiteArtifact {
@@ -532,6 +543,10 @@ export interface WebsiteArtifact {
   title: string;
   html: string;
   createdAt: string;
+  websiteCategory?: string;
+  websiteLayout?: string;
+  websiteComponents?: string[];
+  websiteClassificationConfidence?: number;
 }
 
 export interface ExecutionFileArtifact {

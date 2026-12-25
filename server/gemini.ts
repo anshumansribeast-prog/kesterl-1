@@ -73,29 +73,6 @@ function getClient(): GoogleGenAI {
   });
 }
 
-let cachedAudioAiKey: string | undefined;
-let cachedAudioAiClient: GoogleGenAI | null = null;
-
-function getAudioClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.');
-  }
-  if (!cachedAudioAiClient || cachedAudioAiKey !== apiKey) {
-    cachedAudioAiKey = apiKey;
-    cachedAudioAiClient = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-  }
-  return cachedAudioAiClient;
-}
-
 async function generateWithModelFallback(
   buildParams: (model: string) => GenerateContentParameters,
   preferredModel: string = PRIMARY_MODEL,
@@ -569,6 +546,7 @@ export async function generateChatGptStyleReply(input: {
 export async function generateWebsiteHtmlWithGemini(input: {
   prompt: string;
   recentContext?: string;
+  websiteConceptBrief?: string;
 }): Promise<{ title: string; html: string; replyText: string; modelUsed: string }> {
   const intent = analyzeWebsiteIntentAndDomain(input.prompt);
   const traceability = buildRequirementTraceabilitySpec(intent);
@@ -591,6 +569,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
     `- Navigation Links: ${architecture.navigation.map((n) => `${n.label} (${n.href})`).join(' | ')}`,
     ...architecture.sections.map((s) => `- Section #${s.id} "${s.heading}": ${s.summary}`),
     ``,
+    input.websiteConceptBrief ? `\n0. ${input.websiteConceptBrief}\n` : '',
     `3. TRACEABILITY REQUIREMENTS:`,
     ...traceability.map((r) => `- [${r.id}] ${r.requirement}`),
     input.recentContext
@@ -963,95 +942,3 @@ Avoid duplicating any of these already-trained topics: ${recentList}`,
     return [];
   }
 }
-
-export interface IndianTtsSynthesisResult {
-  audioBase64: string;
-  mimeType: string;
-  modelUsed: string;
-  locale: 'hi-IN' | 'en-IN';
-}
-
-const ttsAudioCache = new Map<string, IndianTtsSynthesisResult>();
-const MAX_TTS_CACHE_ENTRIES = 32;
-
-export async function synthesizeBilingualIndianSpeech(input: {
-  text: string;
-  styleDirective: string;
-  locale: 'hi-IN' | 'en-IN';
-  voicePersona?: 'Kore' | 'Puck' | 'Zephyr' | 'Charon' | 'Fenrir';
-  timeoutMs?: number;
-}): Promise<IndianTtsSynthesisResult> {
-  const audioAi = getAudioClient();
-  const voice = input.voicePersona || 'Kore';
-  const cleanText = input.text.trim().slice(0, 520);
-  if (!cleanText) {
-    throw new Error('Speech synthesis text cannot be empty.');
-  }
-
-  const cacheKey = `${input.locale}::${voice}::${input.styleDirective.slice(0, 48)}::${cleanText}`;
-  const cached = ttsAudioCache.get(cacheKey);
-  if (cached) {
-    return cached;
-  }
-
-  const effectiveTimeoutMs = Math.max(900, Math.min(4500, input.timeoutMs ?? 2400));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  try {
-    const interaction = await Promise.race([
-      audioAi.interactions.create({
-        model: 'gemini-3.8-flash-lite-tts',
-        input: [
-          {
-            type: 'text',
-            text: cleanText,
-            annotations: [
-              {
-                type: 'speech_metadata',
-                style: input.styleDirective,
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language: input.locale,
-              voice,
-            },
-          ],
-        },
-        store: false,
-      }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error('Gemini TTS timed out; falling back to Indian Web Speech.'));
-        }, effectiveTimeoutMs);
-      }),
-    ]);
-
-    const audio = interaction.output_audio;
-    if (!audio?.data) {
-      throw new Error('TTS model returned no audio output.');
-    }
-
-    const result: IndianTtsSynthesisResult = {
-      audioBase64: audio.data,
-      mimeType: audio.mime_type || 'audio/wav',
-      modelUsed: 'gemini-3.8-flash-lite-tts',
-      locale: input.locale,
-    };
-
-    if (ttsAudioCache.size >= MAX_TTS_CACHE_ENTRIES) {
-      const oldestKey = ttsAudioCache.keys().next().value;
-      if (oldestKey) ttsAudioCache.delete(oldestKey);
-    }
-    ttsAudioCache.set(cacheKey, result);
-
-    return result;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-

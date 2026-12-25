@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test server/*.test.ts",
+    "test": "tsx --test server/*.test.ts server/core/*.test.ts src/offline/*.test.ts src/utils/*.test.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {
