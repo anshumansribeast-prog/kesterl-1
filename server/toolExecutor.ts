@@ -141,7 +141,8 @@ export function isPrivateOrUnsafeHost(rawUrl: string): boolean {
   try {
     const url = new URL(rawUrl);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
-    const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, '');
+    const rawHost = url.hostname.toLowerCase();
+    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
     if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host === 'metadata.google.internal') return true;
     // Reject IPv6 literals entirely for external provider URLs; this covers loopback,
     // link-local, unique-local and IPv4-mapped IPv6 representations.
