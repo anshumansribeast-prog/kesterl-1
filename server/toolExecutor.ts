@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import vm from 'node:vm';
 import { sql } from 'drizzle-orm';
 import { db, isPostgresConfigured } from '../src/db/index.ts';
 import {
@@ -181,53 +180,10 @@ async function runDbInspect(): Promise<{ summary: string; data: unknown }> {
   };
 }
 
-function runCodeSandbox(code: string): { summary: string; data: unknown } {
-  const clean = code.trim();
-  if (!clean) throw new Error('Code snippet cannot be empty.');
-  if (clean.length > 4000) throw new Error('Code snippet exceeds 4000-character limit.');
-  if (/\b(process|require|import|globalThis|fetch|fs|child_process|eval|Function)\b/.test(clean)) {
-    throw new Error('Blocked unsafe identifier inside isolated code sandbox.');
-  }
-
-  const logs: string[] = [];
-  const sandboxConsole = {
-    log: (...items: unknown[]) => {
-      if (logs.length < 40) {
-        logs.push(items.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
-      }
-    },
-  };
-  const context = vm.createContext(
-    Object.freeze({
-      console: sandboxConsole,
-      Math,
-      JSON,
-      Date,
-      Array,
-      Object,
-      Number,
-      String,
-      Boolean,
-      RegExp,
-      Map,
-      Set,
-    }),
-  );
-
-  const script = new vm.Script(`"use strict";\n${clean}`, { filename: 'kestrel-sandbox.js' });
-  const result = script.runInContext(context, { timeout: 1000 });
-  const resultPreview =
-    result === undefined ? 'undefined' : typeof result === 'object' ? JSON.stringify(result) : String(result);
-
-  return {
-    summary: `Executed isolated JS snippet (${logs.length} log line(s), return=${resultPreview.slice(0, 120)}).`,
-    data: {
-      returnValue: resultPreview.slice(0, 2000),
-      logs,
-      isolated: true,
-      timeoutMs: 1000,
-    },
-  };
+function runCodeSandbox(_code: string): never {
+  // Node's vm module is not a security boundary. Never execute untrusted
+  // user/model code inside the application process.
+  throw new Error('Code execution is disabled until an OS-isolated runtime is configured.');
 }
 
 async function runFileDocExtractor(ownerId: string, args: Record<string, unknown>) {
@@ -410,6 +366,12 @@ export async function executeBackendTool(
   if (!schemaDef) {
     return finalize(false, `Unknown backend tool "${input.toolId}".`, {
       error: `Tool "${input.toolId}" has no registered backend implementation.`,
+    });
+  }
+
+  if (schemaDef.permissionLevel === 'ADMIN' && !input.isAdmin) {
+    return finalize(false, 'Denied ' + input.toolId + ' (admin required).', {
+      error: 'Admin role is required for this tool.',
     });
   }
 
