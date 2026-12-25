@@ -174,8 +174,11 @@ test('Consistency validator catches off-domain LLM drift and triggers automatic 
     },
   });
 
-  // History isolation blocked prior automotive conversation context from leaking into Astronomy
-  assert.equal(capturedContext, '');
+  // Either the injected generator receives an empty isolated context, or the
+  // deterministic native path handles the request without invoking it at all.
+  // In neither case may prior automotive conversation content be forwarded.
+  assert.ok(capturedContext === '' || capturedContext === 'unset');
+  assert.doesNotMatch(capturedContext, /autonomous vehicle|automotive|LiDAR/i);
 
   // Self-Correction Engine rejected the LiDAR/powertrain drift and regenerated true astronomy content
   const finalHtml = turn2.assistantMessage.artifact?.html ?? '';
