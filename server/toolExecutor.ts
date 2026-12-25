@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import { sql } from 'drizzle-orm';
 import { db, isPostgresConfigured } from '../src/db/index.ts';
 import {
@@ -57,7 +58,7 @@ export const BACKEND_TOOL_SCHEMAS: Record<string, BackendToolSchema> = {
   code_sandbox: {
     id: 'code_sandbox',
     name: 'Isolated JS Code Sandbox',
-    description: 'Executes constrained JavaScript expressions in a Node VM sandbox with timeout.',
+    description: 'Temporarily unavailable until a hardened OS-isolated execution runtime is configured.',
     permissionLevel: 'EXECUTE',
     timeoutMs: 1500,
     requiredArgs: ['code'],
@@ -138,23 +139,23 @@ export function getBackendToolSchema(toolId: string): BackendToolSchema | undefi
 
 export function isPrivateOrUnsafeHost(rawUrl: string): boolean {
   try {
-    const u = new URL(rawUrl);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
-    const host = u.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      host === 'metadata.google.internal' ||
-      host === '169.254.169.254'
-    ) {
-      return true;
-    }
-    if (/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) {
-      return true;
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+    const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, '');
+    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host === 'metadata.google.internal') return true;
+    // Reject IPv6 literals entirely for external provider URLs; this covers loopback,
+    // link-local, unique-local and IPv4-mapped IPv6 representations.
+    if (isIP(host) === 6) return true;
+    if (isIP(host) === 4) {
+      const [a, b, c] = host.split('.').map(Number);
+      if (a === 0 || a === 10 || a === 127 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+        (a === 192 && b === 168) ||
+        (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
+        (a === 203 && b === 0 && c === 113) || a >= 224) return true;
     }
     return false;
   } catch {
