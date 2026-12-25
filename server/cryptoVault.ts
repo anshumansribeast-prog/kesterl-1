@@ -14,6 +14,9 @@ function getMasterKey(): Buffer {
   if (sessionFallback && sessionFallback.length >= 16) {
     return crypto.createHash('sha256').update(`vault:${sessionFallback}`, 'utf8').digest();
   }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('API_KEY_ENCRYPTION_SECRET (or a stable SESSION_SECRET fallback) must be configured in production; refusing to encrypt keys with a restart-unstable key.');
+  }
   if (!ephemeralKey) {
     ephemeralKey = crypto.randomBytes(32);
     if (!warnedEphemeral) {
