@@ -403,7 +403,7 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
 ];
 
 export function resolveDefaultSqlitePath(): string {
-  return path.resolve(process.cwd(), 'data', 'kestrel-brain.sqlite');
+  return path.resolve(process.env.VESPER_DATA_DIR || path.join(process.cwd(), 'data'), 'kestrel-brain.sqlite');
 }
 
 export function initSqliteDb(customPath?: string): DatabaseSync {
