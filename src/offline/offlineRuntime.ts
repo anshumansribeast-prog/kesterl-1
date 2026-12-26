@@ -1451,6 +1451,41 @@ export async function handleOfflineApiRequest(
     return jsonResponse(buildSnapshotForUser(store, authUser));
   }
 
+  if (method === 'GET' && pathname === '/api/export/bundle') {
+    const format = parsedUrl.searchParams.get('format') === 'markdown' ? 'markdown' : 'json';
+    const userMemories = store.memoryNotes.filter((n) => n.ownerId === authUser.id);
+    const bundle = {
+      version: '1.0',
+      timestamp: new Date().toISOString(),
+      exportedBy: authUser.email,
+      verifiedFacts: store.verifiedFacts,
+      memoryNotes: userMemories,
+      projectProfiles: store.projectProfiles,
+      trainingLogs: [],
+    };
+    if (format === 'markdown') {
+      const mdLines = [
+        `# Vesper Knowledge & Memory Backup Bundle`,
+        `**Exported At:** ${bundle.timestamp}`,
+        `**Exported By:** ${bundle.exportedBy}`,
+        ``,
+        `## 1. Verified Facts (${store.verifiedFacts.length})`,
+        ...store.verifiedFacts.map((f) => `### ${f.topic}\n- **Category:** ${f.category}\n- **Summary:** ${f.summary}\n`),
+        ``,
+        `## 2. Memory Notes (${userMemories.length})`,
+        ...userMemories.map((m) => `- **[${m.category}]** ${m.content}`),
+      ];
+      return new Response(mdLines.join('\n'), {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="vesper-knowledge-backup.md"',
+        },
+      });
+    }
+    return jsonResponse(bundle);
+  }
+
   // Create conversation
   if (method === 'POST' && pathname === '/api/conversations') {
     const now = new Date().toISOString();

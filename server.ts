@@ -88,6 +88,7 @@ import {
   upsertFirebaseUserAccount,
   upsertProjectProfile,
   upsertVerifiedFact,
+  listAllVerifiedFacts,
 } from './server/store.ts';
 import {
   AUDIT_FOCUS_OPTIONS,
@@ -679,6 +680,60 @@ async function createApp() {
       res.json(backup);
     } catch {
       res.status(500).json({ error: 'Failed to export database backup.' });
+    }
+  });
+
+  app.get('/api/export/bundle', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const authUser = req.authUser!;
+      const format = req.query.format === 'markdown' ? 'markdown' : 'json';
+      const verifiedFacts = listAllVerifiedFacts();
+      const memoryNotes = listMemoryNotesForOwner(authUser.id);
+      const projectProfiles = listProjectProfiles();
+      const usage = getDailyUsage(authUser.id, 'pro', authUser.role === 'admin');
+      const tokenEvents = listUserTokenEventsSince(authUser.id, new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString(), 200);
+
+      const bundle = {
+        version: '1.0',
+        timestamp: new Date().toISOString(),
+        exportedBy: authUser.email,
+        verifiedFacts,
+        memoryNotes,
+        projectProfiles,
+        usage,
+        trainingLogs: tokenEvents,
+      };
+
+      if (format === 'markdown') {
+        const mdLines = [
+          `# Vesper Knowledge & Memory Backup Bundle`,
+          `**Exported At:** ${bundle.timestamp}`,
+          `**Exported By:** ${bundle.exportedBy}`,
+          ``,
+          `## 1. Verified Facts (${verifiedFacts.length})`,
+          ...verifiedFacts.map((f: VerifiedFact) => `### ${f.topic}\n- **Category:** ${f.category}\n- **Summary:** ${f.summary}\n- **Sources:** ${(f.sourceUrls || []).join(', ')}\n`),
+          ``,
+          `## 2. Memory Notes (${memoryNotes.length})`,
+          ...memoryNotes.map((m) => `- **[${m.category}]** ${m.content} *(Updated: ${m.updatedAt})*`),
+          ``,
+          `## 3. Project Profiles (${projectProfiles.length})`,
+          ...projectProfiles.map((p) => `- **${p.name}** (${p.domain}): ${p.description}`),
+          ``,
+          `## 4. Usage & Training Activity (${tokenEvents.length} recent events)`,
+          `- **Messages Used Today:** ${usage.messagesUsed}`,
+          `- **Images Used Today:** ${usage.imagesUsed}`,
+          `- **Tokens Used Today:** ${usage.tokensUsed ?? 0}`,
+        ];
+        res.setHeader('Content-Disposition', 'attachment; filename="vesper-knowledge-backup.md"');
+        res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+        res.send(mdLines.join('\n'));
+        return;
+      }
+
+      res.setHeader('Content-Disposition', 'attachment; filename="vesper-knowledge-backup.json"');
+      res.json(bundle);
+    } catch {
+      res.status(500).json({ error: 'Failed to generate export bundle.' });
     }
   });
 

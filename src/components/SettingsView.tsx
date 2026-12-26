@@ -693,6 +693,65 @@ export function SettingsView({
           )}
         </section>
 
+        {/* Offline Knowledge & Memory Backup */}
+        <section className="space-y-4 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-5 dark:border-[#1E293B] dark:bg-[#0F172A]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Database className="h-4 w-4 text-[#10B981]" />
+              <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                Offline Knowledge &amp; Memory Backup
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await authFetch('/api/export/bundle?format=json');
+                    if (!res.ok) throw new Error('Export failed');
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'vesper-knowledge-backup.json';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch {
+                    setError('Could not export JSON backup bundle.');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#10B981] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#059669]"
+              >
+                <span>Export JSON Bundle</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await authFetch('/api/export/bundle?format=markdown');
+                    if (!res.ok) throw new Error('Export failed');
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'vesper-knowledge-backup.md';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  } catch {
+                    setError('Could not export Markdown backup bundle.');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-xs transition-colors hover:bg-[#F8FAFC] dark:border-[#1E293B] dark:bg-[#1E293B] dark:text-[#F8FAFC]"
+              >
+                <span>Export Markdown</span>
+              </button>
+            </div>
+          </div>
+          <p className="text-xs text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
+            Download a structured backup containing all verified facts, training activity, memory notes, and project profiles for offline archiving or migration.
+          </p>
+        </section>
+
         {/* Deployment & Hosting Center */}
         <section className="space-y-4 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
           <div className="flex flex-wrap items-center justify-between gap-3">
