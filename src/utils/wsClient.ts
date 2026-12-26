@@ -1,3 +1,5 @@
+export const COOKIE_SESSION_MARKER = '__http_only_cookie__';
+
 export type WsConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
 export interface WsIncomingEvent {
@@ -122,8 +124,10 @@ class KestrelWebSocketClient {
           socket.close();
           return;
         }
-        // Authenticate via first frame instead of putting token in URL query string
-        socket.send(JSON.stringify({ type: 'auth', token: this.token }));
+        // Rely on HttpOnly vesper_session cookie during upgrade unless an offline/memory token is active
+        if (this.token !== COOKIE_SESSION_MARKER) {
+          socket.send(JSON.stringify({ type: 'auth', token: this.token }));
+        }
       };
 
       socket.onmessage = (evt) => {

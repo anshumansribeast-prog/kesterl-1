@@ -99,33 +99,35 @@ export function resolveAppOrigin(input: {
   protocol?: string;
   allowedOrigins?: ReadonlySet<string>;
 }): string {
-  const tryParseOrigin = (raw?: string): string | null => {
+  const tryParseOrigin = (raw?: string): URL | null => {
     const clean = (raw || '').trim();
     if (!clean || clean === 'MY_APP_URL') return null;
     try {
       const parsed = new URL(clean);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-      return parsed.origin;
+      return parsed;
     } catch {
       return null;
     }
   };
 
-  const configuredOrigin = tryParseOrigin(input.appUrl);
-  const reqOrigin = tryParseOrigin(input.originHeader);
+  const configuredOrigin = tryParseOrigin(input.appUrl)?.origin ?? null;
+  const reqOriginUrl = tryParseOrigin(input.originHeader);
+  const cleanHost = (input.hostHeader || '').split(',')[0].trim().toLowerCase();
+  const isValidHost = /^[a-z0-9.-]+(?::\d{1,5})?$/.test(cleanHost);
 
-  if (reqOrigin && input.allowedOrigins?.has(reqOrigin)) {
-    return reqOrigin;
+  if (reqOriginUrl) {
+    const origin = reqOriginUrl.origin;
+    const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    const matchesRequestHost = isValidHost && reqOriginUrl.host.toLowerCase() === cleanHost;
+    if (input.allowedOrigins?.has(origin) || matchesRequestHost || isLocalOrigin) {
+      return origin;
+    }
   }
   if (configuredOrigin) {
     return configuredOrigin;
   }
-  if (reqOrigin) {
-    return reqOrigin;
-  }
-
-  const cleanHost = (input.hostHeader || '').trim();
-  if (/^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(cleanHost)) {
+  if (isValidHost) {
     const proto = input.protocol === 'https' ? 'https' : 'http';
     return `${proto}://${cleanHost}`;
   }

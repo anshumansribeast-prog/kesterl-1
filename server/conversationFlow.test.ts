@@ -48,8 +48,8 @@ const SAMPLE_PROJECTS: ProjectWebsiteProfile[] = [
 test('loadSystemPrompt loads standalone file and places system prompt first', () => {
   const prompt = loadSystemPrompt();
   assert.match(prompt, /You are Vesper/i);
-  assert.match(prompt, /CONVERSATION & VOICE STYLE/);
-  assert.match(prompt, /DUAL-MODE INTELLIGENCE/);
+  assert.match(prompt, /CORE DOCTRINE/);
+  assert.match(prompt, /DUAL-MODE ADAPTABILITY/);
   assert.match(prompt, /MEMORY/);
   assert.doesNotMatch(prompt, /laptop activity bridge/i);
 

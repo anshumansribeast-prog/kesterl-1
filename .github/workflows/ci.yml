@@ -24,6 +24,16 @@ jobs:
         uses: oven-sh/setup-bun@v2
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      - name: Secret and env hygiene check
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\.|$)' | grep -vE '\.env\.example$'; then
+            echo "Error: Tracked .env file detected in repository."
+            exit 1
+          fi
+          if git grep -nIE '(sk_(live|test)_[0-9A-Za-z]{16,}|rk_(live|test)_[0-9A-Za-z]{16,}|ghp_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|-----BEGIN (RSA|EC|OPENSSH|PGP|PRIVATE) KEY-----)' -- ':(exclude)*.test.ts' ':(exclude)walkthrough.md'; then
+            echo "Error: Potential secret or private key detected in tracked files."
+            exit 1
+          fi
       - name: Type check
         run: bun run check
       - name: Unit and integration tests

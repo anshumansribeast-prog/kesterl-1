@@ -25,10 +25,12 @@ export const NETLIFY_CONFIG_CONTENT = `[build]
 `;
 
 export const ENV_EXAMPLE_CONTENT = `# Kestrel Production Environment Variables
-GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_API_KEY=
 PORT=3000
-STRIPE_SECRET_KEY=your_stripe_secret_key_here
-STRIPE_WEBHOOK_SECRET=your_stripe_webhook_secret_here
+SESSION_SECRET=
+API_KEY_ENCRYPTION_SECRET=
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
 `;
 
 export function downloadDeploymentConfigs() {

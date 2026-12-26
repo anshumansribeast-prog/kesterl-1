@@ -29,7 +29,7 @@ import {
   kestrelFetch,
   safeParseJsonResponse,
 } from './utils/kestrelApi';
-import { wsClient } from './utils/wsClient';
+import { COOKIE_SESSION_MARKER, wsClient } from './utils/wsClient';
 import {
   AUTH_PATH,
   extractConversationIdFromPathname,
@@ -85,26 +85,8 @@ import type {
   VerifiedFact,
 } from './types/assistant';
 
-const TOKEN_STORAGE_KEY = 'kestrel_auth_token';
-
-function readStoredToken(): string | null {
-  try {
-    return window.localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredToken(token: string | null): void {
-  try {
-    if (token) {
-      window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } else {
-      window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage access errors in restricted contexts
-  }
+function toOfflineCacheHandle(token: string, userId: string): string {
+  return token.startsWith('offline-tok') ? token : `offline-cache-${userId}`;
 }
 
 export default function App() {
@@ -157,6 +139,7 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.removeItem('kestrel_session_start_time');
+      window.localStorage.removeItem('kestrel_auth_token');
     } catch {
       // Ignore storage errors
     }
@@ -167,8 +150,10 @@ export default function App() {
 
   const applyAuthenticatedSnapshot = useCallback(
     (token: string, nextSnapshot: AssistantStateSnapshot) => {
-      writeStoredToken(token);
-      syncSnapshotToOfflineCache(token, nextSnapshot);
+      syncSnapshotToOfflineCache(
+        toOfflineCacheHandle(token, nextSnapshot.user.id),
+        nextSnapshot,
+      );
       setAuthToken(token);
       setSnapshot(nextSnapshot);
       const currentPath = pathnameRef.current.toLowerCase();
@@ -198,7 +183,6 @@ export default function App() {
   );
 
   const clearLocalSession = useCallback(() => {
-    writeStoredToken(null);
     setAuthToken(null);
     setSnapshot(null);
     setCloudFacts([]);
@@ -235,8 +219,10 @@ export default function App() {
         snapshot?: AssistantStateSnapshot;
       }>(res);
       if (typeof data.token === 'string' && data.snapshot) {
-        writeStoredToken(data.token);
-        syncSnapshotToOfflineCache(data.token, data.snapshot);
+        syncSnapshotToOfflineCache(
+          toOfflineCacheHandle(data.token, data.snapshot.user.id),
+          data.snapshot,
+        );
         setAuthToken(data.token);
         setSnapshot(data.snapshot);
         return {
@@ -258,19 +244,13 @@ export default function App() {
         setAuthStatus(data);
       }
 
-      const stored = readStoredToken();
-      if (stored) {
-        const stateRes = await kestrelFetch('/api/state', {
-          headers: { Authorization: `Bearer ${stored}` },
-        });
-        if (stateRes.ok) {
-          const restoredSnapshot =
-            await safeParseJsonResponse<AssistantStateSnapshot>(stateRes);
-          applyAuthenticatedSnapshot(stored, restoredSnapshot);
-          setLoadError(null);
-          return;
-        }
-        writeStoredToken(null);
+      const stateRes = await kestrelFetch('/api/state');
+      if (stateRes.ok) {
+        const restoredSnapshot =
+          await safeParseJsonResponse<AssistantStateSnapshot>(stateRes);
+        applyAuthenticatedSnapshot(COOKIE_SESSION_MARKER, restoredSnapshot);
+        setLoadError(null);
+        return;
       }
 
       const renewed = await renewFirebaseSession();
@@ -291,7 +271,10 @@ export default function App() {
 
   useEffect(() => {
     if (authToken && snapshot) {
-      syncSnapshotToOfflineCache(authToken, snapshot);
+      syncSnapshotToOfflineCache(
+        toOfflineCacheHandle(authToken, snapshot.user.id),
+        snapshot,
+      );
     }
   }, [authToken, snapshot]);
 
@@ -306,7 +289,7 @@ export default function App() {
   const authFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers || {});
-      if (authToken) {
+      if (authToken && authToken !== COOKIE_SESSION_MARKER) {
         headers.set('Authorization', `Bearer ${authToken}`);
       }
       const response = await kestrelFetch(input, { ...init, headers });

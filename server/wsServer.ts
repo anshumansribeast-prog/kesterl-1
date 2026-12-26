@@ -44,12 +44,52 @@ function sendJson(ws: WebSocket, event: WsServerEvent): void {
   }
 }
 
+export function isAllowedWsOrigin(req: http.IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true; // Non-browser clients without Origin header
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    if (isLocal) return true;
+
+    const reqHostRaw =
+      (typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host']
+        : req.headers.host) || '';
+    const reqHost = reqHostRaw.split(',')[0].trim().toLowerCase();
+    if (reqHost && parsed.host.toLowerCase() === reqHost) {
+      return true;
+    }
+
+    const allowedList = (process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (process.env.APP_URL?.trim()) {
+      try {
+        allowedList.push(new URL(process.env.APP_URL.trim()).origin);
+      } catch {
+        // ignore invalid APP_URL
+      }
+    }
+    return allowedList.includes(parsed.origin);
+  } catch {
+    return false;
+  }
+}
+
 export function attachWebSocketServer(server: http.Server): WebSocketServer {
   if (wss) return wss;
 
   wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 1024 });
 
   wss.on('connection', (ws, req) => {
+    if (!isAllowedWsOrigin(req)) {
+      ws.close(4003, 'Forbidden WebSocket origin');
+      return;
+    }
+
     const authHeader = req.headers.authorization;
     const tokenFromHeader = authHeader?.startsWith('Bearer ')
       ? authHeader.slice(7).trim()
@@ -60,9 +100,18 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
     const initialToken = tokenFromHeader || tokenFromCookie;
 
     let session: AuthenticatedSocket | null = null;
+    const authTimeout = setTimeout(() => {
+      if (!session && ws.readyState === WebSocket.OPEN) {
+        ws.close(4001, 'Authentication timeout');
+      }
+    }, 5_000);
+    if (typeof authTimeout.unref === 'function') {
+      authTimeout.unref();
+    }
 
     const registerSession = (user: AuthUser) => {
       if (session) return;
+      clearTimeout(authTimeout);
       session = {
         ws,
         user,
@@ -107,18 +156,25 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
           conversationId?: string;
         };
 
-        if (msg.type === 'auth' && typeof msg.token === 'string') {
-          void verifySessionTokenPersistent(msg.token.trim())
-            .then((verified) => {
-              if (!verified) {
+        if (msg.type === 'auth') {
+          if (session) {
+            return;
+          }
+          if (typeof msg.token === 'string' && msg.token.trim()) {
+            void verifySessionTokenPersistent(msg.token.trim())
+              .then((verified) => {
+                if (!verified) {
+                  ws.close(4001, 'Authentication failed');
+                  return;
+                }
+                registerSession(verified.user);
+              })
+              .catch(() => {
                 ws.close(4001, 'Authentication failed');
-                return;
-              }
-              registerSession(verified.user);
-            })
-            .catch(() => {
-              ws.close(4001, 'Authentication failed');
-            });
+              });
+          } else {
+            ws.close(4001, 'Authentication failed');
+          }
           return;
         }
 
@@ -144,6 +200,7 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
     });
 
     ws.on('close', () => {
+      clearTimeout(authTimeout);
       if (session) {
         clients.delete(session);
         session = null;
@@ -151,6 +208,7 @@ export function attachWebSocketServer(server: http.Server): WebSocketServer {
     });
 
     ws.on('error', () => {
+      clearTimeout(authTimeout);
       if (session) {
         clients.delete(session);
         session = null;

@@ -121,7 +121,7 @@ export function validatePublicAuditUrl(rawUrl: string): {
   };
 }
 
-async function assertPublicDnsResolution(hostname: string): Promise<void> {
+export async function assertPublicDnsResolution(hostname: string): Promise<void> {
   if (net.isIP(hostname)) {
     if (isRestrictedIpAddress(hostname)) {
       throw new Error('Blocked private or reserved IP address.');

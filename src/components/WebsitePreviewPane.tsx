@@ -66,6 +66,21 @@ export function WebsitePreviewPane({
     [currentHtml],
   );
 
+  const previewSrcDoc = useMemo(() => {
+    if (
+      !/(?:localStorage|sessionStorage)/.test(currentHtml) ||
+      currentHtml.includes('id="_kmem_shim"')
+    ) {
+      return currentHtml;
+    }
+    const shim =
+      '<script id="_kmem_shim">(function(){var m=function(){var s={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(s,k)?s[k]:null;},setItem:function(k,v){s[String(k)]=String(v);},removeItem:function(k){delete s[String(k)];},clear:function(){s={};},key:function(i){return Object.keys(s)[i]||null;},get length(){return Object.keys(s).length;}};};try{void window.localStorage;}catch(_){try{Object.defineProperty(window,"localStorage",{value:m()});}catch(__){}}try{void window.sessionStorage;}catch(_){try{Object.defineProperty(window,"sessionStorage",{value:m()});}catch(__){}}})();</script>';
+    if (/<head[^>]*>/i.test(currentHtml)) {
+      return currentHtml.replace(/<head[^>]*>/i, (match) => `${match}${shim}`);
+    }
+    return `${shim}${currentHtml}`;
+  }, [currentHtml]);
+
   const splitFiles = useMemo(
     () => splitArtifactCodeFiles(formattedHtml),
     [formattedHtml],
@@ -393,8 +408,8 @@ export function WebsitePreviewPane({
           >
             <iframe
               title={artifact.title}
-              srcDoc={currentHtml}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
+              srcDoc={previewSrcDoc}
+              sandbox="allow-scripts allow-forms allow-modals"
               className="h-full w-full bg-white"
             />
           </div>

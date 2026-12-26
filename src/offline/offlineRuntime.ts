@@ -914,7 +914,14 @@ export function syncSnapshotToOfflineCache(
   snapshot: AssistantStateSnapshot,
 ): void {
   const store = loadStore();
-  store.sessions[token] = snapshot.user;
+  const safeSessionKey =
+    !token ||
+    token === '__http_only_cookie__' ||
+    token.includes('.') ||
+    token.length > 48
+      ? `offline-cache-${snapshot.user.id}`
+      : token;
+  store.sessions[safeSessionKey] = snapshot.user;
 
   // Replace current user's conversations & memory notes with latest authoritative snapshot
   const otherConvs = store.conversations.filter(

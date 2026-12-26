@@ -553,22 +553,66 @@ export function formatHtmlDocument(rawHtml: string): string {
         } else if (needsCodeFormatting(bodyRaw, 60)) {
           const candidateJs = formatJsBlock(bodyRaw, innerPad);
           const isModule = /\b(import|export)\s+/m.test(bodyRaw);
-          let rawOk = true;
-          let candidateOk = true;
-          if (!isModule) {
-            try {
-              // eslint-disable-next-line no-new-func
-              new Function(bodyRaw);
-            } catch {
-              rawOk = false;
+          const hasBalancedJsSyntax = (source: string): boolean => {
+            const stack: string[] = [];
+            let quote: '"' | "'" | '`' | null = null;
+            let inLineComment = false;
+            let inBlockComment = false;
+            for (let i = 0; i < source.length; i++) {
+              const ch = source[i];
+              const next = source[i + 1];
+              if (inLineComment) {
+                if (ch === '\n') inLineComment = false;
+                continue;
+              }
+              if (inBlockComment) {
+                if (ch === '*' && next === '/') {
+                  inBlockComment = false;
+                  i++;
+                }
+                continue;
+              }
+              if (quote) {
+                if (ch === '\\') {
+                  i++;
+                  continue;
+                }
+                if (quote === '`' && ch === '$' && next === '{') {
+                  stack.push('}');
+                  quote = null;
+                  i++;
+                  continue;
+                }
+                if (ch === quote) {
+                  quote = null;
+                }
+                continue;
+              }
+              if (ch === '/' && next === '/') {
+                inLineComment = true;
+                i++;
+                continue;
+              }
+              if (ch === '/' && next === '*') {
+                inBlockComment = true;
+                i++;
+                continue;
+              }
+              if (ch === '"' || ch === "'" || ch === '`') {
+                quote = ch;
+                continue;
+              }
+              if (ch === '(') stack.push(')');
+              else if (ch === '[') stack.push(']');
+              else if (ch === '{') stack.push('}');
+              else if (ch === ')' || ch === ']' || ch === '}') {
+                if (stack.length === 0 || stack.pop() !== ch) return false;
+              }
             }
-            try {
-              // eslint-disable-next-line no-new-func
-              new Function(candidateJs);
-            } catch {
-              candidateOk = false;
-            }
-          }
+            return !quote && !inBlockComment && stack.length === 0;
+          };
+          const rawOk = isModule || hasBalancedJsSyntax(bodyRaw);
+          const candidateOk = isModule || hasBalancedJsSyntax(candidateJs);
           formattedScript = !candidateOk && rawOk ? reindentOriginal(bodyRaw) : candidateJs;
         } else {
           formattedScript = reindentOriginal(bodyRaw);

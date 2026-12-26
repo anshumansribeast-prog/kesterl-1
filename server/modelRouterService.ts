@@ -15,6 +15,7 @@ import { decryptSecret } from './cryptoVault.ts';
 import { generateChatGptStyleReply, getGeminiModelCooldownSnapshot, hasGeminiApiKey } from './gemini.ts';
 import { listModelUsageLogs, recordModelUsage } from './sqliteDb.ts';
 import { isPrivateOrUnsafeHost } from './toolExecutor.ts';
+import { assertPublicDnsResolution } from './websiteAuditor.ts';
 
 export type ModelProviderId =
   | 'gemini'
@@ -380,11 +381,10 @@ export async function callProviderCompletion(input: {
         throw new Error(`${input.provider} API key is not configured.`);
       }
       const endpoint = `${(creds.baseUrl || '').replace(/\/+$/, '')}/chat/completions`;
-      if (input.provider === 'openrouter' || input.provider === 'openai' || input.provider === 'groq') {
-        if (isPrivateOrUnsafeHost(endpoint)) {
-          throw new Error(`Unsafe base URL rejected for provider ${input.provider}.`);
-        }
+      if (isPrivateOrUnsafeHost(endpoint)) {
+        throw new Error(`Unsafe base URL rejected for provider ${input.provider}.`);
       }
+      await assertPublicDnsResolution(new URL(endpoint).hostname);
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${creds.apiKey}`,
@@ -438,6 +438,7 @@ export async function callProviderCompletion(input: {
       if (isPrivateOrUnsafeHost(endpoint)) {
         throw new Error('Unsafe base URL rejected for Anthropic.');
       }
+      await assertPublicDnsResolution(new URL(endpoint).hostname);
       const res = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -486,8 +487,18 @@ export async function callProviderCompletion(input: {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         throw new Error('Invalid OLLAMA_BASE_URL scheme.');
       }
+      const ollamaHost = parsed.hostname.toLowerCase();
+      if (
+        ollamaHost === '169.254.169.254' ||
+        ollamaHost.startsWith('169.254.') ||
+        ollamaHost === 'metadata.google.internal' ||
+        ollamaHost === 'metadata'
+      ) {
+        throw new Error('Unsafe OLLAMA_BASE_URL metadata host rejected.');
+      }
       const res = await fetch(parsed.toString(), {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: modelId,

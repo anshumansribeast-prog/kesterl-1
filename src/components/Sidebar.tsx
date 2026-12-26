@@ -63,14 +63,14 @@ export function VesperMark({ className = 'h-7 w-7' }: { className?: string }) {
       fill="none"
       aria-hidden="true"
     >
-      <rect width="36" height="36" rx="9" fill="#D97757" />
+      <rect width="36" height="36" rx="9" fill="#10B981" />
       <path
         d="M18 7.5v21M9 12.75l18 10.5M27 12.75L9 23.25"
-        stroke="#FAF9F5"
+        stroke="#F8FAFC"
         strokeWidth="2.4"
         strokeLinecap="round"
       />
-      <circle cx="18" cy="18" r="2.2" fill="#D97757" stroke="#FAF9F5" strokeWidth="1.6" />
+      <circle cx="18" cy="18" r="2.2" fill="#10B981" stroke="#F8FAFC" strokeWidth="1.6" />
     </svg>
   );
 }
@@ -143,12 +143,12 @@ export function Sidebar({
   const content = (
     <aside
       aria-label="Workspace navigation"
-      className="flex h-full w-64 flex-col border-r border-[#E6E3DA] bg-[#F3F1EA] dark:border-[#3A3832] dark:bg-[#21201D]"
+      className="flex h-full w-64 flex-col border-r border-[#E2E8F0] bg-[#F1F5F9] dark:border-[#1E293B] dark:bg-[#0B0F19]"
     >
-      <div className="flex items-center justify-between border-b border-[#E6E3DA] px-4 py-4 dark:border-[#3A3832]">
+      <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-4 dark:border-[#1E293B]">
         <div className="flex items-center gap-2.5">
           <VesperMark className="h-7 w-7 shrink-0" />
-          <span className="font-display text-lg font-semibold tracking-tight text-[#1A1918] dark:text-[#F0EEE6] whitespace-nowrap">
+          <span className="font-display text-lg font-semibold tracking-tight text-[#0F172A] dark:text-[#F8FAFC] whitespace-nowrap">
             Vesper
           </span>
         </div>
@@ -156,7 +156,7 @@ export function Sidebar({
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation menu"
-          className="rounded-md p-1.5 text-[#6E6B63] hover:bg-[#EAE7DD] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6] md:hidden"
+          className="rounded-md p-1.5 text-[#64748B] hover:bg-[#E2E8F0] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:bg-[#1E293B] dark:hover:text-[#F8FAFC] md:hidden"
         >
           <X className="h-4 w-4" />
         </button>
@@ -169,7 +169,7 @@ export function Sidebar({
             onNewChat();
             onCloseMobile();
           }}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#D97757] px-4 py-2.5 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-[#C66242] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D97757] whitespace-nowrap"
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-2.5 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-[#059669] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981] whitespace-nowrap"
         >
           <Plus className="h-4 w-4 shrink-0" />
           <span>New chat</span>
@@ -200,7 +200,7 @@ export function Sidebar({
               <span className="flex items-center gap-2.5 whitespace-nowrap">
                 <Icon
                   className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-[#D97757]' : ''
+                    isActive ? 'text-[#10B981]' : ''
                   }`}
                 />
                 <span>{item.label}</span>

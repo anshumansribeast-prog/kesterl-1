@@ -227,7 +227,7 @@ function parseCookieValue(cookieHeader: string | undefined, name: string): strin
 function setSessionCookie(req: Request, res: Response, token: string): void {
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
   const sameSite = isHttps ? 'None' : 'Lax';
-  const secureFlag = isHttps ? '; Secure' : '';
+  const secureFlag = isHttps ? '; Secure; Partitioned' : '';
   res.setHeader(
     'Set-Cookie',
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Max-Age=${SESSION_COOKIE_MAX_AGE_SEC}; SameSite=${sameSite}${secureFlag}`,
@@ -237,7 +237,7 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
 function clearSessionCookie(req: Request, res: Response): void {
   const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
   const sameSite = isHttps ? 'None' : 'Lax';
-  const secureFlag = isHttps ? '; Secure' : '';
+  const secureFlag = isHttps ? '; Secure; Partitioned' : '';
   res.setHeader(
     'Set-Cookie',
     `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0; SameSite=${sameSite}${secureFlag}`,
@@ -444,25 +444,43 @@ async function createApp() {
       // Ignore malformed APP_URL
     }
   }
+  const isTrustedRequestOrigin = (rawOrigin: string, req: Request): boolean => {
+    try {
+      const parsed = new URL(rawOrigin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(parsed.origin)) return true;
+      if (configuredOrigins.has(parsed.origin)) return true;
+      const reqHostRaw =
+        (typeof req.headers['x-forwarded-host'] === 'string'
+          ? req.headers['x-forwarded-host']
+          : req.headers.host) || '';
+      const reqHost = reqHostRaw.split(',')[0].trim().toLowerCase();
+      return Boolean(reqHost && parsed.host.toLowerCase() === reqHost);
+    } catch {
+      return false;
+    }
+  };
+
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self';",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self';",
     );
     if (req.path.startsWith('/api')) {
       res.setHeader('Cache-Control', 'no-store');
     }
     const origin = req.headers.origin;
     if (origin) {
-      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-      const isAiStudio = /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin);
-      if (isLocal || isAiStudio || configuredOrigins.has(origin)) {
+      if (isTrustedRequestOrigin(origin, req)) {
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Credentials', 'true');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Requested-With');
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       }
       if (req.method === 'OPTIONS') {
@@ -470,6 +488,35 @@ async function createApp() {
         return;
       }
     }
+
+    // CSRF protection for mutating API routes authenticated via browser cookies
+    const isMutating =
+      req.method === 'POST' ||
+      req.method === 'PUT' ||
+      req.method === 'PATCH' ||
+      req.method === 'DELETE';
+    if (
+      req.path.startsWith('/api') &&
+      isMutating &&
+      req.path !== '/api/stripe/webhook'
+    ) {
+      if (origin && !isTrustedRequestOrigin(origin, req)) {
+        res.status(403).json({ error: 'Cross-site request rejected.' });
+        return;
+      }
+      const hasCookieSession = Boolean(parseCookieValue(req.headers.cookie, SESSION_COOKIE_NAME));
+      const hasBearerHeader = (req.headers.authorization || '').startsWith('Bearer ');
+      if (hasCookieSession && !hasBearerHeader) {
+        const referer = typeof req.headers.referer === 'string' ? req.headers.referer : '';
+        const refererTrusted = referer ? isTrustedRequestOrigin(referer, req) : false;
+        const hasRequestedWith = Boolean(req.headers['x-requested-with']);
+        if (!origin && !refererTrusted && !hasRequestedWith) {
+          res.status(403).json({ error: 'Missing cross-site request verification.' });
+          return;
+        }
+      }
+    }
+
     if (req.path.startsWith('/api')) {
       const reqStart = Date.now();
       res.on('finish', () => {
@@ -487,26 +534,23 @@ async function createApp() {
   app.use('/api/auth/login', authLimiter);
   app.use('/api/auth/register', authLimiter);
   app.use('/api/auth/admin-login', authLimiter);
+  app.use('/api/auth/admin-claim', authLimiter);
+  app.use('/api/auth/redeem-admin-code', authLimiter);
+  app.use('/api/auth/request-admin-access', authLimiter);
+  app.use('/api/auth/guest', authLimiter);
+  app.use('/api/auth/firebase', authLimiter);
   app.use('/api/chat', chatLimiter);
   app.use('/api/files/upload', uploadLimiter);
   app.use('/api/models/test', modelTestLimiter);
+  app.use('/api/stripe/create-checkout-session', modelTestLimiter);
+  app.use('/api/evaluations/benchmarks/run', modelTestLimiter);
 
-  // Genuine Health Monitoring Endpoints (live backend diagnostics only)
+  // Genuine Health Monitoring Endpoints (detailed internals restricted to /api/admin/metrics)
   app.get('/api/health', (_req, res) => {
-    const mem = process.memoryUsage();
-    const wsStats = getWebSocketStats();
     res.json({
       status: 'ok',
       timestamp: new Date().toISOString(),
       uptimeSeconds: Math.floor(process.uptime()),
-      nodeVersion: process.version,
-      memory: {
-        rssMb: Math.round((mem.rss / (1024 * 1024)) * 10) / 10,
-        heapUsedMb: Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10,
-        heapTotalMb: Math.round((mem.heapTotal / (1024 * 1024)) * 10) / 10,
-      },
-      websocket: wsStats,
-      vaultConfigured: isVaultSecretConfigured(),
     });
   });
 
@@ -531,7 +575,7 @@ async function createApp() {
     });
   });
 
-  app.get('/api/health/database', async (_req, res) => {
+  app.get('/api/health/database', requireAdmin, async (_req, res) => {
     const pgHealth = await pingPostgres();
     let sqliteDiag: ReturnType<typeof getDatabaseDiagnostics> | null = null;
     try {
@@ -2115,6 +2159,7 @@ async function createApp() {
     }
 
     const token = issueSessionToken(result.user);
+    setSessionCookie(req, res, token);
 
     res.json({
       token,
@@ -2858,7 +2903,7 @@ async function createApp() {
       const message =
         err instanceof SyntaxError
           ? 'Invalid JSON request payload.'
-          : err instanceof Error && err.message
+          : status < 500 && err instanceof Error && err.message
             ? err.message
             : 'Internal server error.';
       res.status(status).json({ error: message });
