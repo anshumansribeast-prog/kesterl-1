@@ -112,6 +112,28 @@ import {
   submitUserEvaluationFeedback,
 } from './server/evaluationEngine.ts';
 import { runVersionedBenchmarkSuite } from './server/evaluationBenchmark.ts';
+import { auditKnowledgeBase } from './server/knowledge/verificationEngine.ts';
+import { syncKnowledgeGraphToSqlite } from './server/knowledge/knowledgeGraph.ts';
+import { runComparativeKnowledgeBenchmark } from './server/knowledge/knowledgeBenchmark.ts';
+import {
+  getEmbeddingStorageStats,
+  hydrateFactsWithSqliteEmbeddings,
+  migrateEmbeddingsToSqlite,
+} from './server/knowledge/embeddingStore.ts';
+import { syncVerifiedFactsToDocumentStore } from './server/knowledge/documentIndexer.ts';
+import {
+  buildDuplicateClusters,
+  listCurationReviews,
+  mergeClusterPreserveProvenance,
+  recordCurationDecision,
+  type CurationStatus,
+} from './server/knowledge/curationEngine.ts';
+import {
+  getRefreshSchedulerStatus,
+  runKnowledgeRefreshCycle,
+  startRefreshScheduler,
+  stopRefreshScheduler,
+} from './server/knowledge/refreshPipeline.ts';
 import {
   consumeDailyQuota,
   addPaymentMethod,
@@ -1997,6 +2019,166 @@ async function createApp() {
       return;
     }
     res.json({ snapshot: getSnapshotForUser(req.authUser!) });
+  });
+
+  app.get('/api/knowledge/audit', requireAuth, (_req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const audit = auditKnowledgeBase(store.verifiedFacts);
+    const diagnostics = getDatabaseDiagnostics();
+    const embeddingStorage = getEmbeddingStorageStats(store.verifiedFacts);
+    const clusters = buildDuplicateClusters(store.verifiedFacts);
+    res.json({
+      audit,
+      embeddingStorage,
+      curationSummary: {
+        clusterCount: clusters.length,
+        openClusters: clusters.filter((c) => c.status === 'open').length,
+        reviewedCount: listCurationReviews().length,
+      },
+      refreshStatus: getRefreshSchedulerStatus(),
+      sqliteTables: {
+        knowledge_documents: diagnostics.tables.knowledge_documents ?? 0,
+        knowledge_chunks: diagnostics.tables.knowledge_chunks ?? 0,
+        knowledge_nodes: diagnostics.tables.knowledge_nodes ?? 0,
+        knowledge_edges: diagnostics.tables.knowledge_edges ?? 0,
+        knowledge_embeddings: diagnostics.tables.knowledge_embeddings ?? 0,
+        knowledge_curation_reviews: diagnostics.tables.knowledge_curation_reviews ?? 0,
+      },
+    });
+  });
+
+  app.post('/api/knowledge/graph/sync', requireAdmin, (_req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const result = syncKnowledgeGraphToSqlite(store.verifiedFacts);
+    res.json({
+      ok: true,
+      ...result,
+      factCorpusSize: store.verifiedFacts.length,
+    });
+  });
+
+  app.post('/api/knowledge/documents/sync', requireAdmin, (_req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const result = syncVerifiedFactsToDocumentStore(store.verifiedFacts);
+    res.json({ ok: true, ...result });
+  });
+
+  app.post('/api/knowledge/embeddings/migrate', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const stripInlineFromJson = Boolean(req.body?.stripInlineFromJson);
+    const jsonStorePath = path.resolve(
+      process.env.VESPER_DATA_DIR || path.join(process.cwd(), 'data'),
+      'kestrel-store.json',
+    );
+    const result = migrateEmbeddingsToSqlite(store.verifiedFacts, {
+      stripInlineFromJson,
+      jsonStorePath,
+      onMutatedFacts: () => persistStore(),
+    });
+    res.json({ ok: true, ...result });
+  });
+
+  app.get('/api/knowledge/curation', requireAdmin, (_req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    res.json({
+      clusters: buildDuplicateClusters(store.verifiedFacts),
+      reviews: listCurationReviews(),
+    });
+  });
+
+  app.post('/api/knowledge/curation/review', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const { clusterId, primaryId, relatedIds, status, note } = req.body ?? {};
+    const validStatuses: CurationStatus[] = ['open', 'keep_separate', 'merged', 'verified'];
+    if (
+      typeof clusterId !== 'string' ||
+      !clusterId.trim() ||
+      !validStatuses.includes(status as CurationStatus)
+    ) {
+      res.status(400).json({ error: 'Valid clusterId and curation status are required.' });
+      return;
+    }
+    const record = recordCurationDecision({
+      id: clusterId.trim(),
+      reviewType: 'duplicate_cluster',
+      primaryId: typeof primaryId === 'string' ? primaryId : '',
+      relatedIds: Array.isArray(relatedIds)
+        ? relatedIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      status: status as CurationStatus,
+      note: typeof note === 'string' ? note : '',
+    });
+    res.json({ ok: true, record });
+  });
+
+  app.post('/api/knowledge/curation/merge', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const { clusterId, primaryId, note } = req.body ?? {};
+    if (typeof clusterId !== 'string' || !clusterId.trim()) {
+      res.status(400).json({ error: 'clusterId is required.' });
+      return;
+    }
+    try {
+      const store = getStore();
+      const result = mergeClusterPreserveProvenance({
+        facts: store.verifiedFacts,
+        clusterId: clusterId.trim(),
+        primaryId: typeof primaryId === 'string' ? primaryId : undefined,
+        note: typeof note === 'string' ? note : undefined,
+        onSaveFact: (fact) => upsertVerifiedFact(fact),
+        onRemoveFact: (id) => deleteVerifiedFact(id),
+      });
+      syncVerifiedFactsToDocumentStore(store.verifiedFacts);
+      syncKnowledgeGraphToSqlite(store.verifiedFacts);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(404).json({
+        error: err instanceof Error ? err.message : 'Unable to merge cluster.',
+      });
+    }
+  });
+
+  app.post('/api/knowledge/refresh/run', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const maxNewFacts = Number(req.body?.maxNewFacts ?? 28);
+    const result = await runKnowledgeRefreshCycle({
+      getFacts: () => store.verifiedFacts,
+      upsertFact: (fact) => upsertVerifiedFact(fact),
+      embedFn: hasGeminiApiKey() ? (text) => embedText(text) : undefined,
+      maxNewFacts: Number.isFinite(maxNewFacts) ? Math.max(1, Math.min(30, maxNewFacts)) : 28,
+      onlyMissingSubcategories: req.body?.onlyMissingSubcategories !== false,
+    });
+    res.json({ ok: true, result, refreshStatus: getRefreshSchedulerStatus() });
+  });
+
+  app.post('/api/knowledge/refresh/schedule', requireAdmin, (req: AuthenticatedRequest, res) => {
+    const { enabled, intervalMinutes } = req.body ?? {};
+    if (!enabled) {
+      res.json({ ok: true, refreshStatus: stopRefreshScheduler() });
+      return;
+    }
+    const store = getStore();
+    const minutes = Number(intervalMinutes ?? 360);
+    const status = startRefreshScheduler(
+      Number.isFinite(minutes) ? minutes : 360,
+      () =>
+        runKnowledgeRefreshCycle({
+          getFacts: () => store.verifiedFacts,
+          upsertFact: (fact) => upsertVerifiedFact(fact),
+          embedFn: hasGeminiApiKey() ? (text) => embedText(text) : undefined,
+          onlyMissingSubcategories: true,
+        }),
+    );
+    res.json({ ok: true, refreshStatus: status });
+  });
+
+  app.get('/api/knowledge/benchmark', requireAuth, (req: AuthenticatedRequest, res) => {
+    const store = getStore();
+    const requestedTopK = Number(req.query.topK ?? 5);
+    const topK = Number.isFinite(requestedTopK)
+      ? Math.max(1, Math.min(10, Math.round(requestedTopK)))
+      : 5;
+    const hydrated = hydrateFactsWithSqliteEmbeddings(store.verifiedFacts);
+    const benchmark = runComparativeKnowledgeBenchmark(hydrated, topK);
+    res.json({ benchmark });
   });
 
   app.get('/api/training/status', requireAdmin, (req: AuthenticatedRequest, res) => {

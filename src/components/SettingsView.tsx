@@ -51,6 +51,7 @@ import {
 import { DeploymentModal } from './DeploymentModal';
 import { ProTokenUsageChart } from './ProTokenUsageChart';
 import { ThemeCustomizerModal } from './ThemeCustomizerModal';
+import { KnowledgeHealthPanel } from './KnowledgeHealthPanel';
 
 type SettingsSection =
   | 'all'
@@ -807,6 +808,7 @@ export function SettingsView({
 
         {/* Memory & Safety */}
         {show('safety') && (
+          <>
           <section className="space-y-4 rounded-2xl border border-[#D8E0EE] bg-white p-5 dark:border-[#252D40] dark:bg-[#101525]">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-[#8B5CF6] dark:text-[#B9A2FF]" />
@@ -852,6 +854,8 @@ export function SettingsView({
               </div>
             )}
           </section>
+          <KnowledgeHealthPanel authFetch={authFetch} isAdmin={isAdmin} />
+          </>
         )}
 
         {/* Model Configuration & Evaluation */}

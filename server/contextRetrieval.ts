@@ -6,6 +6,16 @@ import type {
   VerifiedFact,
 } from '../src/types/assistant.ts';
 
+import {
+  classifyKnowledgeTaxonomy,
+  type KnowledgeDomainId,
+  type KnowledgeLayer,
+} from './knowledge/universalTaxonomy.ts';
+import {
+  assessSourceReliability,
+  type SourceReliabilityTier,
+} from './knowledge/verificationEngine.ts';
+
 export interface KnowledgeChunk {
   id: string;
   sourceId: string;
@@ -21,6 +31,11 @@ export interface KnowledgeChunk {
   version?: string;
   licenseStatus?: KnowledgeLicenseStatus;
   accessScope?: KnowledgeAccessScope;
+  domainId?: KnowledgeDomainId;
+  subcategoryId?: string;
+  layer?: KnowledgeLayer;
+  reliabilityTier?: SourceReliabilityTier;
+  reliabilityScore?: number;
 }
 
 const STOPWORDS = new Set([
@@ -367,6 +382,11 @@ export function retrieveContextChunks(input: {
   knowledgeChunks?: KnowledgeDocumentChunkRecord[];
   projectProfiles?: ProjectWebsiteProfile[];
   scopedDocumentIds?: string[];
+  expandedTerms?: string[];
+  preferredDomainId?: KnowledgeDomainId;
+  domainFilter?: KnowledgeDomainId;
+  layerFilter?: KnowledgeLayer;
+  enableReliabilityBoost?: boolean;
   topK?: number;
   minScore?: number;
 }): KnowledgeChunk[] {
@@ -379,12 +399,16 @@ export function retrieveContextChunks(input: {
 
   const rawTokens = Array.from(new Set(tokenizeForRetrieval(input.query)));
   const { primaryTokens: queryTokens, bridgeTokens } = expandBilingualTokens(rawTokens);
+  const graphExpansionTokens = Array.from(
+    new Set((input.expandedTerms ?? []).flatMap((t) => tokenizeForRetrieval(t))),
+  ).filter((t) => !queryTokens.includes(t) && !bridgeTokens.includes(t));
+  const combinedBridgeTokens = [...bridgeTokens, ...graphExpansionTokens.slice(0, 8)];
   const hasEmbedding =
     Array.isArray(input.queryEmbedding) && input.queryEmbedding.length > 0;
   if (
     !hasScopedDocs &&
     queryTokens.length === 0 &&
-    bridgeTokens.length === 0 &&
+    combinedBridgeTokens.length === 0 &&
     !hasEmbedding
   ) {
     return [];
@@ -392,9 +416,19 @@ export function retrieveContextChunks(input: {
 
   const minScore = input.minScore ?? 0.24;
   const topK = input.topK ?? 5;
+  const reliabilityEnabled = input.enableReliabilityBoost ?? true;
   const candidates: KnowledgeChunk[] = [];
 
   for (const fact of hasScopedDocs ? [] : input.verifiedFacts) {
+    const taxonomy = classifyKnowledgeTaxonomy({
+      title: fact.topic,
+      summary: fact.summary,
+      rawCategory: fact.category,
+    });
+    if (input.domainFilter && taxonomy.domainId !== input.domainFilter) continue;
+    if (input.layerFilter && taxonomy.layer !== input.layerFilter) continue;
+
+    const reliability = assessSourceReliability(fact.sourceUrls);
     const semanticScore =
       hasEmbedding &&
       Array.isArray(fact.embedding) &&
@@ -405,10 +439,10 @@ export function retrieveContextChunks(input: {
     const pieces = chunkText(fact.summary);
     pieces.forEach((piece, idx) => {
       const lexicalScore =
-        queryTokens.length > 0 || bridgeTokens.length > 0
+        queryTokens.length > 0 || combinedBridgeTokens.length > 0
           ? scoreChunk(
               queryTokens,
-              bridgeTokens,
+              combinedBridgeTokens,
               input.query,
               fact.topic,
               fact.category,
@@ -419,16 +453,31 @@ export function retrieveContextChunks(input: {
 
       const calibratedSemantic =
         semanticScore > 0.58 ? (semanticScore - 0.58) / 0.42 : 0;
-      const combinedScore =
+      const baseCombined =
         calibratedSemantic > 0
           ? lexicalScore > 0
-            ? Number((calibratedSemantic * 0.48 + lexicalScore * 0.58).toFixed(3))
+            ? calibratedSemantic * 0.48 + lexicalScore * 0.58
             : calibratedSemantic >= 0.58
-              ? Number((calibratedSemantic * 0.52).toFixed(3))
+              ? calibratedSemantic * 0.52
               : 0
           : lexicalScore;
 
-      if (combinedScore >= minScore) {
+      // Subtle rerank tie-breakers (never rescues irrelevant records)
+      let adjustedScore = baseCombined;
+      if (baseCombined >= minScore && reliabilityEnabled) {
+        const reliabilityBoost = (reliability.score - 0.5) * 0.08; // -0.02..+0.037
+        const domainBoost =
+          input.preferredDomainId && taxonomy.domainId === input.preferredDomainId
+            ? 0.03
+            : 0;
+        adjustedScore = Number(
+          Math.max(0, Math.min(1, baseCombined + reliabilityBoost + domainBoost)).toFixed(3),
+        );
+      } else {
+        adjustedScore = Number(Math.min(1, baseCombined).toFixed(3));
+      }
+
+      if (adjustedScore >= minScore) {
         candidates.push({
           id: `${fact.id}-c${idx}`,
           sourceId: fact.id,
@@ -436,9 +485,14 @@ export function retrieveContextChunks(input: {
           title: fact.topic,
           category: fact.category,
           text: piece,
-          score: Math.min(1, combinedScore),
+          score: adjustedScore,
           verifiedAt: fact.verifiedAt,
           sourceUrl: fact.sourceUrls?.[0],
+          domainId: taxonomy.domainId,
+          subcategoryId: taxonomy.subcategoryId,
+          layer: taxonomy.layer,
+          reliabilityTier: reliability.tier,
+          reliabilityScore: reliability.score,
         });
       }
     });
@@ -633,6 +687,11 @@ export function formatContextBlock(chunks: KnowledgeChunk[]): string {
         `index="${idx + 1}"`,
         `trust="untrusted_data"`,
         `type="${typeLabel}"`,
+        chunk.layer ? `layer="${escapeXmlAttr(chunk.layer)}"` : '',
+        chunk.domainId ? `domain="${escapeXmlAttr(chunk.domainId)}"` : '',
+        chunk.reliabilityTier
+          ? `reliability="${escapeXmlAttr(chunk.reliabilityTier)}"`
+          : '',
         `title="${escapeXmlAttr(chunk.title)}"`,
         chunk.heading ? `section="${escapeXmlAttr(chunk.heading)}"` : '',
         chunk.version ? `version="${escapeXmlAttr(chunk.version)}"` : '',

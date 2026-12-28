@@ -47,6 +47,12 @@ import {
   type KnowledgeChunk,
 } from './contextRetrieval.ts';
 import {
+  expandQueryWithConceptGraph,
+  formatConceptGraphBlock,
+} from './knowledge/knowledgeGraph.ts';
+import { hydrateFactsWithSqliteEmbeddings } from './knowledge/embeddingStore.ts';
+import { classifyKnowledgeTaxonomy } from './knowledge/universalTaxonomy.ts';
+import {
   embedText,
   generateChatGptStyleReply,
   generateWebsiteHtmlWithGemini,
@@ -1007,8 +1013,9 @@ export async function executeKestrelChatTurn(input: {
   const accountDisplayName = sanitizeAccountDisplayName(input.authUser.name);
   const knownName = rememberedName || accountDisplayName;
 
+  const hydratedVerifiedFacts = hydrateFactsWithSqliteEmbeddings(combinedVerifiedFacts);
   const hasStoredEmbeddings =
-    combinedVerifiedFacts.some(
+    hydratedVerifiedFacts.some(
       (f) => Array.isArray(f.embedding) && f.embedding.length > 0,
     ) ||
     authorizedDocChunks.some(
@@ -1026,13 +1033,18 @@ export async function executeKestrelChatTurn(input: {
           ),
         ])
       : undefined;
+  const graphExpansion = expandQueryWithConceptGraph(trimmed, 6);
+  const queryTaxonomy = classifyKnowledgeTaxonomy({ title: trimmed });
   const contextChunksUsed = retrieveContextChunks({
     query: trimmed,
-    verifiedFacts: combinedVerifiedFacts,
+    verifiedFacts: hydratedVerifiedFacts,
     knowledgeChunks: authorizedDocChunks,
     projectProfiles: activeProjects,
     scopedDocumentIds: input.scopedDocumentIds,
     queryEmbedding,
+    expandedTerms: graphExpansion.relatedConcepts,
+    preferredDomainId:
+      queryTaxonomy.confidence >= 0.6 ? queryTaxonomy.domainId : undefined,
     topK: 5,
     minScore: 0.24,
   });
@@ -1087,6 +1099,7 @@ export async function executeKestrelChatTurn(input: {
 
   const contextBlock = [
     formatContextBlock(contextChunksUsed),
+    formatConceptGraphBlock(graphExpansion),
     pastHistoryBlock,
     attachmentContext,
   ]

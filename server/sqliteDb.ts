@@ -429,6 +429,31 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_user_token_events_user_created ON user_token_events(user_id, created_at DESC);
     `,
   },
+  {
+    version: 9,
+    name: 'knowledge_binary_embeddings_and_curation',
+    sql: `
+      CREATE TABLE IF NOT EXISTS knowledge_embeddings (
+        fact_id TEXT PRIMARY KEY,
+        dimensions INTEGER NOT NULL,
+        vector_blob BLOB NOT NULL,
+        norm REAL NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS knowledge_curation_reviews (
+        id TEXT PRIMARY KEY,
+        review_type TEXT NOT NULL,
+        primary_id TEXT NOT NULL,
+        related_ids_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'open',
+        note TEXT NOT NULL DEFAULT '',
+        snapshot_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_kcuration_status ON knowledge_curation_reviews(status, updated_at DESC);
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -511,6 +536,10 @@ function getDb(): DatabaseSync {
   return initSqliteDb();
 }
 
+export function getSqliteDb(): DatabaseSync {
+  return getDb();
+}
+
 export function getDatabaseDiagnostics(): {
   engine: string;
   dbPath: string;
@@ -540,6 +569,8 @@ export function getDatabaseDiagnostics(): {
     'tool_audit_logs',
     'approval_requests',
     'evaluation_runs',
+    'knowledge_embeddings',
+    'knowledge_curation_reviews',
   ];
   const tables: Record<string, number> = {};
   for (const name of tableNames) {
