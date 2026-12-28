@@ -4,18 +4,50 @@
 @layer base {
   :root {
     --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+    --vesper-bg: #F6F8FC;
+    --vesper-surface: #FFFFFF;
+    --vesper-sidebar: #EEF2F9;
+    --vesper-border: #D8E0EE;
+    --vesper-text: #0F172A;
+    --vesper-muted: #526079;
+    --vesper-accent: #7C3AED;
+    --vesper-accent-rgb: 124, 58, 237;
+    --vesper-accent-cyan: #0891B2;
+    --vesper-accent-cyan-rgb: 8, 145, 178;
+    --vesper-accent-cyan-light: #0891B2;
+    --vesper-highlight: #6D28D9;
+    --vesper-accent-deep: #6D28D9;
+  }
+
+  .dark {
+    --vesper-bg: #090B12;
+    --vesper-surface: #101525;
+    --vesper-sidebar: #111522;
+    --vesper-border: #252D40;
+    --vesper-text: #F5F7FF;
+    --vesper-muted: #929AAF;
+    --vesper-accent: #8B5CF6;
+    --vesper-accent-rgb: 139, 92, 246;
+    --vesper-accent-cyan: #22D3EE;
+    --vesper-accent-cyan-rgb: 34, 211, 238;
+    --vesper-accent-cyan-light: #0891B2;
+    --vesper-highlight: #B9A2FF;
+    --vesper-accent-deep: #6D28D9;
   }
 
   body {
     font-family: var(--font-sans);
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--vesper-bg);
+    color: var(--vesper-text);
+    overflow-x: hidden;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.012em;
   }
 
   code, pre, .font-mono {
@@ -27,10 +59,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-@keyframes kestrelFadeSlide {
+/* Smooth compositor-only animations */
+@keyframes vesperFadeUp {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -38,11 +71,131 @@
   }
 }
 
-.animate-kestrel-in {
-  animation: kestrelFadeSlide 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+@keyframes vesperDotWave {
+  0%, 60%, 100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
 }
 
-/* Subtle custom scrollbars */
+@keyframes vesperPulseRing {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(var(--vesper-accent-rgb), 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(var(--vesper-accent-rgb), 0);
+  }
+}
+
+.animate-kestrel-in,
+.animate-vesper-in {
+  animation: vesperFadeUp 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.vesper-dot-1 {
+  animation: vesperDotWave 1.2s ease-in-out infinite;
+}
+.vesper-dot-2 {
+  animation: vesperDotWave 1.2s ease-in-out 0.16s infinite;
+}
+.vesper-dot-3 {
+  animation: vesperDotWave 1.2s ease-in-out 0.32s infinite;
+}
+
+.vesper-voice-active {
+  animation: vesperPulseRing 1.5s ease-in-out infinite;
+}
+
+/* Atmospheric Obsidian, Violet & Cyan Canvases (restraint, zero clutter) */
+.kestrel-chat-canvas,
+.vesper-chat-canvas {
+  background-color: var(--vesper-bg);
+  background-image:
+    radial-gradient(ellipse 70% 42% at 50% -12%, rgba(var(--vesper-accent-rgb), 0.08), transparent 68%),
+    radial-gradient(ellipse 40% 28% at 88% 4%, rgba(var(--vesper-accent-cyan-rgb), 0.05), transparent 65%);
+  background-attachment: local;
+}
+
+:where(.dark, .dark *) .kestrel-chat-canvas,
+:where(.dark, .dark *) .vesper-chat-canvas {
+  background-color: #090B12;
+  background-image:
+    radial-gradient(ellipse 75% 44% at 50% -14%, rgba(var(--vesper-accent-rgb), 0.16), transparent 68%),
+    radial-gradient(ellipse 45% 30% at 88% 6%, rgba(var(--vesper-accent-cyan-rgb), 0.08), transparent 64%);
+  background-attachment: local;
+}
+
+.kestrel-hero-canvas,
+.vesper-hero-canvas {
+  background-color: var(--vesper-bg);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 24% -6%, rgba(var(--vesper-accent-rgb), 0.1), transparent 65%),
+    radial-gradient(ellipse 55% 40% at 88% 12%, rgba(var(--vesper-accent-cyan-rgb), 0.07), transparent 65%);
+}
+
+:where(.dark, .dark *) .kestrel-hero-canvas,
+:where(.dark, .dark *) .vesper-hero-canvas {
+  background-color: #090B12;
+  background-image:
+    radial-gradient(ellipse 80% 52% at 24% -8%, rgba(var(--vesper-accent-rgb), 0.18), transparent 65%),
+    radial-gradient(ellipse 55% 42% at 88% 12%, rgba(var(--vesper-accent-cyan-rgb), 0.11), transparent 65%);
+}
+
+/* Signature gradient accent utility */
+.vesper-gradient-btn {
+  background-image: linear-gradient(135deg, var(--vesper-accent) 0%, var(--vesper-accent-deep) 52%, var(--vesper-accent-cyan) 100%);
+  box-shadow: 0 8px 24px -10px rgba(var(--vesper-accent-rgb), 0.65);
+}
+
+.vesper-gradient-btn:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 10px 28px -8px rgba(var(--vesper-accent-rgb), 0.78);
+}
+
+.vesper-gradient-text {
+  background-image: linear-gradient(120deg, #0F172A 18%, var(--vesper-accent) 62%, var(--vesper-accent-cyan-light) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+:where(.dark, .dark *) .vesper-gradient-text {
+  background-image: linear-gradient(120deg, #F5F7FF 20%, var(--vesper-highlight) 62%, var(--vesper-accent-cyan) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Composer subtle violet focus glow */
+.vesper-composer:focus-within {
+  border-color: rgba(var(--vesper-accent-rgb), 0.75);
+  box-shadow:
+    0 0 0 1px rgba(var(--vesper-accent-rgb), 0.3),
+    0 0 28px -6px rgba(var(--vesper-accent-rgb), 0.32),
+    0 14px 40px -18px rgba(9, 11, 18, 0.85);
+}
+
+.kestrel-glass-dock {
+  background-color: rgba(246, 248, 252, 0.88);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+:where(.dark, .dark *) .kestrel-glass-dock {
+  background-color: rgba(9, 11, 18, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.kestrel-card-surface {
+  background-color: var(--vesper-surface);
+}
+
+/* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -53,70 +206,33 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(16, 185, 129, 0.25);
+  background: rgba(146, 154, 175, 0.25);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(16, 185, 129, 0.45);
+  background: rgba(var(--vesper-accent-rgb), 0.55);
 }
 
-/* Cyber-Terminal Obsidian & Neon Emerald Canvas Backgrounds */
-.kestrel-chat-canvas {
-  background-color: #F8FAFC;
-  background-image:
-    radial-gradient(ellipse 85% 45% at 50% -8%, rgba(16, 185, 129, 0.08), transparent 70%);
-  background-attachment: local;
-}
-
-:where(.dark, .dark *) .kestrel-chat-canvas {
-  background-color: #030712;
-  background-image:
-    radial-gradient(ellipse 85% 45% at 50% -8%, rgba(16, 185, 129, 0.12), transparent 70%);
-  background-attachment: local;
-}
-
-.kestrel-hero-canvas {
-  background-color: #F8FAFC;
-  background-image:
-    radial-gradient(ellipse 80% 50% at 50% -5%, rgba(16, 185, 129, 0.1), transparent 70%);
-}
-
-:where(.dark, .dark *) .kestrel-hero-canvas {
-  background-color: #030712;
-  background-image:
-    radial-gradient(ellipse 80% 50% at 50% -5%, rgba(16, 185, 129, 0.15), transparent 70%);
-}
-
-.kestrel-glass-dock {
-  background-color: rgba(248, 250, 252, 0.9);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-:where(.dark, .dark *) .kestrel-glass-dock {
-  background-color: rgba(3, 7, 18, 0.9);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-.kestrel-card-surface {
-  background-color: #FFFFFF;
-}
-
-:where(.dark, .dark *) .kestrel-card-surface {
-  background-color: #0F172A;
-}
-
-@keyframes kestrelDash {
+@keyframes vesperStreamDash {
   to {
     stroke-dashoffset: -28;
   }
 }
 
 .animate-kestrel-stream {
-  animation: kestrelDash 1.2s linear infinite;
+  animation: vesperStreamDash 1.2s linear infinite;
 }
+
+/* Safe PrismJS React token coloring (Obsidian / dynamic accents) */
+.vtok-comment, .vtok-prolog, .vtok-doctype, .vtok-cdata { color: #6B7490; font-style: italic; }
+.vtok-punctuation { color: #929AAF; }
+.vtok-keyword, .vtok-operator, .vtok-tag { color: var(--vesper-highlight); }
+.vtok-string, .vtok-char, .vtok-attr-value { color: var(--vesper-accent-cyan); }
+.vtok-function, .vtok-class-name { color: var(--vesper-highlight); font-weight: 500; }
+.vtok-number, .vtok-boolean, .vtok-constant { color: #F59E0B; }
+.vtok-property, .vtok-attr-name, .vtok-variable { color: #93C5FD; }
+.vtok-builtin, .vtok-regex { color: var(--vesper-accent-cyan); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
@@ -125,5 +241,3 @@
     transition-duration: 0.01ms !important;
   }
 }
-
-

@@ -80,9 +80,9 @@ function luhnValidClient(digits: string): boolean {
 }
 
 function PaymentTypeIcon({ type }: { type: PaymentMethodType }) {
-  if (type === 'upi') return <Smartphone className="h-4 w-4 text-[#D97757]" />;
-  if (type === 'wallet') return <Wallet className="h-4 w-4 text-[#D97757]" />;
-  return <CreditCard className="h-4 w-4 text-[#D97757]" />;
+  if (type === 'upi') return <Smartphone className="h-4 w-4 text-[#8B5CF6]" />;
+  if (type === 'wallet') return <Wallet className="h-4 w-4 text-[#8B5CF6]" />;
+  return <CreditCard className="h-4 w-4 text-[#8B5CF6]" />;
 }
 
 export function PlansGrid({
@@ -339,15 +339,15 @@ export function PlansGrid({
         <div
           role="group"
           aria-label="Billing interval"
-          className="inline-flex items-center rounded-xl border border-[#E6E3DA] bg-[#F3F1EA] p-1 dark:border-[#3A3832] dark:bg-[#21201D]"
+          className="inline-flex items-center rounded-xl border border-[#D8E0EE] bg-[#EEF2F9] p-1 dark:border-[#252D40] dark:bg-[#111522]"
         >
           <button
             type="button"
             onClick={() => setBillingCycle('monthly')}
             className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
               billingCycle === 'monthly'
-                ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
             }`}
           >
             Monthly billing
@@ -357,15 +357,15 @@ export function PlansGrid({
             onClick={() => setBillingCycle('annual')}
             className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors ${
               billingCycle === 'annual'
-                ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
             }`}
           >
             Annual · Save 20%
           </button>
         </div>
 
-        <span className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
+        <span className="text-xs text-[#526079] dark:text-[#929AAF]">
           {stripeStatus?.configured
             ? `Stripe Checkout active (${stripeStatus.mode === 'live' ? 'Live' : 'Test mode'})${stripeStatus.webhookConfigured ? '' : ' · Sync verify active'}`
             : stripeStatus?.configurationIssue
@@ -375,8 +375,8 @@ export function PlansGrid({
       </div>
 
       {stripeStatus?.configured && stripeStatus.hasStripeSubscription && onOpenStripePortal && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6E3DA] bg-[#FFFFFF] px-4 py-3 text-xs dark:border-[#3A3832] dark:bg-[#292824]">
-          <span className="text-[#1A1918] dark:text-[#F0EEE6]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D8E0EE] bg-[#FFFFFF] px-4 py-3 text-xs dark:border-[#252D40] dark:bg-[#101525]">
+          <span className="text-[#0F172A] dark:text-[#F5F7FF]">
             Your Pro subscription is billed securely through Stripe.
           </span>
           <div className="flex items-center gap-2">
@@ -385,7 +385,7 @@ export function PlansGrid({
                 href={stripePortalUrl}
                 target="_top"
                 rel="noopener noreferrer"
-                className="rounded-lg bg-[#D97757] px-3 py-1.5 font-semibold text-white hover:bg-[#C66242]"
+                className="rounded-lg bg-[#8B5CF6] px-3 py-1.5 font-semibold text-white hover:bg-[#7C3AED]"
               >
                 Open Stripe Portal →
               </a>
@@ -394,7 +394,7 @@ export function PlansGrid({
                 type="button"
                 disabled={stripeBusy}
                 onClick={() => void handleLaunchStripePortal()}
-                className="rounded-lg border border-[#E6E3DA] px-3 py-1.5 font-medium text-[#1A1918] hover:border-[#D97757]/60 hover:text-[#D97757] dark:border-[#3A3832] dark:text-[#F0EEE6]"
+                className="rounded-lg border border-[#D8E0EE] px-3 py-1.5 font-medium text-[#0F172A] hover:border-[#8B5CF6]/60 hover:text-[#8B5CF6] dark:border-[#252D40] dark:text-[#F5F7FF]"
               >
                 {stripeBusy ? 'Loading...' : 'Manage billing in Stripe'}
               </button>
@@ -408,7 +408,7 @@ export function PlansGrid({
           className={`rounded-xl border px-4 py-3 text-xs ${
             stripeStatus?.configurationIssue
               ? 'border-amber-400/60 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/30 dark:text-amber-200'
-              : 'border-[#E6E3DA] bg-[#FAF9F5] text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]'
+              : 'border-[#D8E0EE] bg-[#F6F8FC] text-[#526079] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#929AAF]'
           }`}
         >
           {stripeStatus?.configurationIssue ? (
@@ -418,7 +418,7 @@ export function PlansGrid({
             </>
           ) : (
             <>
-              <span className="font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+              <span className="font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                 Connect Stripe to charge real cards:
               </span>{' '}
               Add <code className="font-mono text-[11px]">STRIPE_SECRET_KEY</code> and{' '}
@@ -431,15 +431,15 @@ export function PlansGrid({
       )}
 
       {stripeCheckoutUrl && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D97757] bg-[#FFFFFF] px-4 py-3 text-xs dark:bg-[#292824]">
-          <span className="text-[#1A1918] dark:text-[#F0EEE6]">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#8B5CF6] bg-[#FFFFFF] px-4 py-3 text-xs dark:bg-[#101525]">
+          <span className="text-[#0F172A] dark:text-[#F5F7FF]">
             Your secure Stripe Checkout session is ready.
           </span>
           <a
             href={stripeCheckoutUrl}
             target="_top"
             rel="noopener noreferrer"
-            className="rounded-lg bg-[#D97757] px-3.5 py-1.5 font-semibold text-white hover:bg-[#C66242]"
+            className="rounded-lg bg-[#8B5CF6] px-3.5 py-1.5 font-semibold text-white hover:bg-[#7C3AED]"
           >
             Continue to Stripe Checkout →
           </a>
@@ -485,16 +485,16 @@ export function PlansGrid({
               key={plan.id}
               className={`flex flex-col justify-between rounded-2xl border p-6 transition-colors ${
                 plan.recommended
-                  ? 'border-[#D97757] bg-[#FFFFFF] shadow-sm dark:border-[#D97757] dark:bg-[#292824]'
-                  : 'border-[#E6E3DA] bg-[#FFFFFF] dark:border-[#3A3832] dark:bg-[#292824]'
+                  ? 'border-[#8B5CF6] bg-[#FFFFFF] shadow-sm dark:border-[#8B5CF6] dark:bg-[#101525]'
+                  : 'border-[#D8E0EE] bg-[#FFFFFF] dark:border-[#252D40] dark:bg-[#101525]'
               }`}
             >
               <div>
-                <div className="flex items-center justify-between gap-2 text-xs text-[#6E6B63] dark:text-[#A39F95]">
-                  <span className="font-display text-base font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                <div className="flex items-center justify-between gap-2 text-xs text-[#526079] dark:text-[#929AAF]">
+                  <span className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                     {plan.name}
                   </span>
-                  <span className="font-medium text-[#D97757]">
+                  <span className="font-medium text-[#8B5CF6]">
                     {plan.recommended
                       ? 'Recommended'
                       : isCurrent
@@ -506,27 +506,27 @@ export function PlansGrid({
                 </div>
 
                 <div className="mt-3 flex items-baseline gap-1.5">
-                  <span className="font-display text-3xl font-bold tracking-tight text-[#1A1918] tabular-nums dark:text-[#F0EEE6]">
+                  <span className="font-display text-3xl font-bold tracking-tight text-[#0F172A] tabular-nums dark:text-[#F5F7FF]">
                     ${displayPrice}
                   </span>
-                  <span className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
+                  <span className="text-xs text-[#526079] dark:text-[#929AAF]">
                     {cadenceLabel}
                   </span>
                   {billingCycle === 'annual' && plan.priceMonthlyUsd > 0 && (
-                    <span className="ml-auto font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                    <span className="ml-auto font-mono text-[11px] text-[#526079] tabular-nums dark:text-[#929AAF]">
                       ${(plan.priceAnnualUsd / 12).toFixed(2)}/mo eq.
                     </span>
                   )}
                 </div>
 
-                <p className="mt-1.5 text-xs font-medium text-[#D97757]">
+                <p className="mt-1.5 text-xs font-medium text-[#8B5CF6]">
                   {plan.tagline}
                 </p>
 
-                <div className="mt-4 space-y-1.5 border-t border-[#E6E3DA] pt-4 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]">
+                <div className="mt-4 space-y-1.5 border-t border-[#D8E0EE] pt-4 text-xs text-[#526079] dark:border-[#252D40] dark:text-[#929AAF]">
                   <div className="flex items-center justify-between font-mono text-[11px]">
                     <span>AI messages (5h)</span>
-                    <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                    <span className="tabular-nums font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                       {plan.maxDailyMessages === null
                         ? 'Unlimited'
                         : `${plan.maxDailyMessages} / 5h`}
@@ -534,7 +534,7 @@ export function PlansGrid({
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
                     <span>Token allowance (5h)</span>
-                    <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                    <span className="tabular-nums font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                       {plan.maxDailyTokens == null
                         ? 'Unlimited'
                         : `${formatTokenCount(plan.maxDailyTokens)} / 5h`}
@@ -542,7 +542,7 @@ export function PlansGrid({
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
                     <span>Image Studio quota</span>
-                    <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                    <span className="tabular-nums font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                       {plan.maxDailyImages === null
                         ? 'Unlimited'
                         : `${plan.maxDailyImages} / 5h`}
@@ -550,17 +550,17 @@ export function PlansGrid({
                   </div>
                   <div className="flex items-center justify-between font-mono text-[11px]">
                     <span>Deep Think &amp; context</span>
-                    <span className="tabular-nums font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                    <span className="tabular-nums font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                       {plan.allowDeepReasoning
                         ? `${plan.maxContextTurns} turns`
                         : `Standard (${plan.maxContextTurns} turns)`}
                     </span>
                   </div>
 
-                  <ul className="space-y-2 border-t border-[#E6E3DA] pt-3 text-[#1A1918] dark:border-[#3A3832] dark:text-[#F0EEE6]">
+                  <ul className="space-y-2 border-t border-[#D8E0EE] pt-3 text-[#0F172A] dark:border-[#252D40] dark:text-[#F5F7FF]">
                     {plan.features.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D97757]" />
+                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8B5CF6]" />
                         <span className="leading-snug">{feat}</span>
                       </li>
                     ))}
@@ -583,10 +583,10 @@ export function PlansGrid({
                   }}
                   className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                     isCurrent
-                      ? 'border border-[#E6E3DA] bg-[#F3F1EA] text-[#6E6B63] cursor-default dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]'
+                      ? 'border border-[#D8E0EE] bg-[#EEF2F9] text-[#526079] cursor-default dark:border-[#252D40] dark:bg-[#111522] dark:text-[#929AAF]'
                       : plan.id === 'pro'
-                        ? 'bg-[#D97757] text-white hover:bg-[#C66242]'
-                        : 'bg-[#1A1918] text-[#FAF9F5] hover:bg-[#2D2B28] dark:bg-[#F0EEE6] dark:text-[#1A1917] dark:hover:bg-[#E2DFD5]'
+                        ? 'bg-[#8B5CF6] text-white hover:bg-[#7C3AED]'
+                        : 'bg-[#0F172A] text-[#F6F8FC] hover:bg-[#1A2136] dark:bg-[#F5F7FF] dark:text-[#090B12] dark:hover:bg-[#E2E8F4]'
                   }`}
                 >
                   <CreditCard className="h-3.5 w-3.5" />
@@ -612,13 +612,13 @@ export function PlansGrid({
 
       {/* Saved Payment Methods Wallet */}
       {onAddPaymentMethod && (
-        <div className="rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
+        <div className="rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-5 dark:border-[#252D40] dark:bg-[#101525]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+              <h3 className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                 Payment Methods
               </h3>
-              <p className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
+              <p className="text-xs text-[#526079] dark:text-[#929AAF]">
                 Cards, UPI IDs, and wallets are validated &amp; tokenized — raw numbers and CVVs are never stored.
               </p>
             </div>
@@ -628,7 +628,7 @@ export function PlansGrid({
                 setError(null);
                 setWalletFormOpen((v) => !v);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E3DA] bg-[#FAF9F5] px-3 py-1.5 text-xs font-medium text-[#1A1918] transition-colors hover:border-[#D97757]/60 hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/60 hover:text-[#8B5CF6] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#F5F7FF]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{walletFormOpen ? 'Close Form' : 'Add Payment Method'}</span>
@@ -642,17 +642,17 @@ export function PlansGrid({
                   key={pm.id}
                   className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
                     pm.isDefault
-                      ? 'border-[#D97757]/70 bg-[#FAF9F5] dark:border-[#D97757]/60 dark:bg-[#21201D]'
-                      : 'border-[#E6E3DA] bg-[#FAF9F5]/60 dark:border-[#3A3832] dark:bg-[#21201D]/60'
+                      ? 'border-[#8B5CF6]/70 bg-[#F6F8FC] dark:border-[#8B5CF6]/60 dark:bg-[#111522]'
+                      : 'border-[#D8E0EE] bg-[#F6F8FC]/60 dark:border-[#252D40] dark:bg-[#111522]/60'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <PaymentTypeIcon type={pm.type} />
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                      <div className="truncate font-medium text-[#0F172A] dark:text-[#F5F7FF]">
                         {pm.label}
                       </div>
-                      <div className="text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                      <div className="text-[11px] text-[#526079] dark:text-[#929AAF]">
                         {pm.isDefault ? 'Default payment method' : 'Saved method'}
                       </div>
                     </div>
@@ -662,7 +662,7 @@ export function PlansGrid({
                       <button
                         type="button"
                         onClick={() => void onSetDefaultPaymentMethod(pm.id)}
-                        className="rounded-md border border-[#E6E3DA] px-2 py-1 text-[11px] text-[#6E6B63] hover:text-[#1A1918] dark:border-[#3A3832] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]"
+                        className="rounded-md border border-[#D8E0EE] px-2 py-1 text-[11px] text-[#526079] hover:text-[#0F172A] dark:border-[#252D40] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]"
                       >
                         Set default
                       </button>
@@ -672,7 +672,7 @@ export function PlansGrid({
                         type="button"
                         onClick={() => void onDeletePaymentMethod(pm.id)}
                         aria-label={`Remove ${pm.label}`}
-                        className="rounded-md p-1 text-[#6E6B63] hover:text-red-600 dark:text-[#A39F95] dark:hover:text-red-400"
+                        className="rounded-md p-1 text-[#526079] hover:text-red-600 dark:text-[#929AAF] dark:hover:text-red-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -682,13 +682,13 @@ export function PlansGrid({
               ))}
             </div>
           ) : (
-            <p className="mt-3 text-xs text-[#6E6B63] dark:text-[#A39F95]">
+            <p className="mt-3 text-xs text-[#526079] dark:text-[#929AAF]">
               No payment methods saved yet. Add a card, UPI ID, or wallet here or right inside checkout.
             </p>
           )}
 
           {walletFormOpen && (
-            <div className="mt-4 space-y-3 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-4 dark:border-[#3A3832] dark:bg-[#21201D]">
+            <div className="mt-4 space-y-3 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] p-4 dark:border-[#252D40] dark:bg-[#111522]">
               <PaymentMethodFields
                 pmType={pmType}
                 onChangeType={setPmType}
@@ -709,7 +709,7 @@ export function PlansGrid({
                 <button
                   type="button"
                   onClick={() => setWalletFormOpen(false)}
-                  className="rounded-lg border border-[#E6E3DA] px-3 py-1.5 text-xs text-[#6E6B63] hover:text-[#1A1918] dark:border-[#3A3832] dark:text-[#A39F95]"
+                  className="rounded-lg border border-[#D8E0EE] px-3 py-1.5 text-xs text-[#526079] hover:text-[#0F172A] dark:border-[#252D40] dark:text-[#929AAF]"
                 >
                   Cancel
                 </button>
@@ -717,7 +717,7 @@ export function PlansGrid({
                   type="button"
                   disabled={walletBusy}
                   onClick={() => void handleSaveWalletMethod()}
-                  className="rounded-lg bg-[#D97757] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#C66242] disabled:opacity-50"
+                  className="rounded-lg bg-[#8B5CF6] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#7C3AED] disabled:opacity-50"
                 >
                   {walletBusy ? 'Saving...' : 'Save Payment Method'}
                 </button>
@@ -735,13 +735,13 @@ export function PlansGrid({
           aria-label={`Confirm ${pendingPlan.name} plan`}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
         >
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#3A3832] dark:bg-[#292824]">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#252D40] dark:bg-[#101525]">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="font-display text-lg font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                <h3 className="font-display text-lg font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                   Confirm Vesper {pendingPlan.name} Plan
                 </h3>
-                <p className="mt-1 text-xs text-[#6E6B63] dark:text-[#A39F95]">
+                <p className="mt-1 text-xs text-[#526079] dark:text-[#929AAF]">
                   {pendingAmount === 0
                     ? 'Switch back to Free ($0/mo)'
                     : `${
@@ -755,7 +755,7 @@ export function PlansGrid({
                 type="button"
                 onClick={() => setConfirmPlanId(null)}
                 aria-label="Cancel plan confirmation"
-                className="rounded-lg p-1.5 text-[#6E6B63] hover:bg-[#F3F1EA] dark:text-[#A39F95] dark:hover:bg-[#3A3832]"
+                className="rounded-lg p-1.5 text-[#526079] hover:bg-[#EEF2F9] dark:text-[#929AAF] dark:hover:bg-[#252D40]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -770,12 +770,12 @@ export function PlansGrid({
               </div>
             )}
 
-            <div className="mt-4 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 text-xs text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]">
+            <div className="mt-4 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] p-3.5 text-xs text-[#0F172A] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#F5F7FF]">
               <div className="flex items-center gap-2 font-medium">
-                <Sparkles className="h-4 w-4 text-[#D97757]" />
+                <Sparkles className="h-4 w-4 text-[#8B5CF6]" />
                 <span>What unlocks immediately</span>
               </div>
-              <p className="mt-1.5 leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+              <p className="mt-1.5 leading-relaxed text-[#526079] dark:text-[#929AAF]">
                 {pendingPlan.maxDailyMessages === null
                   ? 'Unlimited messages'
                   : `${pendingPlan.maxDailyMessages} daily messages`}{' '}
@@ -793,14 +793,14 @@ export function PlansGrid({
             {pendingAmount > 0 && (
               <div className="mt-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                  <span className="text-xs font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                     Payment Method
                   </span>
                   {paymentMethods.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setUseNewMethodInCheckout((v) => !v)}
-                      className="text-xs font-medium text-[#D97757] hover:underline"
+                      className="text-xs font-medium text-[#8B5CF6] hover:underline"
                     >
                       {useNewMethodInCheckout
                         ? 'Use saved payment method'
@@ -818,8 +818,8 @@ export function PlansGrid({
                           key={pm.id}
                           className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                             active
-                              ? 'border-[#D97757] bg-[#FAF9F5] dark:bg-[#21201D]'
-                              : 'border-[#E6E3DA] dark:border-[#3A3832]'
+                              ? 'border-[#8B5CF6] bg-[#F6F8FC] dark:bg-[#111522]'
+                              : 'border-[#D8E0EE] dark:border-[#252D40]'
                           }`}
                         >
                           <span className="flex items-center gap-2.5">
@@ -828,15 +828,15 @@ export function PlansGrid({
                               name="checkout-pm"
                               checked={active}
                               onChange={() => setSelectedMethodId(pm.id)}
-                              className="accent-[#D97757]"
+                              className="accent-[#8B5CF6]"
                             />
                             <PaymentTypeIcon type={pm.type} />
-                            <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                            <span className="font-medium text-[#0F172A] dark:text-[#F5F7FF]">
                               {pm.label}
                             </span>
                           </span>
                           {pm.isDefault && (
-                            <span className="font-mono text-[10px] text-[#D97757]">
+                            <span className="font-mono text-[10px] text-[#8B5CF6]">
                               Default
                             </span>
                           )}
@@ -845,7 +845,7 @@ export function PlansGrid({
                     })}
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 dark:border-[#3A3832] dark:bg-[#21201D]">
+                  <div className="rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] p-3.5 dark:border-[#252D40] dark:bg-[#111522]">
                     <PaymentMethodFields
                       pmType={pmType}
                       onChangeType={setPmType}
@@ -865,8 +865,8 @@ export function PlansGrid({
                   </div>
                 )}
 
-                <div className="flex items-center gap-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#D97757]" />
+                <div className="flex items-center gap-1.5 text-[11px] text-[#526079] dark:text-[#929AAF]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#8B5CF6]" />
                   <span>
                     Validated in memory — only tokenized brand &amp; last 4 digits are saved to billing.
                   </span>
@@ -878,7 +878,7 @@ export function PlansGrid({
               <button
                 type="button"
                 onClick={() => setConfirmPlanId(null)}
-                className="rounded-xl border border-[#E6E3DA] px-4 py-2 text-xs font-medium text-[#1A1918] hover:bg-[#F3F1EA] dark:border-[#3A3832] dark:text-[#F0EEE6] dark:hover:bg-[#3A3832]"
+                className="rounded-xl border border-[#D8E0EE] px-4 py-2 text-xs font-medium text-[#0F172A] hover:bg-[#EEF2F9] dark:border-[#252D40] dark:text-[#F5F7FF] dark:hover:bg-[#252D40]"
               >
                 Cancel
               </button>
@@ -886,7 +886,7 @@ export function PlansGrid({
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleConfirmSwitch()}
-                className="rounded-xl bg-[#D97757] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C66242] disabled:opacity-50"
+                className="rounded-xl bg-[#8B5CF6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7C3AED] disabled:opacity-50"
               >
                 {submitting
                   ? 'Processing...'
@@ -935,7 +935,7 @@ function PaymentMethodFields({
 }) {
   return (
     <div className="space-y-3 text-xs">
-      <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] p-1 dark:border-[#3A3832] dark:bg-[#292824]">
+      <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] p-1 dark:border-[#252D40] dark:bg-[#101525]">
         {(
           [
             { id: 'card', label: 'Card' },
@@ -949,8 +949,8 @@ function PaymentMethodFields({
             onClick={() => onChangeType(tab.id)}
             className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
               pmType === tab.id
-                ? 'bg-[#D97757] text-white'
-                : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                ? 'bg-[#8B5CF6] text-white'
+                : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
             }`}
           >
             {tab.label}
@@ -959,7 +959,7 @@ function PaymentMethodFields({
       </div>
 
       <div>
-        <label className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]">
+        <label className="mb-1 block text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
           {pmType === 'card' ? 'Cardholder name' : 'Account holder name (optional)'}
         </label>
         <input
@@ -968,14 +968,14 @@ function PaymentMethodFields({
           required={pmType === 'card'}
           onChange={(e) => onChangeHolderName(e.target.value)}
           placeholder="Anshuman Verma"
-          className="w-full rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-2 text-xs text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+          className="w-full rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] px-3 py-2 text-xs text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
         />
       </div>
 
       {pmType === 'card' && (
         <>
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]">
+            <label className="mb-1 block text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
               Card number
             </label>
             <input
@@ -984,12 +984,12 @@ function PaymentMethodFields({
               value={cardNumber}
               onChange={(e) => onChangeCardNumber(e.target.value)}
               placeholder="4242 4242 4242 4242"
-              className="w-full rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+              className="w-full rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]">
+              <label className="mb-1 block text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
                 Expiry (MM/YY)
               </label>
               <input
@@ -997,11 +997,11 @@ function PaymentMethodFields({
                 value={expiryValue}
                 onChange={(e) => onChangeExpiryValue(e.target.value)}
                 placeholder="12/28"
-                className="w-full rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                className="w-full rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]">
+              <label className="mb-1 block text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
                 CVV
               </label>
               <input
@@ -1011,7 +1011,7 @@ function PaymentMethodFields({
                 value={cvv}
                 onChange={(e) => onChangeCvv(e.target.value)}
                 placeholder="123"
-                className="w-full rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                className="w-full rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
               />
             </div>
           </div>
@@ -1020,7 +1020,7 @@ function PaymentMethodFields({
 
       {pmType === 'upi' && (
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]">
+          <label className="mb-1 block text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
             UPI ID
           </label>
           <input
@@ -1028,14 +1028,14 @@ function PaymentMethodFields({
             value={upiId}
             onChange={(e) => onChangeUpiId(e.target.value)}
             placeholder="anshuman@okicici"
-            className="w-full rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+            className="w-full rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] px-3 py-2 font-mono text-xs text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
           />
         </div>
       )}
 
       {pmType === 'wallet' && (
         <div>
-          <label className="mb-1 block text-[11px] font-medium text-[#6E6B63] dark:text-[#A39F95]">
+          <label className="mb-1 block text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
             Wallet provider
           </label>
           <div className="grid grid-cols-2 gap-2">
@@ -1046,8 +1046,8 @@ function PaymentMethodFields({
                 onClick={() => onChangeWalletProvider(provider)}
                 className={`rounded-lg border px-3 py-2 text-xs font-medium ${
                   walletProvider === provider
-                    ? 'border-[#D97757] bg-[#FFFFFF] text-[#D97757] dark:bg-[#292824]'
-                    : 'border-[#E6E3DA] text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]'
+                    ? 'border-[#8B5CF6] bg-[#FFFFFF] text-[#8B5CF6] dark:bg-[#101525]'
+                    : 'border-[#D8E0EE] text-[#526079] dark:border-[#252D40] dark:text-[#929AAF]'
                 }`}
               >
                 {provider}
@@ -1105,13 +1105,13 @@ export function PlansModal({
       aria-label="Vesper Subscription Plans"
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 py-6"
     >
-      <div className="my-auto w-full max-w-5xl rounded-2xl border border-[#E6E3DA] bg-[#FAF9F5] p-6 shadow-2xl dark:border-[#3A3832] dark:bg-[#1A1917]">
-        <div className="mb-5 flex items-start justify-between gap-4 border-b border-[#E6E3DA] pb-4 dark:border-[#3A3832]">
+      <div className="my-auto w-full max-w-5xl rounded-2xl border border-[#D8E0EE] bg-[#F6F8FC] p-6 shadow-2xl dark:border-[#252D40] dark:bg-[#090B12]">
+        <div className="mb-5 flex items-start justify-between gap-4 border-b border-[#D8E0EE] pb-4 dark:border-[#252D40]">
           <div>
-            <h2 className="font-display text-xl font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+            <h2 className="font-display text-xl font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
               Vesper Workspace Plans &amp; Billing
             </h2>
-            <p className="mt-1 text-xs text-[#6E6B63] dark:text-[#A39F95]">
+            <p className="mt-1 text-xs text-[#526079] dark:text-[#929AAF]">
               Free ($0 · 15 msgs &amp; 2 images / 5h) or Pro ($9/mo · 250 msgs, 40 images, Deep Think, HD exports &amp; Internet Lookup).
             </p>
           </div>
@@ -1119,7 +1119,7 @@ export function PlansModal({
             type="button"
             onClick={onClose}
             aria-label="Close plans dialog"
-            className="rounded-xl border border-[#E6E3DA] bg-[#FFFFFF] p-2 text-[#6E6B63] hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]"
+            className="rounded-xl border border-[#D8E0EE] bg-[#FFFFFF] p-2 text-[#526079] hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1139,25 +1139,25 @@ export function PlansModal({
         />
 
         {ledger.length > 0 && (
-          <div className="mt-6 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-4 dark:border-[#3A3832] dark:bg-[#292824]">
-            <div className="mb-2 text-xs font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+          <div className="mt-6 rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-4 dark:border-[#252D40] dark:bg-[#101525]">
+            <div className="mb-2 text-xs font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
               Recent Billing Receipts
             </div>
-            <div className="divide-y divide-[#E6E3DA] text-xs dark:divide-[#3A3832]">
+            <div className="divide-y divide-[#D8E0EE] text-xs dark:divide-[#252D40]">
               {ledger.slice(0, 5).map((entry) => (
                 <div
                   key={entry.id}
                   className="flex flex-wrap items-center justify-between gap-2 py-2"
                 >
-                  <div className="text-[#1A1918] dark:text-[#F0EEE6]">
+                  <div className="text-[#0F172A] dark:text-[#F5F7FF]">
                     <span>{entry.note}</span>
                     {entry.paymentMethodLabel && (
-                      <span className="ml-2 text-[#6E6B63] dark:text-[#A39F95]">
+                      <span className="ml-2 text-[#526079] dark:text-[#929AAF]">
                         · {entry.paymentMethodLabel}
                       </span>
                     )}
                   </div>
-                  <span className="font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                  <span className="font-mono text-[11px] text-[#526079] tabular-nums dark:text-[#929AAF]">
                     {typeof entry.amountChargedUsd === 'number' && entry.amountChargedUsd > 0
                       ? `$${entry.amountChargedUsd} ${entry.billingCycle === 'annual' ? 'annual' : 'charged'}`
                       : `$${entry.priceMonthlyUsd}/mo`}{' '}

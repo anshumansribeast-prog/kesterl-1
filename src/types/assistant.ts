@@ -651,6 +651,8 @@ export interface ChatMessage {
   artifact?: WebsiteArtifact;
   imageArtifact?: ImageArtifact;
   fileArtifacts?: ExecutionFileArtifact[];
+  pinned?: boolean;
+  pinnedAt?: string;
 }
 
 export type UserRole = 'user' | 'admin';

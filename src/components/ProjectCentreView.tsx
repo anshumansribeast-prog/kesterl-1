@@ -85,11 +85,11 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
   return (
     <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-6xl space-y-6">
-        <div className="border-b border-[#E6E3DA] pb-5 dark:border-[#3A3832]">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#1A1918] dark:text-[#F0EEE6]">
+        <div className="border-b border-[#D8E0EE] pb-5 dark:border-[#252D40]">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A] dark:text-[#F5F7FF]">
             Projects
           </h1>
-          <p className="mt-1 text-sm text-[#6E6B63] dark:text-[#A39F95]">
+          <p className="mt-1 text-sm text-[#526079] dark:text-[#929AAF]">
             Technical specifications, architecture decisions, and project-linked Memory Notes saved inside your Vesper workspace.
           </p>
         </div>
@@ -164,7 +164,7 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
             <button
               type="submit"
               disabled={saving || !name.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D97757] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C66242] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#8B5CF6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7C3AED] disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>{saving ? 'Saving...' : 'Save Project Spec'}</span>
@@ -174,9 +174,9 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {projects.length === 0 ? (
-            <div className="md:col-span-2 rounded-2xl border border-[#E6E3DA] bg-white p-8 text-center text-xs text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95]">
-              <FolderGit2 className="mx-auto h-6 w-6 text-[#6E6B63] dark:text-[#A39F95]" />
-              <p className="mt-2 font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+            <div className="md:col-span-2 rounded-2xl border border-[#D8E0EE] bg-white p-8 text-center text-xs text-[#526079] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF]">
+              <FolderGit2 className="mx-auto h-6 w-6 text-[#526079] dark:text-[#929AAF]" />
+              <p className="mt-2 font-medium text-[#0F172A] dark:text-[#F5F7FF]">
                 No project records yet
               </p>
               <p className="mt-1">

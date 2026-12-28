@@ -568,10 +568,17 @@ export function detectExactMathQuery(userText: string): string | null {
   }
 
   const pctOfMatch = withoutGreeting.match(
-    /^(?:(?:calculate|compute|find|what(?:'s| is))\s+)?([0-9]+(?:\.[0-9]+)?)\s*%\s*of\s+([0-9(),.\s+\-*/^]+)$/i,
+    /^(?:(?:calculate|compute|find|what(?:'s| is))\s+)?([0-9]+(?:\.[0-9]+)?)\s*%\s*(?:of|ka)\s+([0-9(),.\s+\-*/^]+)(?:\s+(?:kitna\s+hoga|kitna\s+hai))?$/i,
   );
   if (pctOfMatch) {
-    return `(${pctOfMatch[1]} / 100) * (${pctOfMatch[2].trim()})`;
+    return `(${pctOfMatch[1]} / 100) * (${pctOfMatch[2].replace(/,/g, '').trim()})`;
+  }
+
+  const hiPctMatch = withoutGreeting.match(
+    /^([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)\s*(?:ka|का)\s*([0-9]+(?:\.[0-9]+)?)\s*%(?:\s*(?:kitna\s+hoga|kitna\s+hai|कितना\s+होगा|कितना\s+है))?$/i,
+  );
+  if (hiPctMatch) {
+    return `(${hiPctMatch[2]} / 100) * (${hiPctMatch[1].replace(/,/g, '').trim()})`;
   }
 
   const powWordMatch = withoutGreeting.match(

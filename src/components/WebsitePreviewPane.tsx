@@ -231,7 +231,7 @@ export function WebsitePreviewPane({
             <button
               type="button"
               onClick={() => navigate('/studio')}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#D97757]/40 bg-[#D97757]/10 px-2.5 py-1.5 text-xs font-medium text-[#D97757] hover:bg-[#D97757]/20 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#8B5CF6]/40 bg-[#8B5CF6]/10 px-2.5 py-1.5 text-xs font-medium text-[#8B5CF6] hover:bg-[#8B5CF6]/20 whitespace-nowrap"
             >
               <Film className="h-3.5 w-3.5" />
               <span>Edit in Studio</span>
@@ -260,7 +260,7 @@ export function WebsitePreviewPane({
             className="rounded-lg border border-zinc-200 p-1.5 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             {copied ? (
-              <Check className="h-3.5 w-3.5 text-[#D97757]" />
+              <Check className="h-3.5 w-3.5 text-[#8B5CF6]" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
@@ -272,9 +272,9 @@ export function WebsitePreviewPane({
               onClick={() => setShowSeoModal(true)}
               aria-label="Edit SEO and OpenGraph meta tags"
               title="Customize SEO page title, description, and social preview image"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:border-[#D97757] hover:text-[#D97757] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:border-[#8B5CF6] hover:text-[#8B5CF6] dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 whitespace-nowrap"
             >
-              <Globe className="h-3.5 w-3.5 text-[#D97757]" />
+              <Globe className="h-3.5 w-3.5 text-[#8B5CF6]" />
               <span>SEO</span>
             </button>
           )}
@@ -285,7 +285,7 @@ export function WebsitePreviewPane({
               onClick={handleExportZip}
               aria-label="Export project as ZIP archive"
               title="Download ZIP containing index.html, styles.css, and script.js"
-              className="inline-flex items-center gap-1 rounded-lg bg-[#D97757] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#C66242] whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#8B5CF6] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#7C3AED] whitespace-nowrap"
             >
               {exportedZip ? (
                 <>
@@ -329,7 +329,7 @@ export function WebsitePreviewPane({
               htmlFor="vesper-font-pairing-select"
               className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
             >
-              <TypeIcon className="h-3.5 w-3.5 text-[#D97757]" />
+              <TypeIcon className="h-3.5 w-3.5 text-[#8B5CF6]" />
               <span>Typography</span>
             </label>
             <select
@@ -337,7 +337,7 @@ export function WebsitePreviewPane({
               aria-label="Select Google Fonts heading and body pairing"
               value={fontPairingId}
               onChange={(e) => handleFontPairingChange(e.target.value)}
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
             >
               {GOOGLE_FONT_PAIRINGS.map((preset) => (
                 <option key={preset.id} value={preset.id}>
@@ -414,7 +414,7 @@ export function WebsitePreviewPane({
             />
           </div>
         ) : (
-          <pre className="h-full overflow-auto rounded-lg border border-zinc-200 bg-[#272822] p-4 font-mono text-xs leading-relaxed text-zinc-100 dark:border-zinc-800">
+          <pre className="h-full overflow-auto rounded-lg border border-zinc-200 bg-[#0C101C] p-4 font-mono text-xs leading-relaxed text-zinc-100 dark:border-zinc-800">
             <code
               className={`language-${codeFile === 'js' ? 'javascript' : codeFile}`}
               dangerouslySetInnerHTML={{ __html: highlightedHtml }}

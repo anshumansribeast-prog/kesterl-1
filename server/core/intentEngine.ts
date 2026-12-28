@@ -138,40 +138,54 @@ export function classifyVesperIntent(
   const tone = detectTone(q);
 
   const isAudit =
-    /\b(audit|inspect|seo check|lighthouse|review)\b/i.test(lower) &&
-    /(https?:\/\/|\.[a-z]{2,}\b|website|site|page)/i.test(lower);
-  const isVideo = /\b(animate|animation|storyboard|short video|promo video|reel|motion clip)\b/i.test(lower);
+    /\b(audit|inspect|seo check|lighthouse|review|check\s+karo|jaanch)\b/i.test(lower) &&
+    /(https?:\/\/|\.[a-z]{2,}\b|website|site|page|वेबसाइट)/i.test(lower);
+  const isVideo = /\b(animate|animation|storyboard|short video|promo video|reel|motion clip|video\s+banao)\b/i.test(lower) ||
+    /(?:वीडियो|एनिमेशन)\s*बना/i.test(q);
   const isImage =
-    /\b(generate|create|draw|make|render|design)\b/i.test(lower) &&
-    /\b(image|picture|photo|illustration|logo|poster|icon|banner|wallpaper|artwork)\b/i.test(lower) &&
+    (/\b(generate|create|draw|make|render|design|banao|banaye|chitra|tasveer)\b/i.test(lower) || /(?:बनाओ|बनाइए|ड्रॉ)/.test(q)) &&
+    (/\b(image|picture|photo|illustration|logo|poster|icon|banner|wallpaper|artwork)\b/i.test(lower) || /(?:इमेज|फोटो|तस्वीर|चित्र|लोगो|पोस्टर)/.test(q)) &&
     !/\b(website|webpage|landing page|html|css)\b/i.test(lower);
   const isWebsiteRefine =
     Boolean(options?.hasExistingWebsiteArtifact) &&
-    /\b(change|update|make the|add a section|switch|turn it|darker|lighter|bigger|font|color|footer|navbar|hero)\b/i.test(
+    /\b(change|update|make the|add a section|switch|turn it|darker|lighter|bigger|font|color|footer|navbar|hero|badlo|badal do)\b/i.test(
       lower,
     ) &&
-    !/\b(new website|another website|different website)\b/i.test(lower);
+    !/\b(new website|another website|different website|nayi website)\b/i.test(lower);
   const isWebsiteBuild =
     !isAudit &&
     !isWebsiteRefine &&
-    (/\b(build|create|make|design|generate|develop)\b/i.test(lower) &&
-      /\b(website|web site|webpage|web page|landing page|portfolio site|online store|e-?commerce site|web app|homepage|cafe site|restaurant site|saas page|playable game|browser game)\b/i.test(
+    ((/\b(build|create|make|design|generate|develop|banao|banaye|banakar|tayar\s*karo)\b/i.test(lower) ||
+      /(?:बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/.test(q)) &&
+      (/\b(website|web site|webpage|web page|landing page|portfolio site|portfolio|online store|e-?commerce site|e-?commerce|ecommerce|web app|homepage|cafe site|restaurant site|saas page|playable game|browser game|chat website|chat app|cmms|dashboard|portal|blog(?!\s+post\b))\b/i.test(
         lower,
-      ));
+      ) ||
+        /(?:वेबसाइट|वेबपेज|पोर्टफोलियो|वेब\s*ऐप)/.test(q)));
   const isMath =
     /^\s*(?:calculate|compute|solve|what\s+is)?\s*[-+]?[\d(][\d\s+\-*/%^().,]*[\d)]\s*\??\s*$/i.test(q) ||
-    /\b(calculate|equation|integral|derivative|probability|percentage|compound interest|solve for)\b/i.test(lower);
-  const isCompare = /\b(compare|vs\.?|versus|difference between|pros and cons|trade-?offs?|which is better)\b/i.test(lower);
-  const isPlan = /\b(plan|roadmap|strategy|milestone|schedule|architecture|system design|step[- ]by[- ]step)\b/i.test(lower);
+    /\b(calculate|calcuate|calclate|compute|equation|integral|derivative|probability|percentage|percent|compound interest|solve for|algebra|calculus|matrix|sqrt|cube root|ka\s+\d+%|\d+%\s*(?:of|ka)|kitna\s+hoga|kitna\s+hai|ganana)\b/i.test(lower) ||
+    /(?:गणना|प्रतिशत|समीकरण|गुणा|भाग|जोड़|घटाना|कितना\s+होगा|वर्गमूल)/.test(q);
+  const isCompare =
+    /\b(compare|compar|vs\.?|versus|difference between|diffrence|pros and cons|trade-?offs?|which is better|fark|antar|behtar|tulna)\b/i.test(lower) ||
+    /(?:अंतर|फर्क|तुलना|बेहतर)/.test(q);
+  const isPlan =
+    /\b(plan|roadmap|strategy|milestone|schedule|architecture|system design|step[- ]by[- ]step|kaise\s+banaye|kaise\s+kare)\b/i.test(lower) ||
+    /(?:रोडमैप|योजना|रणनीति|आर्किटेक्चर)/.test(q);
   const isCoding =
-    /\b(code|debug|refactor|typescript|javascript|python|java|rust|go|sql|regex|stack trace|unit test|endpoint|api|bug|function|class|component)\b/i.test(
+    /\b(code|coding|program|debug|debg|refactor|refactr|typescript|javascript|python|pythn|java|c\+\+|cpp|rust|go\b|golang|sql|postgres|sqlite|react|next\.?js|node\.?js|express|html|css|regex|stack trace|unit test|endpoint|api|bug|error|exception|function|class|component|database|schema|fix\s+karo)\b/i.test(
       lower,
-    );
+    ) ||
+    /(?:कोड|कोडिंग|प्रोग्राम|डिबग|एरर|बग|पायथन|जावास्क्रिप्ट|टाइपस्क्रिप्ट|रिएक्ट|डेटाबेस|फंक्शन)/.test(q) ||
+    /```/.test(q);
   const isResearch =
-    /\b(latest|today|current|news|who is|release date|price of|search|look up|cite|sources|verify)\b/i.test(lower);
+    /\b(latest|today|current|news|who is|who was|release date|price of|search|look up|cite|sources|verify|khabar|samachar|aaj\s+ka|nayi\s+news|taaza)\b/i.test(lower) ||
+    /(?:ताज़ा|ताजा|आज\s+की|नवीनतम|समाचार|खबर|खोजो|सर्च)/.test(q);
   const isMemory =
-    /\b(remember|what did i tell you|my name|my favorite|earlier we|last time|recall)\b/i.test(lower);
-  const isDocQa = /\b(uploaded|document|pdf|spreadsheet|attached file|summarize this file|from my notes)\b/i.test(lower);
+    /\b(remember|what did i tell you|my name|my favorite|earlier we|last time|recall|mera\s+naam|yaad\s+hai|yaad\s+rakhna|maine\s+kya\s+bataya)\b/i.test(lower) ||
+    /(?:मेरा\s+नाम|याद\s+है|याद\s+रखो|याद\s+रखना|मैंने\s+क्या\s+बताया)/.test(q);
+  const isDocQa =
+    /\b(uploaded|document|pdf|spreadsheet|attached file|summarize this file|from my notes|export\s+(?:my|the)|cmms\s+format|list\s+my\s+files|meri\s+file|notes\s+se)\b/i.test(lower) ||
+    /(?:मेरी\s+फाइल|दस्तावेज़|पीडीएफ|निर्यात|एक्सपोर्ट)/.test(q);
 
   if (isCompare) subIntents.push('comparison');
   if (isPlan) subIntents.push('planning_strategy');

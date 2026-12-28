@@ -713,6 +713,33 @@ export function rewindConversationMessages(
   return conv;
 }
 
+export function toggleMessagePin(
+  ownerId: string,
+  conversationId: string,
+  messageId: string,
+  pinned?: boolean,
+): { conversation: Conversation; message: ChatMessage } | null {
+  const store = ensureLoaded();
+  const conv = store.conversations.find(
+    (c) => c.id === conversationId && c.ownerId === ownerId,
+  );
+  if (!conv) return null;
+  const msg = conv.messages.find((m) => m.id === messageId);
+  if (!msg) return null;
+
+  const nextPinned = typeof pinned === 'boolean' ? pinned : !msg.pinned;
+  if (nextPinned) {
+    msg.pinned = true;
+    msg.pinnedAt = new Date().toISOString();
+  } else {
+    msg.pinned = false;
+    delete msg.pinnedAt;
+  }
+  conv.updatedAt = new Date().toISOString();
+  persistStore();
+  return { conversation: conv, message: msg };
+}
+
 export function listMemoryNotesForOwner(ownerId: string): MemoryNote[] {
   const store = ensureLoaded();
   return store.memoryNotes.filter((n) => n.ownerId === ownerId);

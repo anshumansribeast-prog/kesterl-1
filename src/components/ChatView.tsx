@@ -18,14 +18,19 @@ import {
   Globe,
   Image as ImageIcon,
   Layout,
-  Loader2,
   Maximize2,
+  Mic,
+  MicOff,
   Paperclip,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
 } from 'lucide-react';
@@ -52,6 +57,19 @@ import {
   type WebsiteIntentCategoryId,
 } from '../utils/websiteIntentClassifier';
 import { detectWebsiteIntent } from '../utils/knowledgeEngine';
+import {
+  highlightCodeTokens,
+  normalizeCodeLanguageLabel,
+} from '../utils/prismHighlighter';
+import {
+  formatPinnedPreview,
+  getPinnedMessages,
+} from '../utils/pinnedMessages';
+import {
+  DEFAULT_VOICE_SETTINGS,
+  isSpeechRecognitionSupported,
+  type VesperVoiceSettings,
+} from '../utils/voiceSettings';
 import { VesperMark } from './Sidebar';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
 
@@ -65,6 +83,7 @@ interface ChatViewProps {
   trainingState?: TrainingLoopState;
   verifiedFactCount?: number;
   preferredLanguage?: LanguageCode;
+  voiceSettings?: VesperVoiceSettings;
   isSending: boolean;
   pendingUserText?: string | null;
   streamingReplyText?: string | null;
@@ -81,6 +100,7 @@ interface ChatViewProps {
     newText: string,
     options?: { reasoningMode?: ReasoningEffort },
   ) => Promise<void>;
+  onTogglePinMessage?: (messageId: string, pinned: boolean) => Promise<void> | void;
   onStopTraining?: () => Promise<void>;
   onSendMessage: (
     text: string,
@@ -95,6 +115,35 @@ interface ChatViewProps {
   authFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((ev: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
 const REGULAR_STARTER_PROMPTS: {
   title: string;
   prompt: string;
@@ -105,7 +154,7 @@ const REGULAR_STARTER_PROMPTS: {
   {
     title: 'Generate custom artwork',
     prompt:
-      '/imagine Mist-covered alpine peaks bathed in warm terracotta twilight, minimalist editorial poster style',
+      '/imagine Futuristic glass observatory beneath an electric violet nebula, minimal geometric composition',
     hint: 'Creates vector-sharp bespoke artwork with PNG & SVG export',
     forceRoute: 'image',
     icon: ImageIcon,
@@ -121,7 +170,7 @@ const REGULAR_STARTER_PROMPTS: {
     title: 'Write & debug code',
     prompt:
       'Write a clean TypeScript helper that debounces async search requests safely with cancellation.',
-    hint: 'Clean multi-line code blocks with one-click copy',
+    hint: 'Syntax-highlighted code blocks with one-click copy',
     icon: Code2,
   },
   {
@@ -144,7 +193,7 @@ const ADMIN_STARTER_PROMPTS: {
   {
     title: 'Generate custom artwork',
     prompt:
-      '/imagine Architectural desert observatory beneath a starry sky, warm bronze and obsidian palette',
+      '/imagine Architectural obsidian observatory beneath a violet and cyan aurora sky, crisp editorial render',
     hint: 'Creates 2K HD Image Studio artwork ready for zoom & export',
     forceRoute: 'image',
     icon: ImageIcon,
@@ -222,33 +271,41 @@ function MarkdownPreBlock({ children }: { children?: ReactNode }) {
       ? codeChild.props.className
       : '';
   const langMatch = className.match(/language-([a-z0-9_+-]+)/i);
-  const languageLabel = langMatch ? langMatch[1] : 'code';
+  const rawLanguage = langMatch ? langMatch[1] : '';
+  const languageLabel = normalizeCodeLanguageLabel(rawLanguage);
   const rawCode = extractNodeText(children).replace(/\n$/, '');
+
+  const highlightedNodes = useMemo(
+    () => highlightCodeTokens(rawCode, rawLanguage),
+    [rawCode, rawLanguage],
+  );
 
   const handleCopy = async () => {
     if (!rawCode) return;
     try {
       await navigator.clipboard.writeText(rawCode);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      setTimeout(() => setCopied(false), 1600);
     } catch {
       // Ignore clipboard failure
     }
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[#3A3832] bg-[#1E1D1A]">
-      <div className="flex items-center justify-between border-b border-[#3A3832] bg-[#262520] px-3.5 py-1.5 text-[11px] text-[#A39F95]">
-        <span className="font-mono uppercase tracking-wider">{languageLabel}</span>
+    <div className="my-3.5 overflow-hidden rounded-xl border border-[#252D40] bg-[#0C101C]">
+      <div className="flex items-center justify-between border-b border-[#252D40] bg-[#111728] px-3.5 py-2 text-[11px] text-[#929AAF]">
+        <span className="font-mono uppercase tracking-wider text-[#B9A2FF]">
+          {languageLabel}
+        </span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#F0EEE6] transition-colors hover:bg-[#3A3832]"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#F5F7FF] transition-colors hover:bg-[#1E2740]"
         >
           {copied ? (
             <>
-              <Check className="h-3 w-3 text-[#D97757]" />
-              <span>Copied</span>
+              <Check className="h-3 w-3 text-[#22D3EE]" />
+              <span className="text-[#22D3EE]">Copied</span>
             </>
           ) : (
             <>
@@ -258,8 +315,8 @@ function MarkdownPreBlock({ children }: { children?: ReactNode }) {
           )}
         </button>
       </div>
-      <pre className="m-0 max-h-96 overflow-auto p-4 text-xs leading-relaxed text-[#F0EEE6]">
-        {children}
+      <pre className="m-0 max-h-[420px] overflow-auto p-4 font-mono text-[13px] leading-relaxed text-[#E6ECFF]">
+        <code>{highlightedNodes}</code>
       </pre>
     </div>
   );
@@ -341,9 +398,9 @@ function ImageArtifactCard({
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-4 shadow-xs dark:border-[#3A3832] dark:bg-[#292824]">
+    <div className="my-3 overflow-hidden rounded-2xl border border-[#D8E0EE] bg-white p-4 dark:border-[#252D40] dark:bg-[#101525]">
       <div
-        className={`relative w-full overflow-hidden rounded-xl border border-[#E6E3DA] bg-[#1A1917] dark:border-[#3A3832] ${
+        className={`relative w-full overflow-hidden rounded-xl border border-[#D8E0EE] bg-[#090B12] dark:border-[#252D40] ${
           ASPECT_RATIO_FRAME_CLASS[artifact.aspectRatio] ?? 'aspect-square max-w-[420px]'
         }`}
       >
@@ -357,7 +414,7 @@ function ImageArtifactCard({
           type="button"
           onClick={() => onZoom(artifact)}
           aria-label="Inspect image fullscreen"
-          className="absolute right-2.5 bottom-2.5 rounded-lg bg-black/55 p-1.5 text-white backdrop-blur-xs transition-colors hover:bg-black/80"
+          className="absolute right-2.5 bottom-2.5 rounded-lg bg-[#090B12]/70 p-1.5 text-[#F5F7FF] backdrop-blur-xs transition-colors hover:bg-[#090B12]/90"
         >
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
@@ -365,10 +422,10 @@ function ImageArtifactCard({
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div>
-          <div className="font-display font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+          <div className="font-display font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
             {artifact.title}
           </div>
-          <div className="mt-0.5 font-mono text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+          <div className="mt-0.5 font-mono text-[11px] text-[#526079] dark:text-[#929AAF]">
             {artifact.aspectRatio} · {artifact.quality === 'hd' ? '2K HD ready' : '1K standard'}
           </div>
         </div>
@@ -378,7 +435,7 @@ function ImageArtifactCard({
             type="button"
             onClick={() => void handleDownloadPng()}
             disabled={downloadingPng}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#D97757] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#C66242] disabled:opacity-50"
+            className="vesper-gradient-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white transition-all disabled:opacity-50"
           >
             <Download className="h-3 w-3" />
             <span>
@@ -392,7 +449,7 @@ function ImageArtifactCard({
           <button
             type="button"
             onClick={handleDownloadSvg}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#E6E3DA] bg-[#FAF9F5] px-2.5 py-1.5 text-[11px] font-medium text-[#1A1918] transition-colors hover:bg-[#F3F1EA] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6] dark:hover:bg-[#3A3832]"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2.5 py-1.5 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/50 dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
           >
             <Download className="h-3 w-3" />
             <span>SVG</span>
@@ -400,7 +457,7 @@ function ImageArtifactCard({
           <button
             type="button"
             onClick={() => onRefine(artifact)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#E6E3DA] bg-[#FAF9F5] px-2.5 py-1.5 text-[11px] font-medium text-[#1A1918] transition-colors hover:border-[#D97757]/50 hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2.5 py-1.5 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/50 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF] dark:hover:text-[#B9A2FF]"
           >
             <Wand2 className="h-3 w-3" />
             <span>Refine</span>
@@ -430,10 +487,12 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
                 : 'Website Audit';
 
   return (
-    <div className="mb-2.5 border-b border-[#E6E3DA] pb-2 dark:border-[#3A3832]">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E6B63] dark:text-[#A39F95]">
+    <div className="mb-2 border-b border-[#D8E0EE] pb-2 dark:border-[#252D40]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#526079] dark:text-[#929AAF]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-medium text-[#D97757]">{routeLabel}</span>
+          <span className="font-medium text-[#7C3AED] dark:text-[#B9A2FF]">
+            {routeLabel}
+          </span>
           {trace.detectedLanguage && (
             <>
               <span aria-hidden="true">·</span>
@@ -446,7 +505,9 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
           {trace.modelUsed && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="font-mono text-[11px]">{trace.modelUsed}</span>
+              <span className="font-mono text-[11px] text-[#0891B2] dark:text-[#22D3EE]">
+                {trace.modelUsed}
+              </span>
             </>
           )}
         </div>
@@ -456,7 +517,7 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="inline-flex items-center gap-1 text-xs text-[#6E6B63] transition-colors hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6] whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-xs text-[#526079] transition-colors hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF] whitespace-nowrap"
           >
             <span>Trace</span>
             {expanded ? (
@@ -469,17 +530,17 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
       </div>
 
       {expanded && (
-        <div className="mt-2 space-y-1.5 rounded-xl bg-[#F3F1EA] p-3 text-xs dark:bg-[#21201D]">
+        <div className="mt-2 space-y-1.5 rounded-xl border border-[#D8E0EE] bg-[#EEF2F9]/70 p-3 text-xs dark:border-[#252D40] dark:bg-[#101525]">
           {trace.steps.map((step, i) => (
             <div key={i} className="flex items-start gap-2">
-              <span className="font-mono text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+              <span className="font-mono text-[#526079] tabular-nums dark:text-[#929AAF]">
                 0{i + 1}.
               </span>
               <div>
-                <span className="font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                <span className="font-medium text-[#0F172A] dark:text-[#F5F7FF]">
                   {step.label}:
                 </span>{' '}
-                <span className="text-[#6E6B63] dark:text-[#A39F95]">
+                <span className="text-[#526079] dark:text-[#929AAF]">
                   {step.detail}
                 </span>
               </div>
@@ -498,6 +559,7 @@ export function ChatView({
   messages,
   trainingState,
   verifiedFactCount = 0,
+  voiceSettings = DEFAULT_VOICE_SETTINGS,
   isSending,
   pendingUserText,
   streamingReplyText,
@@ -507,6 +569,7 @@ export function ChatView({
   onStopGenerating,
   onRegenerateLast,
   onEditAndResend,
+  onTogglePinMessage,
   onStopTraining,
   onSendMessage,
   authFetch,
@@ -522,14 +585,56 @@ export function ChatView({
   const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [editingMsgIndex, setEditingMsgIndex] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
-  const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(
-    null,
-  );
+  const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(null);
   const [zoomedImage, setZoomedImage] = useState<ImageArtifact | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [proHint, setProHint] = useState<string | null>(null);
+  const [pinsExpanded, setPinsExpanded] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  // Real Web Speech API state
+  const [isListening, setIsListening] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const voiceTranscriptRef = useRef<string>('');
+  const speechSupported = useMemo(() => isSpeechRecognitionSupported(), []);
+
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastSpokenIdRef = useRef<string | null>(null);
+
+  const pinnedMessages = useMemo(() => getPinnedMessages(messages), [messages]);
+
+  useEffect(() => {
+    if (pinnedMessages.length === 0 && pinsExpanded) {
+      setPinsExpanded(false);
+    }
+  }, [pinnedMessages.length, pinsExpanded]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const jumpToMessage = (messageId: string) => {
+    const el = document.getElementById(`chat-msg-${messageId}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(messageId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId((prev) => (prev === messageId ? null : prev));
+      highlightTimerRef.current = null;
+    }, 1800);
+  };
 
   const isPaidOrAdmin = isAdmin || currentPlanId === 'pro' || currentPlanId === 'max';
 
@@ -551,6 +656,26 @@ export function ChatView({
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending, streamingReplyText]);
 
+  // Auto-resize composer textarea cleanly
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [draft]);
+
+  // Ctrl/Cmd + K keyboard shortcut to focus composer
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        composerRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, []);
+
   useEffect(() => {
     if (!zoomedImage) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -559,6 +684,57 @@ export function ChatView({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [zoomedImage]);
+
+  // Cleanup speech recognition & synthesis on unmount
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors on unmount
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMessageId(null);
+  };
+
+  const speakText = (msgId: string, text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingMessageId === msgId) {
+      stopSpeaking();
+      return;
+    }
+    stopSpeaking();
+    const cleaned = text
+      .replace(/```[\s\S]*?```/g, ' code block omitted ')
+      .replace(/[#*_`>]/g, '')
+      .slice(0, 1200);
+    if (!cleaned.trim()) return;
+    const utterance = new SpeechSynthesisUtterance(cleaned);
+    utterance.lang = voiceSettings.recognitionLang;
+    utterance.onend = () => setSpeakingMessageId(null);
+    utterance.onerror = () => setSpeakingMessageId(null);
+    setSpeakingMessageId(msgId);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  // Optional auto read-aloud when user explicitly enables speakReplies in Settings
+  useEffect(() => {
+    if (!voiceSettings.speakReplies || isSending) return;
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== 'assistant') return;
+    if (lastSpokenIdRef.current === last.id) return;
+    lastSpokenIdRef.current = last.id;
+    speakText(last.id, last.content);
+  }, [messages, isSending, voiceSettings.speakReplies]);
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -617,6 +793,7 @@ export function ChatView({
     if (!text || isSending) {
       return;
     }
+    stopSpeaking();
     if (!textOverride) {
       setDraft('');
       setAttachments([]);
@@ -645,6 +822,74 @@ export function ChatView({
         imageAspectRatio,
       },
     );
+  };
+
+  const toggleVoiceInput = () => {
+    setVoiceError(null);
+    if (!speechSupported) {
+      setVoiceError('Voice input is not supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    const w = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+    };
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    try {
+      const recognition = new SpeechRec();
+      recognition.lang = voiceSettings.recognitionLang;
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      voiceTranscriptRef.current = '';
+
+      recognition.onresult = (event) => {
+        let added = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const result = event.results[i];
+          if (result.isFinal && result[0]?.transcript) {
+            added += `${result[0].transcript.trim()} `;
+          }
+        }
+        const cleaned = added.trim();
+        if (cleaned) {
+          voiceTranscriptRef.current = `${voiceTranscriptRef.current} ${cleaned}`.trim();
+          setDraft((prev) => `${prev ? `${prev.trim()} ` : ''}${cleaned}`);
+        }
+      };
+
+      recognition.onerror = (event) => {
+        setIsListening(false);
+        if (event.error === 'not-allowed') {
+          setVoiceError('Microphone access was denied. Enable mic permissions to dictate.');
+        } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
+          setVoiceError(`Voice input error: ${event.error || 'unavailable'}.`);
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+        const captured = voiceTranscriptRef.current.trim();
+        voiceTranscriptRef.current = '';
+        if (voiceSettings.autoSendOnStop && captured && !isSending) {
+          void handleSubmit(captured);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      setIsListening(false);
+      setVoiceError('Could not start voice recognition.');
+    }
   };
 
   const showLiveClassifier =
@@ -721,37 +966,152 @@ export function ChatView({
       : [];
 
   return (
-    <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-[#FAF9F5] dark:bg-[#1A1917]">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-[#F6F8FC] dark:bg-[#090B12]">
       <div
         className={`${
           activeArtifact ? 'hidden lg:flex' : 'flex'
         } min-w-0 flex-1 flex-col`}
       >
-        <div className="kestrel-chat-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8">
+        {pinnedMessages.length > 0 && (
+          <section
+            aria-label="Pinned answers"
+            data-testid="pinned-messages-bar"
+            className="shrink-0 border-b border-[#D8E0EE] bg-white/95 px-4 backdrop-blur-sm dark:border-[#252D40] dark:bg-[#0D111E]/95 md:px-8"
+          >
+            <div className="mx-auto max-w-3xl">
+              <div className="flex items-center gap-2 py-2">
+                <button
+                  type="button"
+                  onClick={() => setPinsExpanded((prev) => !prev)}
+                  aria-expanded={pinsExpanded}
+                  aria-label={
+                    pinsExpanded
+                      ? 'Collapse pinned answers'
+                      : `Expand ${pinnedMessages.length} pinned ${pinnedMessages.length === 1 ? 'answer' : 'answers'}`
+                  }
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-left transition-colors hover:text-[#7C3AED] dark:hover:text-[#B9A2FF]"
+                >
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[#8B5CF6]/35 bg-[#8B5CF6]/12 text-[#7C3AED] dark:text-[#B9A2FF]">
+                    <Pin className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="shrink-0 font-display text-xs font-semibold tracking-tight text-[#0F172A] dark:text-[#F5F7FF]">
+                    Pinned · {pinnedMessages.length}
+                  </span>
+                  {!pinsExpanded && (
+                    <span className="min-w-0 flex-1 truncate text-xs text-[#526079] dark:text-[#929AAF]">
+                      {formatPinnedPreview(pinnedMessages[0].content, 96)}
+                    </span>
+                  )}
+                  <span className="ml-auto shrink-0 text-[#526079] dark:text-[#929AAF]">
+                    {pinsExpanded ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </span>
+                </button>
+
+                {!pinsExpanded && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToMessage(pinnedMessages[0].id)}
+                    className="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-[#7C3AED] transition-colors hover:bg-[#8B5CF6]/12 dark:text-[#B9A2FF] whitespace-nowrap"
+                  >
+                    Jump
+                  </button>
+                )}
+              </div>
+
+              {pinsExpanded && (
+                <ul className="max-h-56 divide-y divide-[#D8E0EE]/70 overflow-y-auto border-t border-[#D8E0EE]/70 pb-1.5 dark:divide-[#252D40]/80 dark:border-[#252D40]/80">
+                  {pinnedMessages.map((pinMsg) => (
+                    <li
+                      key={`pin-${pinMsg.id}`}
+                      className="flex items-start gap-2.5 py-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => jumpToMessage(pinMsg.id)}
+                        className="group min-w-0 flex-1 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[#EEF2F9]/75 dark:hover:bg-[#151C32]/80"
+                      >
+                        <div className="flex items-center gap-2 text-[11px] font-medium">
+                          <span
+                            className={
+                              pinMsg.role === 'assistant'
+                                ? 'text-[#7C3AED] dark:text-[#B9A2FF]'
+                                : 'text-[#526079] dark:text-[#929AAF]'
+                            }
+                          >
+                            {pinMsg.role === 'assistant' ? 'Vesper' : 'You'}
+                          </span>
+                          <span className="text-[#526079]/70 transition-colors group-hover:text-[#0891B2] dark:text-[#929AAF]/70 dark:group-hover:text-[#22D3EE]">
+                            Jump to message
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-[#0F172A] dark:text-[#E6ECFF]">
+                          {formatPinnedPreview(pinMsg.content, 160)}
+                        </p>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-0.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(`pin-${pinMsg.id}`, pinMsg.content)}
+                          aria-label="Copy pinned message"
+                          className="rounded-md p-1.5 text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]"
+                        >
+                          {copiedMessageId === `pin-${pinMsg.id}` ? (
+                            <Check className="h-3.5 w-3.5 text-[#22D3EE]" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        {onTogglePinMessage && (
+                          <button
+                            type="button"
+                            onClick={() => void onTogglePinMessage(pinMsg.id, false)}
+                            aria-label={`Unpin ${pinMsg.role === 'assistant' ? 'Vesper answer' : 'prompt'}`}
+                            className="rounded-md p-1.5 text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </section>
+        )}
+
+        <div className="vesper-chat-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <div className="mx-auto max-w-3xl">
             {!hasMessages ? (
-              <div className="animate-kestrel-in py-8 md:py-16">
-                <div className="mb-4 flex items-center gap-3">
-                  <VesperMark className="h-9 w-9 shrink-0" />
-                  <span className="text-xs font-medium tracking-wide text-[#6E6B63] dark:text-[#A39F95]">
-                    {isAdmin
-                      ? 'Vesper Admin Studio'
-                      : `${currentPlanId.toUpperCase()} Workspace`}
-                  </span>
+              <div className="animate-vesper-in flex flex-col items-center py-10 text-center md:py-16">
+                <div className="mb-5 flex flex-col items-center gap-3">
+                  <div className="rounded-2xl border border-[#D8E0EE] bg-white p-2 shadow-[0_0_40px_-14px_rgba(139,92,246,0.45)] dark:border-[#252D40] dark:bg-[#101525]">
+                    <VesperMark className="h-12 w-12" />
+                  </div>
+                  <div className="font-display text-xs font-bold tracking-[0.28em] text-[#7C3AED] dark:text-[#B9A2FF]">
+                    VESPER
+                  </div>
                 </div>
 
-                <h1 className="font-display text-3xl font-semibold tracking-tight text-[#1A1918] dark:text-[#F0EEE6] md:text-4xl [text-wrap:balance]">
+                <h2 className="vesper-gradient-text font-display text-3xl font-bold tracking-tight sm:text-4xl md:text-[42px] [text-wrap:balance]">
                   {firstName
-                    ? `How can I help you today, ${firstName}?`
-                    : 'How can I help you today?'}
-                </h1>
-                <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
-                  Ask naturally in English, Hindi, or Hinglish — generate artwork with{' '}
-                  <span className="font-mono text-xs text-[#D97757]">/imagine</span>,
-                  write clean code, build interactive websites, or save Memory Notes.
+                    ? `How can I help today, ${firstName}?`
+                    : 'Intelligence, distilled.'}
+                </h2>
+                <p className="mt-3 max-w-lg text-sm leading-relaxed text-[#526079] dark:text-[#929AAF]">
+                  Reason through complex problems, write clean code, speak in English, Hindi, or Hinglish, or create with{' '}
+                  <span className="font-mono text-xs text-[#0891B2] dark:text-[#22D3EE]">
+                    /imagine
+                  </span>
+                  .
                 </p>
 
-                <div className="mt-8 grid gap-3 sm:grid-cols-2">
+                <div className="mt-9 grid w-full gap-3 text-left sm:grid-cols-2">
                   {starterPrompts.map((item) => {
                     const Icon = item.icon;
                     return (
@@ -763,15 +1123,15 @@ export function ChatView({
                             forceRouteOverride: item.forceRoute,
                           })
                         }
-                        className="group flex flex-col items-start rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-[#D97757]/60 hover:shadow-sm dark:border-[#3A3832] dark:bg-[#292824] dark:hover:border-[#D97757]/60"
+                        className="group flex flex-col items-start rounded-2xl border border-[#D8E0EE] bg-white p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-[#8B5CF6]/60 hover:shadow-[0_12px_30px_-16px_rgba(139,92,246,0.4)] dark:border-[#252D40] dark:bg-[#101525] dark:hover:border-[#8B5CF6]/70"
                       >
-                        <div className="mb-2.5 flex h-8 w-8 items-center justify-center rounded-lg bg-[#F3F1EA] text-[#6E6B63] transition-colors group-hover:bg-[#D97757]/15 group-hover:text-[#D97757] dark:bg-[#21201D] dark:text-[#A39F95]">
+                        <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] text-[#526079] transition-colors group-hover:border-[#8B5CF6]/40 group-hover:bg-[#8B5CF6]/12 group-hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#929AAF] dark:group-hover:text-[#B9A2FF]">
                           <Icon className="h-4 w-4" />
                         </div>
-                        <span className="font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                        <span className="font-display text-sm font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                           {item.title}
                         </span>
-                        <span className="mt-1 text-xs leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+                        <span className="mt-1 text-xs leading-relaxed text-[#526079] dark:text-[#929AAF]">
                           {item.hint}
                         </span>
                       </button>
@@ -781,11 +1141,11 @@ export function ChatView({
               </div>
             ) : (
               <div className="space-y-6 pb-4">
-                <div className="flex items-center justify-end border-b border-[#E6E3DA] pb-2.5 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]">
+                <div className="flex items-center justify-end border-b border-[#D8E0EE] pb-2.5 text-xs text-[#526079] dark:border-[#252D40] dark:text-[#929AAF]">
                   <button
                     type="button"
                     onClick={handleExportMarkdown}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#1A1918] transition-colors hover:border-[#D97757]/50 hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/50 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] dark:hover:text-[#B9A2FF]"
                   >
                     <FileDown className="h-3 w-3" />
                     <span>Export .md</span>
@@ -795,22 +1155,34 @@ export function ChatView({
                 {messages.map((msg, msgIdx) => {
                   if (msg.role === 'user') {
                     const isEditingThis = editingMsgIndex === msgIdx;
+                    const isHighlighted = highlightedMsgId === msg.id;
                     return (
                       <div
                         key={msg.id}
-                        className="group animate-kestrel-in flex flex-col items-end gap-1.5"
+                        id={`chat-msg-${msg.id}`}
+                        className={`group animate-vesper-in flex flex-col items-end gap-1.5 rounded-2xl transition-all duration-500 ${
+                          isHighlighted
+                            ? 'ring-2 ring-[#8B5CF6]/60 bg-[#8B5CF6]/[0.06] p-2 -mx-2'
+                            : ''
+                        }`}
                       >
+                        {msg.pinned && (
+                          <div className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7C3AED] dark:text-[#B9A2FF]">
+                            <Pin className="h-3 w-3" />
+                            <span>Pinned</span>
+                          </div>
+                        )}
                         {msg.attachments && msg.attachments.length > 0 && (
                           <div className="flex flex-wrap justify-end gap-1.5">
                             {msg.attachments.map((att) => (
                               <span
                                 key={att.id}
-                                className="inline-flex items-center gap-1 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF]"
                               >
                                 {att.kind === 'image' ? (
-                                  <ImageIcon className="h-3 w-3 text-[#D97757]" />
+                                  <ImageIcon className="h-3 w-3 text-[#22D3EE]" />
                                 ) : (
-                                  <FileText className="h-3 w-3 text-[#D97757]" />
+                                  <FileText className="h-3 w-3 text-[#B9A2FF]" />
                                 )}
                                 <span>{att.name}</span>
                               </span>
@@ -818,13 +1190,13 @@ export function ChatView({
                           </div>
                         )}
                         {isEditingThis ? (
-                          <div className="w-full max-w-[88%] rounded-2xl border border-[#D97757]/50 bg-[#FFFFFF] p-3 shadow-sm dark:bg-[#292824]">
+                          <div className="w-full max-w-[88%] rounded-2xl border border-[#8B5CF6]/60 bg-white p-3 shadow-sm dark:bg-[#101525]">
                             <textarea
                               rows={3}
                               value={editingDraft}
                               onChange={(e) => setEditingDraft(e.target.value)}
                               aria-label="Edit message"
-                              className="w-full resize-none rounded-lg border border-[#E6E3DA] bg-[#FAF9F5] px-3 py-2 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                              className="w-full resize-none rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3 py-2 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                             />
                             <div className="mt-2 flex items-center justify-end gap-2">
                               <button
@@ -833,7 +1205,7 @@ export function ChatView({
                                   setEditingMsgIndex(null);
                                   setEditingDraft('');
                                 }}
-                                className="rounded-lg px-2.5 py-1 text-xs font-medium text-[#6E6B63] hover:bg-[#F3F1EA] dark:text-[#A39F95] dark:hover:bg-[#3A3832]"
+                                className="rounded-lg px-2.5 py-1 text-xs font-medium text-[#526079] hover:bg-[#EEF2F9] dark:text-[#929AAF] dark:hover:bg-[#1A2136]"
                               >
                                 Cancel
                               </button>
@@ -850,7 +1222,7 @@ export function ChatView({
                                     });
                                   }
                                 }}
-                                className="rounded-lg bg-[#D97757] px-3 py-1 text-xs font-medium text-white hover:bg-[#C66242] disabled:opacity-40"
+                                className="vesper-gradient-btn rounded-lg px-3 py-1 text-xs font-semibold text-white disabled:opacity-40"
                               >
                                 Save &amp; Send
                               </button>
@@ -858,23 +1230,49 @@ export function ChatView({
                           </div>
                         ) : (
                           <>
-                            <div className="max-w-[85%] rounded-2xl bg-[#EFECE4] px-4 py-3 text-[15px] leading-relaxed text-[#1A1918] whitespace-pre-wrap break-words dark:bg-[#2A2824] dark:text-[#F0EEE6]">
+                            <div className="max-w-[85%] rounded-2xl rounded-tr-md border border-[#D8E0EE] bg-[#EEF2F9] px-4 py-3 text-[15px] leading-relaxed text-[#0F172A] whitespace-pre-wrap break-words dark:border-[#252D40] dark:bg-[#151C32] dark:text-[#F5F7FF]">
                               {msg.content}
                             </div>
-                            {onEditAndResend && !isSending && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingMsgIndex(msgIdx);
-                                  setEditingDraft(msg.content);
-                                }}
-                                aria-label="Edit and resend prompt"
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[#6E6B63] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6]"
-                              >
-                                <Pencil className="h-3 w-3" />
-                                <span>Edit</span>
-                              </button>
-                            )}
+                            <div className="flex items-center gap-1">
+                              {onTogglePinMessage && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onTogglePinMessage(msg.id, !msg.pinned)}
+                                  aria-label={msg.pinned ? 'Unpin prompt' : 'Pin prompt'}
+                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-opacity ${
+                                    msg.pinned
+                                      ? 'text-[#7C3AED] opacity-100 hover:bg-[#8B5CF6]/12 dark:text-[#B9A2FF]'
+                                      : 'text-[#526079] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]'
+                                  }`}
+                                >
+                                  {msg.pinned ? (
+                                    <>
+                                      <PinOff className="h-3 w-3" />
+                                      <span>Unpin</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pin className="h-3 w-3" />
+                                      <span>Pin</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                              {onEditAndResend && !isSending && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMsgIndex(msgIdx);
+                                    setEditingDraft(msg.content);
+                                  }}
+                                  aria-label="Edit and resend prompt"
+                                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[#526079] opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+                            </div>
                           </>
                         )}
                       </div>
@@ -891,18 +1289,30 @@ export function ChatView({
                   );
 
                   const isLastAssistantMsg = msgIdx === messages.length - 1;
+                  const isHighlighted = highlightedMsgId === msg.id;
 
                   return (
                     <article
                       key={msg.id}
-                      className="animate-kestrel-in space-y-3 py-1"
+                      id={`chat-msg-${msg.id}`}
+                      className={`animate-vesper-in space-y-3 rounded-2xl px-2 py-2 -mx-2 transition-all duration-500 ${
+                        isHighlighted
+                          ? 'ring-2 ring-[#8B5CF6]/60 bg-[#8B5CF6]/[0.06]'
+                          : ''
+                      }`}
                     >
+                      {msg.pinned && (
+                        <div className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7C3AED] dark:text-[#B9A2FF]">
+                          <Pin className="h-3 w-3" />
+                          <span>Pinned answer</span>
+                        </div>
+                      )}
                       {showTrace && msg.trace && <TraceBanner trace={msg.trace} />}
 
                       <div className="flex items-start gap-3">
-                        <VesperMark className="mt-1 h-6 w-6 shrink-0" />
+                        <VesperMark className="mt-0.5 h-7 w-7 shrink-0" />
                         <div className="min-w-0 flex-1 space-y-3">
-                          <div className="space-y-2.5 text-[15px] leading-[1.7] text-[#1A1918] dark:text-[#F0EEE6] [&_h1]:font-display [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-display [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-[1.7] [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-[#D97757]/60 [&_blockquote]:pl-3 [&_blockquote]:text-[#6E6B63] dark:[&_blockquote]:text-[#A39F95] [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-[#EAE7DD] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs dark:[&_:not(pre)>code]:bg-[#292824] [&_a]:text-[#D97757] [&_a]:underline [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#E6E3DA] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-[#3A3832] [&_td]:border [&_td]:border-[#E6E3DA] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-[#3A3832]">
+                          <div className="space-y-2.5 text-[15px] leading-[1.72] text-[#0F172A] dark:text-[#F5F7FF] [&_h1]:font-display [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-display [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-[1.72] [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-[#8B5CF6]/70 [&_blockquote]:pl-3 [&_blockquote]:text-[#526079] dark:[&_blockquote]:text-[#929AAF] [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded-md [&_:not(pre)>code]:border [&_:not(pre)>code]:border-[#D8E0EE] [&_:not(pre)>code]:bg-[#EEF2F9] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs [&_:not(pre)>code]:text-[#6D28D9] dark:[&_:not(pre)>code]:border-[#252D40] dark:[&_:not(pre)>code]:bg-[#141A2E] dark:[&_:not(pre)>code]:text-[#B9A2FF] [&_a]:text-[#0891B2] [&_a]:underline dark:[&_a]:text-[#22D3EE] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#D8E0EE] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-[#252D40] [&_td]:border [&_td]:border-[#D8E0EE] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-[#252D40]">
                             <Markdown
                               remarkPlugins={[remarkGfm]}
                               components={{
@@ -926,14 +1336,15 @@ export function ChatView({
                                   isPaidOrAdmin ? art.aspectRatio : '1:1',
                                 );
                                 setDraft(`Refine artwork: ${art.prompt}, `);
+                                composerRef.current?.focus();
                               }}
                             />
                           )}
 
                           {validSources.length > 0 && (
-                            <div className="rounded-xl border border-[#E6E3DA] bg-[#F3F1EA]/70 px-3 py-2.5 dark:border-[#3A3832] dark:bg-[#21201D]">
-                              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#6E6B63] uppercase dark:text-[#A39F95]">
-                                <Globe className="h-3 w-3 text-[#D97757]" />
+                            <div className="rounded-xl border border-[#D8E0EE] bg-[#EEF2F9]/60 px-3 py-2.5 dark:border-[#252D40] dark:bg-[#101525]">
+                              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#526079] uppercase dark:text-[#929AAF]">
+                                <Globe className="h-3 w-3 text-[#0891B2] dark:text-[#22D3EE]" />
                                 <span>Verified Web Sources</span>
                               </div>
                               <div className="flex flex-wrap gap-1.5">
@@ -946,7 +1357,7 @@ export function ChatView({
                                       href={validHref}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2 py-1 text-[11px] font-medium text-[#D97757] transition-colors hover:border-[#D97757] dark:border-[#3A3832] dark:bg-[#292824]"
+                                      className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0891B2] transition-colors hover:border-[#22D3EE] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#22D3EE]"
                                     >
                                       <span className="truncate">{src.title}</span>
                                       <ExternalLink className="h-2.5 w-2.5 shrink-0" />
@@ -963,7 +1374,7 @@ export function ChatView({
                                 <button
                                   type="button"
                                   onClick={() => setActiveArtifact(msg.artifact!)}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D97757]/40 bg-[#D97757]/10 px-3 py-1.5 text-xs font-medium text-[#D97757] transition-colors hover:bg-[#D97757]/20 whitespace-nowrap"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#8B5CF6]/40 bg-[#8B5CF6]/12 px-3 py-1.5 text-xs font-medium text-[#6D28D9] transition-colors hover:bg-[#8B5CF6]/20 dark:text-[#B9A2FF] whitespace-nowrap"
                                 >
                                   <Layout className="h-3.5 w-3.5" />
                                   <span>Open Live Preview: {msg.artifact.title}</span>
@@ -993,9 +1404,9 @@ export function ChatView({
                                         // ignore download error gracefully
                                       }
                                     }}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#1A1918] transition-colors hover:border-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6] whitespace-nowrap"
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/60 dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] whitespace-nowrap"
                                   >
-                                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#D97757]" />
+                                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#22D3EE]" />
                                     <span>
                                       Download {fileArt.filename} ({fileArt.rowCount} rows)
                                     </span>
@@ -1005,6 +1416,28 @@ export function ChatView({
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1">
+                              {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                                <button
+                                  type="button"
+                                  onClick={() => speakText(msg.id, msg.content)}
+                                  aria-label={
+                                    speakingMessageId === msg.id
+                                      ? 'Stop reading response'
+                                      : 'Read response aloud'
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
+                                >
+                                  {speakingMessageId === msg.id ? (
+                                    <>
+                                      <VolumeX className="h-3.5 w-3.5 text-[#22D3EE]" />
+                                      <span className="text-[#22D3EE]">Stop</span>
+                                    </>
+                                  ) : (
+                                    <Volume2 className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                              )}
+
                               {isLastAssistantMsg && !isSending && onRegenerateLast && (
                                 <button
                                   type="button"
@@ -1012,7 +1445,7 @@ export function ChatView({
                                     void onRegenerateLast({ reasoningMode })
                                   }
                                   aria-label="Regenerate response"
-                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6] whitespace-nowrap"
+                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
                                 >
                                   <RefreshCw className="h-3.5 w-3.5" />
                                   <span>Regenerate</span>
@@ -1058,12 +1491,12 @@ export function ChatView({
                                     }
                                   }}
                                   aria-label="Save response to Memory Notes"
-                                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] disabled:opacity-50 dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6] whitespace-nowrap"
+                                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] disabled:opacity-50 dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
                                 >
                                   {savedNoteId === msg.id ? (
                                     <>
-                                      <Check className="h-3.5 w-3.5 text-[#D97757]" />
-                                      <span>Saved Note</span>
+                                      <Check className="h-3.5 w-3.5 text-[#22D3EE]" />
+                                      <span className="text-[#22D3EE]">Saved</span>
                                     </>
                                   ) : (
                                     <>
@@ -1076,16 +1509,42 @@ export function ChatView({
                                 </button>
                               )}
 
+                              {onTogglePinMessage && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onTogglePinMessage(msg.id, !msg.pinned)}
+                                  aria-label={msg.pinned ? 'Unpin answer' : 'Pin answer'}
+                                  aria-pressed={Boolean(msg.pinned)}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs transition-colors whitespace-nowrap ${
+                                    msg.pinned
+                                      ? 'bg-[#8B5CF6]/12 font-medium text-[#7C3AED] hover:bg-[#8B5CF6]/20 dark:text-[#B9A2FF]'
+                                      : 'text-[#526079] hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]'
+                                  }`}
+                                >
+                                  {msg.pinned ? (
+                                    <>
+                                      <PinOff className="h-3.5 w-3.5" />
+                                      <span>Pinned</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Pin className="h-3.5 w-3.5" />
+                                      <span>Pin</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+
                               <button
                                 type="button"
                                 onClick={() => handleCopyMessage(msg.id, msg.content)}
                                 aria-label="Copy response"
-                                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6] whitespace-nowrap"
+                                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
                               >
                                 {copiedMessageId === msg.id ? (
                                   <>
-                                    <Check className="h-3.5 w-3.5 text-[#D97757]" />
-                                    <span>Copied</span>
+                                    <Check className="h-3.5 w-3.5 text-[#22D3EE]" />
+                                    <span className="text-[#22D3EE]">Copied</span>
                                   </>
                                 ) : (
                                   <>
@@ -1126,7 +1585,7 @@ export function ChatView({
                         key={suggestion}
                         type="button"
                         onClick={() => handleSubmit(suggestion)}
-                        className="rounded-xl border border-[#E6E3DA] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#6E6B63] transition-all hover:border-[#D97757] hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95] dark:hover:text-[#D97757]"
+                        className="rounded-xl border border-[#D8E0EE] bg-white px-3 py-1.5 text-xs font-medium text-[#526079] transition-all hover:border-[#8B5CF6]/60 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:text-[#B9A2FF]"
                       >
                         {suggestion}
                       </button>
@@ -1136,7 +1595,7 @@ export function ChatView({
 
                 {pendingUserText && (
                   <div className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl bg-[#EFECE4] px-4 py-3 text-[15px] leading-relaxed text-[#1A1918] whitespace-pre-wrap break-words dark:bg-[#2A2824] dark:text-[#F0EEE6]">
+                    <div className="max-w-[85%] rounded-2xl rounded-tr-md border border-[#D8E0EE] bg-[#EEF2F9] px-4 py-3 text-[15px] leading-relaxed text-[#0F172A] whitespace-pre-wrap break-words dark:border-[#252D40] dark:bg-[#151C32] dark:text-[#F5F7FF]">
                       {pendingUserText}
                     </div>
                   </div>
@@ -1144,8 +1603,8 @@ export function ChatView({
 
                 {isSending && streamingReplyText ? (
                   <article aria-live="polite" className="flex items-start gap-3 py-1">
-                    <VesperMark className="mt-1 h-6 w-6 shrink-0" />
-                    <div className="min-w-0 flex-1 space-y-2.5 text-[15px] leading-[1.7] text-[#1A1918] dark:text-[#F0EEE6] [&_pre_code]:whitespace-pre [&_code]:font-mono">
+                    <VesperMark className="mt-0.5 h-7 w-7 shrink-0" />
+                    <div className="min-w-0 flex-1 space-y-2.5 text-[15px] leading-[1.72] text-[#0F172A] dark:text-[#F5F7FF] [&_pre_code]:whitespace-pre [&_code]:font-mono">
                       <Markdown
                         remarkPlugins={[remarkGfm]}
                         components={{
@@ -1157,9 +1616,14 @@ export function ChatView({
                     </div>
                   </article>
                 ) : isSending ? (
-                  <div className="flex items-center gap-3 py-2 text-sm text-[#6E6B63] dark:text-[#A39F95]">
-                    <Loader2 className="h-4 w-4 animate-spin text-[#D97757]" />
-                    <span>
+                  <div className="flex items-center gap-3 py-2 text-sm text-[#526079] dark:text-[#929AAF]">
+                    <VesperMark className="h-6 w-6 shrink-0" />
+                    <div className="flex items-center gap-1" aria-hidden="true">
+                      <span className="vesper-dot-1 h-1.5 w-1.5 rounded-full bg-[#8B5CF6]" />
+                      <span className="vesper-dot-2 h-1.5 w-1.5 rounded-full bg-[#B9A2FF]" />
+                      <span className="vesper-dot-3 h-1.5 w-1.5 rounded-full bg-[#22D3EE]" />
+                    </div>
+                    <span className="text-xs">
                       {forceRoute === 'image'
                         ? 'Composing artwork...'
                         : reasoningMode === 'deep'
@@ -1175,16 +1639,26 @@ export function ChatView({
           </div>
         </div>
 
-        {errorMessage && (
+        {(errorMessage || voiceError) && (
           <div role="alert" className="mx-auto mb-2 w-full max-w-3xl px-4 md:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
-              <span className="flex-1">{errorMessage}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-400/50 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
+              <span className="flex-1">{errorMessage || voiceError}</span>
               <div className="flex items-center gap-2">
-                {canRetry && onRetry && !isSending && (
+                {voiceError && !errorMessage && (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceError(null)}
+                    aria-label="Dismiss voice error"
+                    className="rounded-md p-1 hover:bg-red-500/20"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {canRetry && onRetry && !isSending && errorMessage && (
                   <button
                     type="button"
                     onClick={onRetry}
-                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 dark:border-red-800 dark:bg-red-950 dark:text-red-200 whitespace-nowrap"
+                    className="inline-flex items-center gap-1 rounded-md border border-red-400/50 bg-white/80 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 dark:bg-[#090B12] dark:text-red-200 whitespace-nowrap"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>Retry</span>
@@ -1195,16 +1669,16 @@ export function ChatView({
           </div>
         )}
 
-        {/* Claude-style Composer */}
-        <div className="border-t border-[#E6E3DA] bg-[#FAF9F5]/95 px-4 py-3.5 dark:border-[#3A3832] dark:bg-[#1A1917]/95 md:px-8">
+        {/* Floating Obsidian Composer */}
+        <div className="kestrel-glass-dock border-t border-[#D8E0EE]/70 px-4 pt-2.5 pb-4 dark:border-[#252D40]/70 md:px-8">
           <div className="mx-auto max-w-3xl">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
+              <div className="flex shrink-0 items-center gap-2">
                 {/* Reasoning Depth Selector */}
                 <div
                   role="group"
                   aria-label="Reasoning depth"
-                  className="inline-flex items-center gap-0.5 rounded-lg border border-[#E6E3DA] bg-[#F3F1EA] p-0.5 dark:border-[#3A3832] dark:bg-[#21201D]"
+                  className="inline-flex items-center gap-0.5 rounded-xl border border-[#D8E0EE] bg-white p-0.5 dark:border-[#252D40] dark:bg-[#101525]"
                 >
                   {(
                     [
@@ -1227,12 +1701,12 @@ export function ChatView({
                           setProHint(null);
                           setReasoningMode(mode.id);
                         }}
-                        className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
+                            ? 'bg-[#8B5CF6]/16 text-[#6D28D9] dark:bg-[#8B5CF6]/24 dark:text-[#F5F7FF]'
                             : locked
-                              ? 'text-[#6E6B63]/65 hover:text-[#1A1918] dark:text-[#A39F95]/65 dark:hover:text-[#F0EEE6]'
-                              : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                              ? 'text-[#526079]/60 hover:text-[#0F172A] dark:text-[#929AAF]/60 dark:hover:text-[#F5F7FF]'
+                              : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                         }`}
                       >
                         <span>{mode.label}</span>
@@ -1248,22 +1722,22 @@ export function ChatView({
                     setForceRoute((curr) => (curr === 'image' ? 'auto' : 'image'))
                   }
                   aria-pressed={forceRoute === 'image'}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                     forceRoute === 'image'
-                      ? 'border-[#D97757] bg-[#D97757]/12 text-[#D97757]'
-                      : 'border-[#E6E3DA] bg-[#F3F1EA] text-[#6E6B63] hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                      ? 'border-[#8B5CF6] bg-[#8B5CF6]/15 text-[#6D28D9] dark:text-[#B9A2FF]'
+                      : 'border-[#D8E0EE] bg-white text-[#526079] hover:border-[#8B5CF6]/40 hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                   }`}
                 >
                   <ImageIcon className="h-3.5 w-3.5" />
                   <span>Image Studio</span>
                 </button>
 
-                {/* Aspect Ratio Selector (visible in Image Mode) */}
+                {/* Aspect Ratio Selector */}
                 {forceRoute === 'image' && (
                   <div
                     role="group"
                     aria-label="Image aspect ratio"
-                    className="inline-flex items-center gap-0.5 rounded-lg border border-[#E6E3DA] bg-[#F3F1EA] p-0.5 dark:border-[#3A3832] dark:bg-[#21201D]"
+                    className="inline-flex items-center gap-0.5 rounded-xl border border-[#D8E0EE] bg-white p-0.5 dark:border-[#252D40] dark:bg-[#101525]"
                   >
                     {(['1:1', '16:9', '9:16', '4:3', '3:4'] as const).map(
                       (ratio) => {
@@ -1281,12 +1755,12 @@ export function ChatView({
                               setProHint(null);
                               setImageAspectRatio(ratio);
                             }}
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] font-medium transition-colors whitespace-nowrap ${
                               active
-                                ? 'bg-[#FFFFFF] text-[#D97757] shadow-2xs dark:bg-[#292824]'
+                                ? 'bg-[#8B5CF6]/18 text-[#7C3AED] dark:text-[#22D3EE]'
                                 : locked
-                                  ? 'text-[#6E6B63]/60 hover:text-[#1A1918] dark:text-[#A39F95]/60'
-                                  : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95]'
+                                  ? 'text-[#526079]/60 hover:text-[#0F172A] dark:text-[#929AAF]/60'
+                                  : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF]'
                             }`}
                           >
                             <span>{ratio}</span>
@@ -1305,10 +1779,10 @@ export function ChatView({
                     )
                   }
                   aria-pressed={forceRoute === 'website_builder'}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                     forceRoute === 'website_builder'
-                      ? 'border-[#D97757] bg-[#D97757]/12 text-[#D97757]'
-                      : 'border-[#E6E3DA] bg-[#F3F1EA] text-[#6E6B63] hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95] dark:hover:text-[#F4F3EE]'
+                      ? 'border-[#22D3EE] bg-[#22D3EE]/12 text-[#0891B2] dark:text-[#22D3EE]'
+                      : 'border-[#D8E0EE] bg-white text-[#526079] hover:border-[#22D3EE]/50 hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                   }`}
                 >
                   <Layout className="h-3.5 w-3.5" />
@@ -1333,8 +1807,8 @@ export function ChatView({
                   </div>
                 )}
 
-                <span className="hidden text-[11px] text-[#6E6B63] dark:text-[#A39F95] sm:inline">
-                  Enter to send · Shift+Enter for new line
+                <span className="hidden text-[11px] text-[#526079] dark:text-[#929AAF] sm:inline">
+                  Ctrl+K focus · Enter send
                 </span>
               </div>
             </div>
@@ -1342,26 +1816,26 @@ export function ChatView({
             {showLiveClassifier && liveSiteIntent && (
               <div
                 data-testid="website-intent-classifier-bar"
-                className="mb-2 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3 py-2 text-xs dark:border-[#3A3832] dark:bg-[#23221E]"
+                className="mb-2 rounded-xl border border-[#D8E0EE] bg-white px-3 py-2 text-xs dark:border-[#252D40] dark:bg-[#101525]"
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Layout className="h-3.5 w-3.5 shrink-0 text-[#D97757]" />
-                    <span className="shrink-0 font-semibold text-[#D97757]">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <Layout className="h-3.5 w-3.5 shrink-0 text-[#22D3EE]" />
+                    <span className="shrink-0 font-semibold text-[#0891B2] dark:text-[#22D3EE]">
                       {liveSiteIntent.overridden ? 'Pinned:' : 'Auto-Detected:'}
                     </span>
-                    <span className="truncate font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                    <span className="truncate font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                       {liveSiteIntent.categoryLabel}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                    <span className="shrink-0 font-mono text-[11px] text-[#526079] dark:text-[#929AAF]">
                       ({Math.round(liveSiteIntent.confidence * 100)}%)
                     </span>
-                    <span className="hidden xl:inline truncate text-[#6E6B63] dark:text-[#A39F95]">
+                    <span className="hidden truncate text-[#526079] dark:text-[#929AAF] xl:inline">
                       · {liveSiteIntent.layoutLabel}
                     </span>
                   </div>
                   <p
-                    className="mt-0.5 truncate text-[11px] text-[#6E6B63] dark:text-[#A39F95]"
+                    className="mt-0.5 truncate text-[11px] text-[#526079] dark:text-[#929AAF]"
                     title={liveSiteIntent.recommendedComponents.join(' · ')}
                   >
                     {liveSiteIntent.matchedSignals.length > 0 && !liveSiteIntent.overridden
@@ -1370,9 +1844,9 @@ export function ChatView({
                     Components: {liveSiteIntent.recommendedComponents.slice(0, 3).join(' · ')}
                   </p>
                 </div>
-                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E3DA]/80 pt-1.5 dark:border-[#3A3832]/80">
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#D8E0EE]/80 pt-1.5 dark:border-[#252D40]/80">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10px] font-medium uppercase tracking-wider text-[#6E6B63] dark:text-[#A39F95]">
+                    <span className="text-[10px] font-medium uppercase tracking-wider text-[#526079] dark:text-[#929AAF]">
                       Core layouts:
                     </span>
                     {CORE_WEBSITE_LAYOUT_TRACKS.map((track) => {
@@ -1391,9 +1865,9 @@ export function ChatView({
                           className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                             isSelected
                               ? isPinned
-                                ? 'border-[#D97757] bg-[#D97757] text-white'
-                                : 'border-[#D97757] bg-[#D97757]/12 text-[#B85A3A] dark:text-[#F09A7E]'
-                              : 'border-[#E6E3DA] bg-[#FFFFFF] text-[#5C5952] hover:border-[#D97757]/60 hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                                ? 'border-[#8B5CF6] bg-[#8B5CF6] text-white'
+                                : 'border-[#8B5CF6] bg-[#8B5CF6]/15 text-[#6D28D9] dark:text-[#B9A2FF]'
+                              : 'border-[#D8E0EE] bg-[#F6F8FC] text-[#526079] hover:border-[#8B5CF6]/60 hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                           }`}
                         >
                           {track.shortLabel}
@@ -1401,7 +1875,7 @@ export function ChatView({
                       );
                     })}
                   </div>
-                  <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+                  <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-[#526079] dark:text-[#929AAF]">
                     <span className="hidden sm:inline">Layout:</span>
                     <select
                       aria-label="Website layout override"
@@ -1409,7 +1883,7 @@ export function ChatView({
                       onChange={(e) =>
                         setLayoutOverride(e.target.value as 'auto' | WebsiteIntentCategoryId)
                       }
-                      className="max-w-[190px] rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2 py-1 text-[11px] font-medium text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                      className="max-w-[190px] rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2 py-1 text-[11px] font-medium text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                     >
                       <option value="auto">Auto-detect</option>
                       {WEBSITE_LAYOUT_CATALOG.map((spec) => (
@@ -1424,8 +1898,8 @@ export function ChatView({
             )}
 
             {forceRoute === 'website_builder' && (
-              <div className="mb-2 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-xl border border-[#D97757]/30 bg-[#D97757]/8 px-2.5 py-1.5 text-xs">
-                <span className="flex shrink-0 items-center gap-1 font-semibold text-[#D97757]">
+              <div className="mb-2 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-xl border border-[#22D3EE]/30 bg-[#22D3EE]/8 px-2.5 py-1.5 text-xs">
+                <span className="flex shrink-0 items-center gap-1 font-semibold text-[#0891B2] dark:text-[#22D3EE]">
                   <Layout className="h-3.5 w-3.5" />
                   <span>Starters:</span>
                 </span>
@@ -1437,7 +1911,7 @@ export function ChatView({
                       setDraft(tmpl.prompt);
                       void handleSubmit(tmpl.prompt, { forceRouteOverride: 'website_builder' });
                     }}
-                    className="shrink-0 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#1A1918] transition-colors hover:border-[#D97757] hover:text-[#D97757] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                    className="shrink-0 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#22D3EE] hover:text-[#0891B2] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] dark:hover:text-[#22D3EE]"
                     title={tmpl.description}
                   >
                     {tmpl.name}
@@ -1447,7 +1921,7 @@ export function ChatView({
             )}
 
             {proHint && (
-              <div className="mb-2 text-[11px] text-[#6E6B63] dark:text-[#A39F95]">
+              <div className="mb-2 text-[11px] text-[#526079] dark:text-[#929AAF]">
                 {proHint}
               </div>
             )}
@@ -1457,18 +1931,18 @@ export function ChatView({
                 {attachments.map((att) => (
                   <span
                     key={att.id}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#E6E3DA] bg-[#FFFFFF] px-2.5 py-1.5 text-xs text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#F0EEE6]"
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#D8E0EE] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF]"
                   >
                     {att.kind === 'image' && att.dataUrl ? (
                       <img
                         src={att.dataUrl}
                         alt={att.name}
-                        className="h-7 w-7 rounded-md border border-[#E6E3DA] object-cover dark:border-[#3A3832]"
+                        className="h-7 w-7 rounded-md border border-[#D8E0EE] object-cover dark:border-[#252D40]"
                       />
                     ) : att.kind === 'image' ? (
-                      <ImageIcon className="h-3.5 w-3.5 text-[#D97757]" />
+                      <ImageIcon className="h-3.5 w-3.5 text-[#22D3EE]" />
                     ) : (
-                      <FileText className="h-3.5 w-3.5 text-[#D97757]" />
+                      <FileText className="h-3.5 w-3.5 text-[#B9A2FF]" />
                     )}
                     <span className="max-w-[160px] truncate">{att.name}</span>
                     <button
@@ -1477,7 +1951,7 @@ export function ChatView({
                         setAttachments((prev) => prev.filter((a) => a.id !== att.id))
                       }
                       aria-label={`Remove ${att.name}`}
-                      className="text-[#6E6B63] hover:text-red-500"
+                      className="text-[#526079] hover:text-red-500 dark:text-[#929AAF]"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -1491,7 +1965,7 @@ export function ChatView({
                 e.preventDefault();
                 void handleSubmit();
               }}
-              className="flex items-end gap-1.5 rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-2.5 shadow-sm transition-all focus-within:border-[#D97757] focus-within:ring-2 focus-within:ring-[#D97757]/20 dark:border-[#3A3832] dark:bg-[#292824] dark:focus-within:border-[#D97757]"
+              className="vesper-composer flex items-end gap-1.5 rounded-2xl border border-[#D8E0EE] bg-white/95 p-2.5 shadow-sm backdrop-blur-xl transition-all dark:border-[#252D40] dark:bg-[#101525]/92"
             >
               <input
                 ref={fileInputRef}
@@ -1510,13 +1984,14 @@ export function ChatView({
                 onClick={() => fileInputRef.current?.click()}
                 aria-label="Attach files or screenshots"
                 title="Attach images, logs, docs, or source files"
-                className="rounded-xl p-2 text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#3A3832] dark:hover:text-[#F0EEE6]"
+                className="rounded-xl p-2 text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]"
               >
                 <Paperclip className="h-4 w-4" />
               </button>
 
               <textarea
-                rows={2}
+                ref={composerRef}
+                rows={1}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -1527,12 +2002,40 @@ export function ChatView({
                 }}
                 aria-label="Message Vesper"
                 placeholder={
-                  forceRoute === 'image'
-                    ? 'Describe the artwork or scene you want Vesper Image Studio to create...'
-                    : 'Reply to Vesper in English, Hindi, or Hinglish, or type /imagine ...'
+                  isListening
+                    ? 'Listening — speak now...'
+                    : forceRoute === 'image'
+                      ? 'Describe the artwork to create...'
+                      : 'Ask Vesper anything...'
                 }
-                className="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-[#1A1918] placeholder:text-[#6E6B63]/70 focus:outline-none dark:text-[#F0EEE6] dark:placeholder:text-[#A39F95]/70"
+                className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-5 text-[#0F172A] placeholder:truncate placeholder:text-[#6B7A96] focus:outline-none dark:text-[#F5F7FF] dark:placeholder:text-[#929AAF]/70"
               />
+
+              <button
+                type="button"
+                onClick={toggleVoiceInput}
+                disabled={!speechSupported && !isListening}
+                aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+                aria-pressed={isListening}
+                title={
+                  !speechSupported
+                    ? 'Voice input unavailable in this browser'
+                    : isListening
+                      ? 'Stop voice input'
+                      : `Dictate (${voiceSettings.recognitionLang})`
+                }
+                className={`rounded-xl p-2 transition-all disabled:cursor-not-allowed disabled:opacity-35 ${
+                  isListening
+                    ? 'vesper-voice-active bg-[#8B5CF6] text-white'
+                    : 'text-[#526079] hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#B9A2FF]'
+                }`}
+              >
+                {isListening ? (
+                  <MicOff className="h-4 w-4" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+              </button>
 
               {isSending && onStopGenerating ? (
                 <button
@@ -1540,7 +2043,7 @@ export function ChatView({
                   onClick={onStopGenerating}
                   aria-label="Stop generating"
                   title="Stop generating response"
-                  className="rounded-full bg-red-600 p-2.5 text-white transition-all hover:bg-red-700"
+                  className="rounded-xl bg-red-600 p-2.5 text-white transition-all hover:bg-red-700"
                 >
                   <Square className="h-4 w-4 fill-current" />
                 </button>
@@ -1549,7 +2052,7 @@ export function ChatView({
                   type="submit"
                   disabled={isSending || (!draft.trim() && attachments.length === 0)}
                   aria-label="Send message"
-                  className="rounded-full bg-[#D97757] p-2.5 text-white transition-all hover:bg-[#C66242] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="vesper-gradient-btn rounded-xl p-2.5 text-white transition-all disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>
@@ -1572,17 +2075,17 @@ export function ChatView({
           aria-modal="true"
           aria-label={zoomedImage.title}
           onClick={() => setZoomedImage(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090B12]/85 p-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-2xl border border-[#3A3832] bg-[#1A1917] p-3 shadow-2xl"
+            className="relative max-h-[90vh] max-w-4xl overflow-hidden rounded-2xl border border-[#252D40] bg-[#101525] p-3 shadow-2xl"
           >
             <button
               type="button"
               onClick={() => setZoomedImage(null)}
               aria-label="Close image lightbox"
-              className="absolute right-4 top-4 z-10 rounded-lg bg-black/60 p-1.5 text-white hover:bg-black/85"
+              className="absolute top-4 right-4 z-10 rounded-lg bg-[#090B12]/70 p-1.5 text-[#F5F7FF] hover:bg-[#090B12]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -1591,9 +2094,9 @@ export function ChatView({
               alt={zoomedImage.title}
               className="max-h-[78vh] w-auto rounded-xl object-contain"
             />
-            <div className="mt-2.5 flex items-center justify-between px-1 text-xs text-[#F0EEE6]">
+            <div className="mt-2.5 flex items-center justify-between px-1 text-xs text-[#F5F7FF]">
               <span className="font-display font-medium">{zoomedImage.title}</span>
-              <span className="font-mono text-[#A39F95]">
+              <span className="font-mono text-[#929AAF]">
                 {zoomedImage.aspectRatio}
               </span>
             </div>

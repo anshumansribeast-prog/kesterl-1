@@ -84,6 +84,7 @@ import {
   rewindConversationMessages,
   saveProjectAuditReport,
   submitAdminAccessRequest,
+  toggleMessagePin,
   updateMemoryNote,
   upsertFirebaseUserAccount,
   upsertProjectProfile,
@@ -1878,6 +1879,34 @@ async function createApp() {
       }
       res.json({
         conversation: updated,
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
+  app.post(
+    '/api/conversations/:id/messages/:messageId/pin',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const pinnedParam = req.body?.pinned;
+      if (pinnedParam !== undefined && typeof pinnedParam !== 'boolean') {
+        res.status(400).json({ error: 'pinned must be a boolean when provided.' });
+        return;
+      }
+      const result = toggleMessagePin(
+        authUser.id,
+        req.params.id,
+        req.params.messageId,
+        pinnedParam,
+      );
+      if (!result) {
+        res.status(404).json({ error: 'Conversation or message not found.' });
+        return;
+      }
+      res.json({
+        conversation: result.conversation,
+        message: result.message,
         snapshot: getSnapshotForUser(authUser),
       });
     },

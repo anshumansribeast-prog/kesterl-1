@@ -93,6 +93,20 @@ export const BILINGUAL_CONCEPT_PAIRS: ReadonlyArray<readonly [string, string[]]>
   ['फेफड़े', ['lungs', 'respiratory', 'organ']],
   ['यकृत', ['liver', 'digestive', 'organ']],
   ['गुर्दा', ['kidney', 'kidneys', 'renal', 'organ']],
+  ['प्रायिकता', ['probability', 'bayesian', 'statistics']],
+  ['समीकरण', ['equation', 'algebra', 'calculus']],
+  ['कलन', ['calculus', 'derivative', 'integral']],
+  ['मुद्रास्फीति', ['inflation', 'economics', 'monetary']],
+  ['अर्थव्यवस्था', ['economy', 'economics', 'macroeconomic', 'gdp']],
+  ['तारा', ['star', 'stars', 'astronomy', 'galaxy']],
+  ['आकाशगंगा', ['galaxy', 'milky way', 'astronomy']],
+  ['ब्लैक', ['black hole', 'relativity', 'gravity']],
+  ['गुरुत्वाकर्षण', ['gravity', 'gravitation', 'physics', 'relativity']],
+  ['क्वांटम', ['quantum', 'qubit', 'superposition']],
+  ['त्रुटि', ['error', 'bug', 'exception', 'debug']],
+  ['अनुक्रमणिका', ['index', 'indexing', 'btree', 'postgresql']],
+  ['एपीआई', ['api', 'rest', 'graphql', 'endpoint']],
+  ['कंटेनर', ['container', 'docker', 'kubernetes']],
 ];
 
 export function tokenizeForRetrieval(text: string): string[] {

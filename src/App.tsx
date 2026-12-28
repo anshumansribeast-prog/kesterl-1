@@ -29,6 +29,17 @@ import {
   kestrelFetch,
   safeParseJsonResponse,
 } from './utils/kestrelApi';
+import {
+  applyVesperAccentsToDocument,
+  loadVesperAccents,
+  saveVesperAccents,
+  type VesperAccentPalette,
+} from './utils/themeAccents';
+import {
+  loadVoiceSettings,
+  saveVoiceSettings,
+  type VesperVoiceSettings,
+} from './utils/voiceSettings';
 import { COOKIE_SESSION_MARKER, wsClient } from './utils/wsClient';
 import {
   AUTH_PATH,
@@ -118,7 +129,29 @@ export default function App() {
   const [chatError, setChatError] = useState<string | null>(null);
   const [chatErrorCode, setChatErrorCode] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('vesper_sidebar_collapsed_v1') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('vesper_theme_v1');
+      if (saved === 'light') return false;
+      if (saved === 'dark') return true;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+  const [accentPalette, setAccentPalette] = useState<VesperAccentPalette>(() =>
+    loadVesperAccents(),
+  );
+  const [voiceSettings, setVoiceSettings] = useState<VesperVoiceSettings>(() =>
+    loadVoiceSettings(),
+  );
   const [plansModalOpen, setPlansModalOpen] = useState(false);
   const [subscriptionLedger, setSubscriptionLedger] = useState<
     SubscriptionLedgerEntry[]
@@ -134,7 +167,39 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      window.localStorage.setItem('vesper_theme_v1', darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage errors
+    }
   }, [darkMode]);
+
+  useEffect(() => {
+    applyVesperAccentsToDocument(accentPalette);
+  }, [accentPalette]);
+
+  const handleAccentPaletteChange = useCallback((next: VesperAccentPalette) => {
+    setAccentPalette(next);
+    saveVesperAccents(next);
+    applyVesperAccentsToDocument(next);
+  }, []);
+
+  const handleToggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('vesper_sidebar_collapsed_v1', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleVoiceSettingsChange = useCallback((next: VesperVoiceSettings) => {
+    setVoiceSettings(next);
+    saveVoiceSettings(next);
+  }, []);
 
   useEffect(() => {
     try {
@@ -1188,6 +1253,58 @@ export default function App() {
     await handleRewindAndSend(messageIndex, newText.trim(), 'auto', options);
   };
 
+  const handleTogglePinMessage = async (messageId: string, pinned: boolean) => {
+    if (!activeConversation) return;
+    const convId = activeConversation.id;
+    const previousSnapshot = snapshot;
+    const pinnedAt = pinned ? new Date().toISOString() : undefined;
+
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        conversations: prev.conversations.map((conv) =>
+          conv.id !== convId
+            ? conv
+            : {
+                ...conv,
+                messages: conv.messages.map((m) =>
+                  m.id !== messageId
+                    ? m
+                    : pinned
+                      ? { ...m, pinned: true, pinnedAt }
+                      : { ...m, pinned: false, pinnedAt: undefined },
+                ),
+              },
+        ),
+      };
+    });
+
+    try {
+      const res = await authFetch(
+        `/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(messageId)}/pin`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pinned }),
+        },
+      );
+      const data = await safeParseJsonResponse<{
+        snapshot?: AssistantStateSnapshot;
+        error?: string;
+      }>(res, 'Could not update pinned message.');
+      if (!res.ok || !data.snapshot) {
+        if (previousSnapshot) setSnapshot(previousSnapshot);
+        setChatError(data.error || 'Could not update pinned message.');
+        return;
+      }
+      setSnapshot(data.snapshot);
+    } catch {
+      if (previousSnapshot) setSnapshot(previousSnapshot);
+      setChatError('Could not update pinned message. Please try again.');
+    }
+  };
+
   const handleCreateVerifiedFact = async (input: {
     topic: string;
     category: string;
@@ -1593,22 +1710,29 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#FAF9F5] text-sm text-[#6E6B63] dark:bg-[#1A1917] dark:text-[#A39F95]">
-        Loading Vesper...
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#F6F8FC] text-sm text-[#526079] dark:bg-[#090B12] dark:text-[#929AAF]">
+        <div className="flex items-center gap-1.5" aria-hidden="true">
+          <span className="vesper-dot-1 h-2 w-2 rounded-full bg-[#8B5CF6]" />
+          <span className="vesper-dot-2 h-2 w-2 rounded-full bg-[#B9A2FF]" />
+          <span className="vesper-dot-3 h-2 w-2 rounded-full bg-[#22D3EE]" />
+        </div>
+        <span className="font-display text-xs tracking-[0.2em] uppercase">
+          Loading Vesper
+        </span>
       </div>
     );
   }
 
   if (loadError) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#FAF9F5] px-4 text-center dark:bg-[#1A1917]">
-        <p className="text-sm font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#F6F8FC] px-4 text-center dark:bg-[#090B12]">
+        <p className="text-sm font-medium text-[#0F172A] dark:text-[#F5F7FF]">
           {loadError}
         </p>
         <button
           type="button"
           onClick={fetchAuthStatus}
-          className="rounded-lg bg-[#D97757] px-4 py-2 text-xs font-medium text-white hover:bg-[#C66242]"
+          className="vesper-gradient-btn rounded-xl px-4 py-2 text-xs font-semibold text-white"
         >
           Retry Connection
         </button>
@@ -1668,6 +1792,7 @@ export default function App() {
       trainingState={snapshot.trainingState}
       verifiedFactCount={snapshot.verifiedFacts?.length ?? 0}
       preferredLanguage={snapshot.preferences?.preferredLanguage ?? 'auto'}
+      voiceSettings={voiceSettings}
       isSending={isSending}
       pendingUserText={pendingUserText}
       streamingReplyText={streamingReplyText}
@@ -1691,6 +1816,7 @@ export default function App() {
       onStopGenerating={handleStopGenerating}
       onRegenerateLast={handleRegenerateLast}
       onEditAndResend={handleEditAndResend}
+      onTogglePinMessage={handleTogglePinMessage}
       onStopTraining={isAdmin ? handleStopTraining : undefined}
       onSendMessage={handleSendMessage}
       verifiedFacts={snapshot.verifiedFacts ?? []}
@@ -1734,7 +1860,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#FAF9F5] text-[#1A1918] dark:bg-[#1A1917] dark:text-[#F0EEE6]">
+    <div className="flex h-screen w-full overflow-hidden bg-[#F6F8FC] text-[#0F172A] dark:bg-[#090B12] dark:text-[#F5F7FF]">
       <Sidebar
         user={snapshot.user}
         activeView={effectiveView}
@@ -1758,6 +1884,8 @@ export default function App() {
         isTrainingRunning={snapshot.trainingState?.status === 'running'}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleSidebarCollapsed}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1771,6 +1899,8 @@ export default function App() {
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onPrimaryAction={handleNewChat}
+          sidebarCollapsed={sidebarCollapsed}
+          onExpandSidebar={handleToggleSidebarCollapsed}
         />
 
         <OfflineIndicator />
@@ -1796,9 +1926,18 @@ export default function App() {
               element={
                 <SettingsView
                   authFetch={authFetch}
+                  isAdmin={isAdmin}
                   usage={snapshot.usage}
                   paymentMethods={paymentMethods}
                   stripeStatus={stripeStatus}
+                  darkMode={darkMode}
+                  onToggleDarkMode={(next) =>
+                    setDarkMode((curr) => (typeof next === 'boolean' ? next : !curr))
+                  }
+                  accentPalette={accentPalette}
+                  onAccentPaletteChange={handleAccentPaletteChange}
+                  voiceSettings={voiceSettings}
+                  onVoiceSettingsChange={handleVoiceSettingsChange}
                   onSelectPlan={handleSelectPlan}
                   onStartStripeCheckout={handleStartStripeCheckout}
                   onOpenStripePortal={handleOpenStripePortal}

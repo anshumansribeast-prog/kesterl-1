@@ -64,7 +64,9 @@ import {
   extractLastingFactsFromMessage,
   extractRememberedUserName,
   formatMemoryNotesBlock,
+  formatPastConversationsBlock,
   mergeExtractedMemories,
+  retrieveRelevantPastConversationTurns,
   selectMemoryNotesForTurn,
 } from './memoryManager.ts';
 import {
@@ -1069,8 +1071,23 @@ export async function executeKestrelChatTurn(input: {
         .join('\n')}`
     : '';
 
+  const activeWindowIds = new Set(
+    history.slice(-effectiveMaxTurns).map((m) => m.id),
+  );
+  const pastTurnMatches = retrieveRelevantPastConversationTurns({
+    ownerId: input.authUser.id,
+    conversations: store.conversations,
+    activeConversationId: input.conversationId,
+    activeWindowMessageIds: activeWindowIds,
+    query: trimmed,
+    maxResults: 4,
+    minScore: 0.34,
+  });
+  const pastHistoryBlock = formatPastConversationsBlock(pastTurnMatches);
+
   const contextBlock = [
     formatContextBlock(contextChunksUsed),
+    pastHistoryBlock,
     attachmentContext,
   ]
     .filter(Boolean)
@@ -1204,6 +1221,11 @@ export async function executeKestrelChatTurn(input: {
         preFetchedEvidence,
         reasoningMode: effectiveReasoningMode,
         maxContextTurns: effectiveMaxTurns,
+        toolContext: {
+          ownerId: input.authUser.id,
+          isAdmin,
+          conversationId: input.conversationId,
+        },
         onDelta: onDeltaWrapper,
         abortSignal: input.abortSignal,
       }),
@@ -1246,10 +1268,17 @@ export async function executeKestrelChatTurn(input: {
       {
         label: 'Memory Notes',
         detail:
-          memoryNotesUsed.length > 0
-            ? `Injected ${memoryNotesUsed.length} personal memory note(s).`
+          memoryNotesUsed.length > 0 || pastTurnMatches.length > 0
+            ? `Injected ${memoryNotesUsed.length} memory note(s)${
+                pastTurnMatches.length > 0
+                  ? ` and ${pastTurnMatches.length} past conversation excerpt(s)`
+                  : ''
+              }.`
             : 'No saved memory notes injected.',
-        status: memoryNotesUsed.length > 0 ? 'done' : 'skipped',
+        status:
+          memoryNotesUsed.length > 0 || pastTurnMatches.length > 0
+            ? 'done'
+            : 'skipped',
       },
       {
         label: 'Verified Context Retrieval',
@@ -1261,6 +1290,15 @@ export async function executeKestrelChatTurn(input: {
             : 'No local dataset overlap; answering from live search & reasoning.',
         status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
       },
+      ...(geminiReply.toolsExecuted?.length
+        ? [
+            {
+              label: 'Backend Tool Execution',
+              detail: `Executed ${geminiReply.toolsExecuted.join(', ')} with server-side authorization.`,
+              status: 'done' as const,
+            },
+          ]
+        : []),
       {
         label: 'Internet Lookup Pipeline',
         detail: hasInternetGrounding

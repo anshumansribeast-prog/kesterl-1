@@ -295,11 +295,11 @@ export function GreetingsFactsView({
 
   return (
     <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
-      <div className="mx-auto max-w-5xl space-y-6 animate-kestrel-in">
+      <div className="mx-auto max-w-5xl space-y-6 animate-vesper-in">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D97757]/12 text-[#D97757]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6]/12 text-[#8B5CF6]">
                 <Sparkles className="h-4 w-4" />
               </div>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -320,7 +320,7 @@ export function GreetingsFactsView({
                 className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 disabled:opacity-50 whitespace-nowrap ${
                   isLoopRunning
                     ? 'bg-red-600 hover:bg-red-700'
-                    : 'bg-[#D97757] hover:bg-[#C66242]'
+                    : 'bg-[#8B5CF6] hover:bg-[#7C3AED]'
                 }`}
               >
                 {trainingBusy ? (
@@ -345,7 +345,7 @@ export function GreetingsFactsView({
                   setFactFormOpen((v) => !v);
                 }
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97757] px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-[#C66242] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#8B5CF6] px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-[#7C3AED] whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>
@@ -372,7 +372,7 @@ export function GreetingsFactsView({
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <Globe className="h-3.5 w-3.5 text-[#D97757]" />
+              <Globe className="h-3.5 w-3.5 text-[#8B5CF6]" />
               <span>Continuous Training</span>
               {isLoopRunning && (
                 <span
@@ -392,7 +392,7 @@ export function GreetingsFactsView({
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <Database className="h-3.5 w-3.5 text-[#D97757]" />
+              <Database className="h-3.5 w-3.5 text-[#8B5CF6]" />
               <span>Verified Dataset ({verifiedFacts.length})</span>
             </button>
             <button
@@ -406,7 +406,7 @@ export function GreetingsFactsView({
                   : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
             >
-              <MessageCircleHeart className="h-3.5 w-3.5 text-[#D97757]" />
+              <MessageCircleHeart className="h-3.5 w-3.5 text-[#8B5CF6]" />
               <span>Greetings ({greetingQuotes.length})</span>
             </button>
           </div>
@@ -424,7 +424,7 @@ export function GreetingsFactsView({
                     ? 'Search triggers, quotes, or templates...'
                     : 'Search verified facts or confirmed sources...'
                 }
-                className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#D97757] focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+                className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
               />
             </div>
           )}
@@ -521,7 +521,7 @@ export function GreetingsFactsView({
                       type="button"
                       disabled={trainingBusy}
                       onClick={handleMaxKnowledgeTraining}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#D97757]/35 bg-[#D97757]/10 px-3 py-2 text-xs font-medium text-[#C66242] transition-colors hover:bg-[#D97757]/15 disabled:opacity-50 dark:text-[#E59275] whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 px-3 py-2 text-xs font-medium text-[#7C3AED] transition-colors hover:bg-[#8B5CF6]/15 disabled:opacity-50 dark:text-[#B9A2FF] whitespace-nowrap"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Train Verified Research</span>
@@ -545,7 +545,7 @@ export function GreetingsFactsView({
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium text-white transition-colors disabled:opacity-50 whitespace-nowrap ${
                       isLoopRunning
                         ? 'bg-red-600 hover:bg-red-700'
-                        : 'bg-[#D97757] hover:bg-[#C66242]'
+                        : 'bg-[#8B5CF6] hover:bg-[#7C3AED]'
                     }`}
                   >
                     {isLoopRunning ? (
@@ -575,7 +575,7 @@ export function GreetingsFactsView({
                     id="training-interval"
                     value={intervalSeconds}
                     onChange={(e) => setIntervalSeconds(Number(e.target.value))}
-                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                   >
                     {INTERVAL_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -598,7 +598,7 @@ export function GreetingsFactsView({
                     value={topicsInput}
                     onChange={(e) => setTopicsInput(e.target.value)}
                     placeholder="e.g., Python asyncio, AI agents, PostgreSQL tuning"
-                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                   />
                 </div>
               </div>
@@ -610,7 +610,7 @@ export function GreetingsFactsView({
                   onChange={(e) => setSingleTopicInput(e.target.value)}
                   aria-label="Train specific topic right now"
                   placeholder="Optional: type a specific topic to verify from Google right now..."
-                  className="min-w-[240px] flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="min-w-[240px] flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
                 <button
                   type="submit"
@@ -685,7 +685,7 @@ export function GreetingsFactsView({
         {activeTab === 'greetings' && greetingFormOpen && (
           <form
             onSubmit={handleSaveGreeting}
-            className="animate-kestrel-in rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+            className="animate-vesper-in rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100">
@@ -805,7 +805,7 @@ export function GreetingsFactsView({
                 <button
                 type="submit"
                 disabled={greetSubmitting}
-                className="rounded-lg bg-[#D97757] px-4 py-2 text-xs font-medium text-white hover:bg-[#C66242] disabled:opacity-50"
+                className="rounded-lg bg-[#8B5CF6] px-4 py-2 text-xs font-medium text-white hover:bg-[#7C3AED] disabled:opacity-50"
               >
                 {greetSubmitting ? 'Saving...' : 'Save Greeting Quote'}
               </button>
@@ -816,7 +816,7 @@ export function GreetingsFactsView({
         {activeTab === 'verified' && factFormOpen && (
           <form
             onSubmit={handleSaveFact}
-            className="animate-kestrel-in rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+            className="animate-vesper-in rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
           >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100">
@@ -919,7 +919,7 @@ export function GreetingsFactsView({
                 <button
                 type="submit"
                 disabled={factSubmitting}
-                className="rounded-lg bg-[#D97757] px-4 py-2 text-xs font-medium text-white hover:bg-[#C66242] disabled:opacity-50"
+                className="rounded-lg bg-[#8B5CF6] px-4 py-2 text-xs font-medium text-white hover:bg-[#7C3AED] disabled:opacity-50"
               >
                 {factSubmitting ? 'Saving...' : 'Save Verified Fact'}
               </button>
@@ -937,7 +937,7 @@ export function GreetingsFactsView({
                   onClick={() => setCategoryFilter(cat.value)}
                   className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
                     categoryFilter === cat.value
-                      ? 'border-[#D97757] bg-[#D97757]/12 text-[#C66242] dark:text-[#E59275]'
+                      ? 'border-[#8B5CF6] bg-[#8B5CF6]/12 text-[#7C3AED] dark:text-[#B9A2FF]'
                       : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
                   }`}
                 >
@@ -964,7 +964,7 @@ export function GreetingsFactsView({
                   >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-medium capitalize text-[#D97757]">
+                        <span className="font-medium capitalize text-[#8B5CF6]">
                           {item.category.replace(/_/g, ' ')}
                         </span>
                         <button
@@ -1017,7 +1017,7 @@ export function GreetingsFactsView({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-                      <span className="inline-flex items-center gap-1 font-medium text-[#D97757]">
+                      <span className="inline-flex items-center gap-1 font-medium text-[#8B5CF6]">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>{fact.category}</span>
                       </span>

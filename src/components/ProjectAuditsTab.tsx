@@ -127,7 +127,7 @@ function ProjectCard({
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D97757]/12 text-[#D97757]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6]/12 text-[#8B5CF6]">
               <Globe className="h-4 w-4" />
             </div>
             <div>
@@ -138,7 +138,7 @@ function ProjectCard({
                 href={project.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 text-xs text-[#D97757] hover:underline"
+                className="inline-flex items-center gap-1 text-xs text-[#8B5CF6] hover:underline"
               >
                 <span>{project.domain}</span>
                 <ExternalLink className="h-3 w-3" />
@@ -159,9 +159,9 @@ function ProjectCard({
             className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-medium text-zinc-800 transition-all hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 whitespace-nowrap"
           >
             {isAuditingThis ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D97757]" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8B5CF6]" />
             ) : (
-              <RefreshCw className="h-3.5 w-3.5 text-[#D97757]" />
+              <RefreshCw className="h-3.5 w-3.5 text-[#8B5CF6]" />
             )}
             <span>{isAuditingThis ? 'Auditing...' : 'Audit Now'}</span>
           </button>
@@ -201,7 +201,7 @@ function ProjectCard({
                   htmlFor={inputId}
                   className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs transition-all ${
                     checked
-                      ? 'border-[#D97757]/60 bg-[#D97757]/10 font-medium text-zinc-900 dark:text-zinc-100'
+                      ? 'border-[#8B5CF6]/60 bg-[#8B5CF6]/10 font-medium text-zinc-900 dark:text-zinc-100'
                       : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:border-zinc-700'
                   }`}
                 >
@@ -210,7 +210,7 @@ function ProjectCard({
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleChoice(opt.id)}
-                    className="h-3.5 w-3.5 rounded accent-[#D97757]"
+                    className="h-3.5 w-3.5 rounded accent-[#8B5CF6]"
                   />
                   <span>{opt.label}</span>
                 </label>
@@ -233,7 +233,7 @@ function ProjectCard({
             value={customGuidance}
             onChange={(e) => setCustomGuidance(e.target.value)}
             placeholder="e.g., Focus on mobile signup speed, clean dark-mode typography, and strong SEO headings"
-            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
           />
         </div>
 
@@ -251,7 +251,7 @@ function ProjectCard({
             value={fedData}
             onChange={(e) => setFedData(e.target.value)}
             placeholder={`Paste project overview, features, tech stack, target users, routes, or audit notes for ${project.domain}...`}
-            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm leading-relaxed text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+            className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm leading-relaxed text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
           />
         </div>
 
@@ -263,7 +263,7 @@ function ProjectCard({
             type="button"
             disabled={saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97757] px-3.5 py-2 text-xs font-medium text-white transition-all hover:bg-[#C66242] disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#8B5CF6] px-3.5 py-2 text-xs font-medium text-white transition-all hover:bg-[#7C3AED] disabled:opacity-50 whitespace-nowrap"
           >
             <Save className="h-3.5 w-3.5" />
             <span>
@@ -281,7 +281,7 @@ function ProjectCard({
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-3 dark:border-zinc-800">
               <div className="flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
                 {report.reachable ? (
-                  <CheckCircle2 className="h-4 w-4 text-[#D97757]" />
+                  <CheckCircle2 className="h-4 w-4 text-[#8B5CF6]" />
                 ) : (
                   <AlertTriangle className="h-4 w-4 text-amber-500" />
                 )}
@@ -299,7 +299,7 @@ function ProjectCard({
             {report.reachable && (
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
                 <div
-                  className="h-full rounded-full bg-[#D97757] transition-all duration-300"
+                  className="h-full rounded-full bg-[#8B5CF6] transition-all duration-300"
                   style={{ width: `${Math.max(4, Math.min(100, report.score))}%` }}
                 />
               </div>
@@ -454,11 +454,11 @@ export function ProjectAuditsTab({
 
   return (
     <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
-      <div className="mx-auto max-w-5xl space-y-6 animate-kestrel-in">
+      <div className="mx-auto max-w-5xl space-y-6 animate-vesper-in">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D97757]/12 text-[#D97757]">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6]/12 text-[#8B5CF6]">
                 <Globe className="h-4 w-4" />
               </div>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -467,11 +467,11 @@ export function ProjectAuditsTab({
             </div>
             <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
               Ask Vesper in chat to &ldquo;audit my websites&rdquo; anytime to scan{' '}
-              <code className="font-mono text-[#D97757]">
+              <code className="font-mono text-[#8B5CF6]">
                 cosmso.punah.pro
               </code>{' '}
               and{' '}
-              <code className="font-mono text-[#D97757]">
+              <code className="font-mono text-[#8B5CF6]">
                 semicolon.punah.pro
               </code>{' '}
               using your fed project briefs and priority choices.
@@ -495,7 +495,7 @@ export function ProjectAuditsTab({
               type="button"
               disabled={auditingId !== null || projects.length === 0}
               onClick={handleAuditAll}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97757] px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-[#C66242] disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#8B5CF6] px-3.5 py-2 text-xs font-medium text-white transition-all hover:-translate-y-0.5 hover:bg-[#7C3AED] disabled:opacity-50 whitespace-nowrap"
             >
               {auditingId === 'ALL' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -524,7 +524,7 @@ export function ProjectAuditsTab({
             <div className="text-xs text-zinc-500 dark:text-zinc-400">
               Average Audit Score
             </div>
-            <div className="mt-1 font-display text-2xl font-semibold text-[#D97757] tabular-nums">
+            <div className="mt-1 font-display text-2xl font-semibold text-[#8B5CF6] tabular-nums">
               {averageScore !== null ? `${averageScore}/100` : 'Not Run'}
             </div>
           </div>
@@ -541,7 +541,7 @@ export function ProjectAuditsTab({
         {addOpen && (
           <form
             onSubmit={handleCreateProject}
-            className="animate-kestrel-in rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+            className="animate-vesper-in rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
           >
             <div className="mb-4 flex items-center justify-between">
               <h3 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100">
@@ -577,7 +577,7 @@ export function ProjectAuditsTab({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="e.g., Punah Docs"
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
               </div>
 
@@ -594,7 +594,7 @@ export function ProjectAuditsTab({
                   value={newUrl}
                   onChange={(e) => setNewUrl(e.target.value)}
                   placeholder="https://example.punah.pro"
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                 />
               </div>
             </div>
@@ -612,7 +612,7 @@ export function ProjectAuditsTab({
                 value={newDesc}
                 onChange={(e) => setNewDesc(e.target.value)}
                 placeholder="What does this website do?"
-                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
               />
             </div>
 
@@ -627,7 +627,7 @@ export function ProjectAuditsTab({
               <button
                 type="submit"
                 disabled={adding}
-                className="rounded-lg bg-[#D97757] px-4 py-2 text-xs font-medium text-white hover:bg-[#C66242] disabled:opacity-50"
+                className="rounded-lg bg-[#8B5CF6] px-4 py-2 text-xs font-medium text-white hover:bg-[#7C3AED] disabled:opacity-50"
               >
                 {adding ? 'Adding...' : 'Save Website'}
               </button>

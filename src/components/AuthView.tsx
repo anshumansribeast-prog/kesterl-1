@@ -67,7 +67,7 @@ const SHOWCASE_TABS: Array<{
     caption:
       'Generate custom posters, editorial illustrations, architectural scenes, and abstract light artwork directly in chat.',
     prompt:
-      '/imagine Mist-covered alpine peaks bathed in warm terracotta twilight, minimalist poster style',
+      '/imagine Futuristic obsidian observatory beneath an electric violet aurora sky, minimal geometric style',
     replyTitle: 'Vesper Image Studio',
     replyBody:
       'Composes high-contrast scenes across 1:1, 16:9, 9:16, 4:3, and 3:4 ratios with instant zoom lightbox, one-click Refine prefill, vector SVG, and 2K HD PNG export.',
@@ -311,44 +311,44 @@ export function AuthView({
   )}`;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAF9F5] text-[#1A1918] dark:bg-[#1A1917] dark:text-[#F0EEE6]">
-      <header className="sticky top-0 z-30 border-b border-[#E6E3DA] bg-[#FAF9F5]/90 backdrop-blur-md dark:border-[#3A3832] dark:bg-[#1A1917]/90">
+    <div className="flex min-h-screen flex-col bg-[#F6F8FC] text-[#0F172A] dark:bg-[#090B12] dark:text-[#F5F7FF]">
+      <header className="sticky top-0 z-30 border-b border-[#D8E0EE] bg-[#F6F8FC]/90 backdrop-blur-md dark:border-[#252D40] dark:bg-[#090B12]/90">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
           <a
             href="#top"
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap"
           >
-            <VesperMark className="h-7 w-7 shrink-0" />
-            <span className="font-display text-lg font-semibold tracking-tight text-[#1A1918] dark:text-[#F0EEE6] whitespace-nowrap">
-              Vesper
+            <VesperMark className="h-8 w-8 shrink-0" />
+            <span className="font-display text-sm font-bold tracking-[0.2em] text-[#0F172A] dark:text-[#F5F7FF] whitespace-nowrap">
+              VESPER
             </span>
           </a>
 
           <nav
             aria-label="Landing navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#6E6B63] dark:text-[#A39F95]"
+            className="hidden md:flex items-center gap-7 text-sm font-medium text-[#526079] dark:text-[#929AAF]"
           >
             <a
               href="#showcase"
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#1A1918] dark:hover:text-[#F0EEE6]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#0F172A] dark:hover:text-[#F5F7FF]"
             >
               Studio
             </a>
             <a
               href="#benefits"
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#1A1918] dark:hover:text-[#F0EEE6]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#0F172A] dark:hover:text-[#F5F7FF]"
             >
               Capabilities
             </a>
             <a
               href="#pricing"
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#1A1918] dark:hover:text-[#F0EEE6]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#0F172A] dark:hover:text-[#F5F7FF]"
             >
               Plans
             </a>
             <a
               href="#architecture"
-              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#1A1918] dark:hover:text-[#F0EEE6]"
+              className="whitespace-nowrap shrink-0 transition-colors hover:text-[#0F172A] dark:hover:text-[#F5F7FF]"
             >
               Workflow
             </a>
@@ -360,7 +360,7 @@ export function AuthView({
               type="button"
               onClick={onToggleDarkMode}
               aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="shrink-0 rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] p-2 text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95] dark:hover:bg-[#3A3832] dark:hover:text-[#F0EEE6]"
+              className="shrink-0 rounded-lg border border-[#D8E0EE] bg-[#FFFFFF] p-2 text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:bg-[#252D40] dark:hover:text-[#F5F7FF]"
             >
               {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -369,7 +369,7 @@ export function AuthView({
                 type="button"
                 disabled={submitting}
                 onClick={handleFreeChatClick}
-                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#D97757] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#C66242] disabled:opacity-50"
+                className="vesper-gradient-btn inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2 text-xs font-semibold text-white transition-all disabled:opacity-50"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>Try Free Workspace</span>
@@ -381,22 +381,22 @@ export function AuthView({
 
       <main id="top" className="flex-1">
         {/* Hero Split */}
-        <section className="kestrel-hero-canvas border-b border-[#E6E3DA] dark:border-[#3A3832]">
+        <section className="vesper-hero-canvas border-b border-[#D8E0EE] dark:border-[#252D40]">
           <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 py-10 sm:px-6 lg:grid-cols-12 lg:items-stretch lg:gap-10 lg:px-8 lg:py-14">
             <div className="lg:col-span-7 flex flex-col justify-between space-y-7">
               <div className="space-y-4">
-                <p className="text-xs font-medium tracking-wide text-[#D97757]">
-                  Vesper AI Workspace · English, Hindi &amp; Hinglish · Offline Ready
+                <p className="text-xs font-semibold tracking-[0.14em] text-[#7C3AED] uppercase dark:text-[#22D3EE]">
+                  VESPER AI · English, Hindi &amp; Hinglish · Offline Ready
                 </p>
-                <h1 className="font-display text-3xl leading-[1.08] font-semibold tracking-tight text-[#1A1918] sm:text-5xl dark:text-[#F0EEE6] [text-wrap:balance]">
-                  Think, write, code, and generate artwork in one calm workspace.
+                <h1 className="vesper-gradient-text font-display text-3xl leading-[1.08] font-bold tracking-tight sm:text-5xl [text-wrap:balance]">
+                  Think, write, code, and generate artwork in one intelligent workspace.
                 </h1>
-                <p className="max-w-2xl text-base leading-relaxed text-[#6E6B63] sm:text-lg dark:text-[#A39F95]">
-                  Built with warm editorial clarity. Converse in Hindi or English, create inline
-                  illustrations with Image Studio, switch into Deep Think reasoning, and ship live
+                <p className="max-w-2xl text-base leading-relaxed text-[#526079] sm:text-lg dark:text-[#929AAF]">
+                  Built for futuristic clarity and precision. Converse in Hindi or English, create
+                  inline visuals with Image Studio, switch into Deep Think reasoning, and ship live
                   websites cleanly.
                 </p>
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#6E6B63] dark:text-[#A39F95]">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#526079] dark:text-[#929AAF]">
                   <span>01. Free daily starter tier ($0)</span>
                   <span aria-hidden="true">·</span>
                   <span>02. Inline Image Studio (/imagine)</span>
@@ -408,9 +408,9 @@ export function AuthView({
               {/* Interactive Capability Switcher */}
               <div
                 id="showcase"
-                className="flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] shadow-sm transition-all dark:border-[#3A3832] dark:bg-[#292824]"
+                className="flex flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] shadow-sm transition-all dark:border-[#252D40] dark:bg-[#101525]"
               >
-                <div className="border-b border-[#E6E3DA] bg-[#F3F1EA] px-4 py-3 dark:border-[#3A3832] dark:bg-[#21201D]">
+                <div className="border-b border-[#D8E0EE] bg-[#EEF2F9] px-4 py-3 dark:border-[#252D40] dark:bg-[#111522]">
                   <div
                     role="tablist"
                     aria-label="Vesper studio capabilities"
@@ -427,8 +427,8 @@ export function AuthView({
                           onClick={() => setActiveShowcase(tab.id)}
                           className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
                             active
-                              ? 'bg-[#D97757] text-white shadow-xs'
-                              : 'text-[#6E6B63] hover:bg-[#EAE7DD] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#3A3832] dark:hover:text-[#F0EEE6]'
+                              ? 'bg-[#8B5CF6] text-white shadow-xs'
+                              : 'text-[#526079] hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#252D40] dark:hover:text-[#F5F7FF]'
                           }`}
                         >
                           {tab.label}
@@ -439,39 +439,39 @@ export function AuthView({
                 </div>
 
                 <div className="flex-1 space-y-4 p-5">
-                  <p className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
+                  <p className="text-xs text-[#526079] dark:text-[#929AAF]">
                     {currentShowcase.caption}
                   </p>
 
-                  <div className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] p-3.5 text-xs dark:border-[#3A3832] dark:bg-[#21201D]">
-                    <div className="font-medium text-[#6E6B63] dark:text-[#A39F95]">
+                  <div className="rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] p-3.5 text-xs dark:border-[#252D40] dark:bg-[#111522]">
+                    <div className="font-medium text-[#526079] dark:text-[#929AAF]">
                       Prompt
                     </div>
-                    <p className="mt-1 font-medium text-[#1A1918] dark:text-[#F0EEE6]">
+                    <p className="mt-1 font-medium text-[#0F172A] dark:text-[#F5F7FF]">
                       {currentShowcase.prompt}
                     </p>
                   </div>
 
                   <div className="space-y-2.5 text-xs">
-                    <div className="font-semibold text-[#D97757]">
+                    <div className="font-semibold text-[#8B5CF6]">
                       {currentShowcase.replyTitle}
                     </div>
-                    <p className="leading-relaxed text-[#1A1918] dark:text-[#F0EEE6]">
+                    <p className="leading-relaxed text-[#0F172A] dark:text-[#F5F7FF]">
                       {currentShowcase.replyBody}
                     </p>
                     {currentShowcase.codeBlock && (
-                      <pre className="overflow-x-auto rounded-xl border border-[#3A3832] bg-[#1E1D1A] p-3.5 font-mono text-[11px] leading-relaxed text-[#F0EEE6]">
+                      <pre className="overflow-x-auto rounded-xl border border-[#252D40] bg-[#0C101C] p-3.5 font-mono text-[11px] leading-relaxed text-[#F5F7FF]">
                         <code>{currentShowcase.codeBlock}</code>
                       </pre>
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E3DA] bg-[#F3F1EA]/70 px-4 py-2.5 font-mono text-[11px] text-[#6E6B63] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#A39F95]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D8E0EE] bg-[#EEF2F9]/70 px-4 py-2.5 font-mono text-[11px] text-[#526079] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#929AAF]">
                   <span>{currentShowcase.meta}</span>
                   <a
                     href="#pricing"
-                    className="font-sans font-semibold text-[#D97757] hover:underline"
+                    className="font-sans font-semibold text-[#8B5CF6] hover:underline"
                   >
                     Compare Free &amp; Pro Plans →
                   </a>
@@ -481,10 +481,10 @@ export function AuthView({
 
             {/* Right 5 cols: Auth Panel */}
             <div id="auth-card" className="lg:col-span-5 flex">
-              <div className="animate-kestrel-in flex w-full flex-col justify-between rounded-3xl border border-[#E6E3DA] bg-[#FFFFFF] p-6 shadow-xl transition-all dark:border-[#3A3832] dark:bg-[#292824] sm:p-7">
+              <div className="animate-vesper-in flex w-full flex-col justify-between rounded-3xl border border-[#D8E0EE] bg-[#FFFFFF] p-6 shadow-[0_24px_60px_-28px_rgba(139,92,246,0.35)] transition-all dark:border-[#252D40] dark:bg-[#101525] sm:p-7">
                 <div>
                   <div className="mb-5">
-                    <h2 className="font-display text-2xl font-semibold tracking-tight text-[#1A1918] dark:text-[#F0EEE6] [text-wrap:balance]">
+                    <h2 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A] dark:text-[#F5F7FF] [text-wrap:balance]">
                       {mode === 'register'
                         ? 'Create your Vesper account'
                         : mode === 'admin'
@@ -497,7 +497,7 @@ export function AuthView({
                                 : 'Administrator sign in'
                           : 'Sign in to your workspace'}
                     </h2>
-                    <p className="mt-1.5 text-sm leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+                    <p className="mt-1.5 text-sm leading-relaxed text-[#526079] dark:text-[#929AAF]">
                       {mode === 'register'
                         ? 'Save Memory Notes, project workspaces, subscription preferences, and conversation threads.'
                         : mode === 'admin'
@@ -520,7 +520,7 @@ export function AuthView({
                             type="button"
                             disabled={submitting}
                             onClick={handleFreeChatClick}
-                            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D97757]/40 bg-[#D97757]/10 px-4 py-2.5 text-sm font-semibold text-[#D97757] transition-all hover:-translate-y-0.5 hover:bg-[#D97757]/18 disabled:opacity-50 whitespace-nowrap"
+                            className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#8B5CF6]/40 bg-[#8B5CF6]/10 px-4 py-2.5 text-sm font-semibold text-[#8B5CF6] transition-all hover:-translate-y-0.5 hover:bg-[#8B5CF6]/18 disabled:opacity-50 whitespace-nowrap"
                           >
                             <Sparkles className="h-4 w-4" />
                             <span>Continue as Guest (Free Tier)</span>
@@ -532,7 +532,7 @@ export function AuthView({
                             type="button"
                             disabled={submitting}
                             onClick={handleGoogleClick}
-                            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-4 py-2.5 text-sm font-medium text-[#1A1918] transition-all hover:-translate-y-0.5 hover:bg-[#F3F1EA] disabled:opacity-50 dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6] dark:hover:bg-[#3A3832] whitespace-nowrap"
+                            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-4 py-2.5 text-sm font-medium text-[#0F172A] transition-all hover:-translate-y-0.5 hover:bg-[#EEF2F9] disabled:opacity-50 dark:border-[#252D40] dark:bg-[#111522] dark:text-[#F5F7FF] dark:hover:bg-[#252D40] whitespace-nowrap"
                           >
                             <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                               <path
@@ -556,10 +556,10 @@ export function AuthView({
                           </button>
                         )}
 
-                        <div className="my-4 flex items-center gap-3 text-xs text-[#6E6B63] dark:text-[#A39F95]">
-                          <span className="h-px flex-1 bg-[#E6E3DA] dark:bg-[#3A3832]" />
+                        <div className="my-4 flex items-center gap-3 text-xs text-[#526079] dark:text-[#929AAF]">
+                          <span className="h-px flex-1 bg-[#D8E0EE] dark:bg-[#252D40]" />
                           <span>or with email</span>
-                          <span className="h-px flex-1 bg-[#E6E3DA] dark:bg-[#3A3832]" />
+                          <span className="h-px flex-1 bg-[#D8E0EE] dark:bg-[#252D40]" />
                         </div>
                       </div>
                     )}
@@ -568,7 +568,7 @@ export function AuthView({
                     <div
                       role="tablist"
                       aria-label="Account access"
-                      className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-[#F3F1EA] p-1 dark:bg-[#21201D]"
+                      className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-[#EEF2F9] p-1 dark:bg-[#111522]"
                     >
                       <button
                         type="button"
@@ -577,8 +577,8 @@ export function AuthView({
                         onClick={() => switchMode('login')}
                         className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                           mode === 'login'
-                            ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                            : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                            ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                            : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                         }`}
                       >
                         Sign In
@@ -590,8 +590,8 @@ export function AuthView({
                         onClick={() => switchMode('register')}
                         className={`rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all ${
                           mode === 'register'
-                            ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                            : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                            ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                            : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                         }`}
                       >
                         Create Account
@@ -601,7 +601,7 @@ export function AuthView({
                     <div
                       role="tablist"
                       aria-label="Admin access method"
-                      className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-[#F3F1EA] p-1 dark:bg-[#21201D]"
+                      className="mb-5 grid grid-cols-3 gap-1 rounded-xl bg-[#EEF2F9] p-1 dark:bg-[#111522]"
                     >
                       <button
                         type="button"
@@ -614,8 +614,8 @@ export function AuthView({
                         }}
                         className={`rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                           adminTab === 'passcode'
-                            ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                            : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                            ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                            : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                         }`}
                       >
                         Head Passcode
@@ -631,8 +631,8 @@ export function AuthView({
                         }}
                         className={`rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                           adminTab === 'code'
-                            ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                            : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                            ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                            : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                         }`}
                       >
                         Special Code
@@ -648,8 +648,8 @@ export function AuthView({
                         }}
                         className={`rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                           adminTab === 'request'
-                            ? 'bg-[#FFFFFF] text-[#1A1918] shadow-2xs dark:bg-[#292824] dark:text-[#F0EEE6]'
-                            : 'text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]'
+                            ? 'bg-[#FFFFFF] text-[#0F172A] shadow-2xs dark:bg-[#101525] dark:text-[#F5F7FF]'
+                            : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
                         }`}
                       >
                         Request Access
@@ -663,7 +663,7 @@ export function AuthView({
                       <div>
                         <label
                           htmlFor="auth-name"
-                          className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                          className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                         >
                           Full name
                         </label>
@@ -675,7 +675,7 @@ export function AuthView({
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                           placeholder="Alex Rivera"
-                          className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] placeholder:text-[#6E6B63]/60 focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                          className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#526079]/60 focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                         />
                       </div>
                     )}
@@ -685,7 +685,7 @@ export function AuthView({
                         <div>
                           <label
                             htmlFor="auth-email"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Email address
                           </label>
@@ -697,14 +697,14 @@ export function AuthView({
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@example.com"
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] placeholder:text-[#6E6B63]/60 focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#526079]/60 focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
 
                         <div>
                           <label
                             htmlFor="auth-password"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Password
                           </label>
@@ -720,13 +720,13 @@ export function AuthView({
                               value={password}
                               onChange={(e) => setPassword(e.target.value)}
                               placeholder="At least 8 characters"
-                              className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] py-2.5 pr-10 pl-3.5 text-sm text-[#1A1918] placeholder:text-[#6E6B63]/60 focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                              className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] py-2.5 pr-10 pl-3.5 text-sm text-[#0F172A] placeholder:text-[#526079]/60 focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                             />
                             <button
                               type="button"
                               onClick={() => setShowPassword((v) => !v)}
                               aria-label={showPassword ? 'Hide password' : 'Show password'}
-                              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6]"
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]"
                             >
                               {showPassword ? (
                                 <EyeOff className="h-4 w-4" />
@@ -742,7 +742,7 @@ export function AuthView({
                         <div>
                           <label
                             htmlFor="admin-code-email"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Approved user email
                           </label>
@@ -754,14 +754,14 @@ export function AuthView({
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@example.com"
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
 
                         <div>
                           <label
                             htmlFor="admin-special-code"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Special Access Code
                           </label>
@@ -772,14 +772,14 @@ export function AuthView({
                             value={specialCode}
                             onChange={(e) => setSpecialCode(e.target.value.toUpperCase())}
                             placeholder="KST-XXXXX-XXXXX"
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 font-mono text-sm tracking-wider text-[#1A1918] uppercase focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 font-mono text-sm tracking-wider text-[#0F172A] uppercase focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
 
                         <div>
                           <label
                             htmlFor="admin-code-password"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Your password
                           </label>
@@ -791,7 +791,7 @@ export function AuthView({
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="Account password (min 8 characters)"
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
                       </>
@@ -800,7 +800,7 @@ export function AuthView({
                         <div>
                           <label
                             htmlFor="admin-request-email"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Email address
                           </label>
@@ -812,14 +812,14 @@ export function AuthView({
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@example.com"
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
 
                         <div>
                           <label
                             htmlFor="admin-request-reason"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             Reason for Admin access
                           </label>
@@ -830,7 +830,7 @@ export function AuthView({
                             value={accessReason}
                             onChange={(e) => setAccessReason(e.target.value)}
                             placeholder="Share why you need Vesper Admin Workspace access..."
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
                       </>
@@ -839,7 +839,7 @@ export function AuthView({
                         <div>
                           <label
                             htmlFor="admin-passcode"
-                            className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                            className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                           >
                             {needsAdminClaim ? 'Choose admin passcode' : 'Head Admin passcode'}
                           </label>
@@ -851,7 +851,7 @@ export function AuthView({
                             value={adminPasscode}
                             onChange={(e) => setAdminPasscode(e.target.value)}
                             placeholder="At least 8 characters"
-                            className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                            className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                           />
                         </div>
 
@@ -859,7 +859,7 @@ export function AuthView({
                           <div>
                             <label
                               htmlFor="admin-passcode-confirm"
-                              className="mb-1.5 block text-xs font-medium text-[#1A1918] dark:text-[#F0EEE6]"
+                              className="mb-1.5 block text-xs font-medium text-[#0F172A] dark:text-[#F5F7FF]"
                             >
                               Confirm admin passcode
                             </label>
@@ -871,7 +871,7 @@ export function AuthView({
                               value={confirmAdminPasscode}
                               onChange={(e) => setConfirmAdminPasscode(e.target.value)}
                               placeholder="Repeat passcode"
-                              className="w-full rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2.5 text-sm text-[#1A1918] focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-[#F0EEE6]"
+                              className="w-full rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#F5F7FF]"
                             />
                           </div>
                         )}
@@ -896,7 +896,7 @@ export function AuthView({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#D97757] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-all hover:-translate-y-0.5 hover:bg-[#C66242] hover:shadow-md disabled:opacity-50"
+                      className="vesper-gradient-btn flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition-all hover:-translate-y-0.5 disabled:opacity-50"
                     >
                       {mode === 'register' ? (
                         <>
@@ -943,33 +943,33 @@ export function AuthView({
                     {mode === 'admin' && adminTab === 'request' && (
                       <a
                         href={mailtoTeamHref}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-4 py-2 text-xs font-medium text-[#1A1918] transition-colors hover:bg-[#F3F1EA] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-4 py-2 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#EEF2F9] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#F5F7FF]"
                       >
-                        <Mail className="h-3.5 w-3.5 text-[#D97757]" />
+                        <Mail className="h-3.5 w-3.5 text-[#8B5CF6]" />
                         <span>Mail Team ({headAdminEmail})</span>
                       </a>
                     )}
                   </form>
                 </div>
 
-                <div className="mt-6 flex items-center justify-between border-t border-[#E6E3DA] pt-4 text-xs dark:border-[#3A3832]">
+                <div className="mt-6 flex items-center justify-between border-t border-[#D8E0EE] pt-4 text-xs dark:border-[#252D40]">
                   {mode === 'admin' ? (
                     <button
                       type="button"
                       onClick={() => switchMode('login')}
-                      className="font-medium text-[#D97757] hover:underline"
+                      className="font-medium text-[#8B5CF6] hover:underline"
                     >
                       Back to user sign in
                     </button>
                   ) : (
                     <>
-                      <span className="text-[#6E6B63] dark:text-[#A39F95]">
+                      <span className="text-[#526079] dark:text-[#929AAF]">
                         Private per-account encrypted storage
                       </span>
                       <button
                         type="button"
                         onClick={() => switchMode('admin')}
-                        className="inline-flex items-center gap-1 font-medium text-[#6E6B63] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:text-[#F0EEE6] whitespace-nowrap"
+                        className="inline-flex items-center gap-1 font-medium text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF] whitespace-nowrap"
                       >
                         <ShieldCheck className="h-3.5 w-3.5" />
                         <span>Admin Access</span>
@@ -985,14 +985,14 @@ export function AuthView({
         {/* Core Capabilities */}
         <section
           id="benefits"
-          className="border-b border-[#E6E3DA] bg-[#F3F1EA]/65 py-14 dark:border-[#3A3832] dark:bg-[#21201D]/60"
+          className="border-b border-[#D8E0EE] bg-[#EEF2F9]/65 py-14 dark:border-[#252D40] dark:bg-[#111522]/60"
         >
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl space-y-2">
-              <p className="text-xs font-medium tracking-wide text-[#D97757]">
+              <p className="text-xs font-medium tracking-wide text-[#8B5CF6]">
                 Core Capabilities
               </p>
-              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#1A1918] sm:text-3xl dark:text-[#F0EEE6] [text-wrap:balance]">
+              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A] sm:text-3xl dark:text-[#F5F7FF] [text-wrap:balance]">
                 One quiet studio for answers, imagery, code, and live previews.
               </h2>
             </div>
@@ -1003,19 +1003,19 @@ export function AuthView({
                 return (
                   <article
                     key={benefit.num}
-                    className="flex flex-col justify-between rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-6 transition-colors hover:border-[#D97757]/50 dark:border-[#3A3832] dark:bg-[#292824]"
+                    className="flex flex-col justify-between rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-6 transition-colors hover:border-[#8B5CF6]/50 dark:border-[#252D40] dark:bg-[#101525]"
                   >
                     <div>
                       <div className="flex items-center justify-between">
-                        <span className="font-mono text-xs font-semibold text-[#D97757] tabular-nums">
+                        <span className="font-mono text-xs font-semibold text-[#8B5CF6] tabular-nums">
                           {benefit.num}
                         </span>
-                        <Icon className="h-4 w-4 text-[#6E6B63] dark:text-[#A39F95]" />
+                        <Icon className="h-4 w-4 text-[#526079] dark:text-[#929AAF]" />
                       </div>
-                      <h3 className="mt-4 font-display text-lg font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                      <h3 className="mt-4 font-display text-lg font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                         {benefit.title}
                       </h3>
-                      <p className="mt-2 text-sm leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+                      <p className="mt-2 text-sm leading-relaxed text-[#526079] dark:text-[#929AAF]">
                         {benefit.description}
                       </p>
                     </div>
@@ -1029,14 +1029,14 @@ export function AuthView({
         {/* Subscription Tiers */}
         <section
           id="pricing"
-          className="border-b border-[#E6E3DA] py-14 dark:border-[#3A3832]"
+          className="border-b border-[#D8E0EE] py-14 dark:border-[#252D40]"
         >
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="max-w-2xl space-y-2">
-              <p className="text-xs font-medium tracking-wide text-[#D97757]">
+              <p className="text-xs font-medium tracking-wide text-[#8B5CF6]">
                 Transparent Plans
               </p>
-              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#1A1918] sm:text-3xl dark:text-[#F0EEE6] [text-wrap:balance]">
+              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A] sm:text-3xl dark:text-[#F5F7FF] [text-wrap:balance]">
                 Start free ($0) or unlock Pro ($9/mo).
               </h2>
             </div>
@@ -1047,16 +1047,16 @@ export function AuthView({
                   key={plan.id}
                   className={`flex flex-col justify-between rounded-2xl border p-6 transition-colors ${
                     plan.recommended
-                      ? 'border-[#D97757] bg-[#FFFFFF] shadow-sm dark:bg-[#292824]'
-                      : 'border-[#E6E3DA] bg-[#FFFFFF] dark:border-[#3A3832] dark:bg-[#292824]'
+                      ? 'border-[#8B5CF6] bg-[#FFFFFF] shadow-sm dark:bg-[#101525]'
+                      : 'border-[#D8E0EE] bg-[#FFFFFF] dark:border-[#252D40] dark:bg-[#101525]'
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-display text-base font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+                      <span className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                         {plan.name}
                       </span>
-                      <span className="font-mono text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                      <span className="font-mono text-[#526079] tabular-nums dark:text-[#929AAF]">
                         {plan.recommended
                           ? 'Recommended'
                           : plan.maxDailyMessages === null
@@ -1066,28 +1066,28 @@ export function AuthView({
                     </div>
 
                     <div className="mt-3 flex items-baseline gap-1.5">
-                      <span className="font-display text-4xl font-bold tracking-tight text-[#1A1918] tabular-nums dark:text-[#F0EEE6]">
+                      <span className="font-display text-4xl font-bold tracking-tight text-[#0F172A] tabular-nums dark:text-[#F5F7FF]">
                         ${plan.priceMonthlyUsd}
                       </span>
-                      <span className="text-xs text-[#6E6B63] dark:text-[#A39F95]">
+                      <span className="text-xs text-[#526079] dark:text-[#929AAF]">
                         / month
                       </span>
                       {plan.priceAnnualUsd > 0 && (
-                        <span className="ml-auto font-mono text-[11px] text-[#6E6B63] tabular-nums dark:text-[#A39F95]">
+                        <span className="ml-auto font-mono text-[11px] text-[#526079] tabular-nums dark:text-[#929AAF]">
                           ${plan.priceAnnualUsd}/yr annual
                         </span>
                       )}
                     </div>
 
-                    <p className="mt-2 text-xs font-medium text-[#D97757]">
+                    <p className="mt-2 text-xs font-medium text-[#8B5CF6]">
                       {plan.tagline}
                     </p>
 
-                    <ul className="mt-5 space-y-2.5 border-t border-[#E6E3DA] pt-4 text-xs text-[#6E6B63] dark:border-[#3A3832] dark:text-[#A39F95]">
+                    <ul className="mt-5 space-y-2.5 border-t border-[#D8E0EE] pt-4 text-xs text-[#526079] dark:border-[#252D40] dark:text-[#929AAF]">
                       {plan.features.map((feat) => (
                         <li key={feat} className="flex items-start gap-2">
-                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D97757]" />
-                          <span className="text-[#1A1918] dark:text-[#F0EEE6]">
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8B5CF6]" />
+                          <span className="text-[#0F172A] dark:text-[#F5F7FF]">
                             {feat}
                           </span>
                         </li>
@@ -1101,7 +1101,7 @@ export function AuthView({
                         type="button"
                         disabled={submitting}
                         onClick={handleFreeChatClick}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-4 py-2.5 text-xs font-semibold text-[#1A1918] transition-colors hover:bg-[#F3F1EA] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6] dark:hover:bg-[#3A3832]"
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#EEF2F9] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#F5F7FF] dark:hover:bg-[#252D40]"
                       >
                         <span>Start Free Plan ($0)</span>
                       </button>
@@ -1111,8 +1111,8 @@ export function AuthView({
                         onClick={() => switchMode('register')}
                         className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors ${
                           plan.id === 'pro'
-                            ? 'bg-[#D97757] text-white hover:bg-[#C66242]'
-                            : 'bg-[#1A1918] text-[#FAF9F5] hover:bg-[#2D2B28] dark:bg-[#F0EEE6] dark:text-[#1A1917]'
+                            ? 'bg-[#8B5CF6] text-white hover:bg-[#7C3AED]'
+                            : 'bg-[#0F172A] text-[#F6F8FC] hover:bg-[#1A2136] dark:bg-[#F5F7FF] dark:text-[#090B12]'
                         }`}
                       >
                         <span>
@@ -1131,20 +1131,20 @@ export function AuthView({
         <section id="architecture" className="py-14">
           <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
             <div className="lg:col-span-5 space-y-3">
-              <p className="text-xs font-medium tracking-wide text-[#D97757]">
+              <p className="text-xs font-medium tracking-wide text-[#8B5CF6]">
                 Thoughtful Workflow
               </p>
-              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#1A1918] dark:text-[#F0EEE6] [text-wrap:balance]">
+              <h2 className="font-display text-2xl font-semibold tracking-tight text-[#0F172A] dark:text-[#F5F7FF] [text-wrap:balance]">
                 Designed for clarity, sustained reasoning, and creative output.
               </h2>
-              <p className="text-sm leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+              <p className="text-sm leading-relaxed text-[#526079] dark:text-[#929AAF]">
                 Every session connects persistent Memory Notes, deep context windows, inline Image
                 Studio generation, and secure billing inside one focused environment.
               </p>
               <div className="pt-2">
                 <a
                   href="#auth-card"
-                  className="inline-flex items-center gap-2 text-xs font-semibold text-[#D97757] hover:underline"
+                  className="inline-flex items-center gap-2 text-xs font-semibold text-[#8B5CF6] hover:underline"
                 >
                   <span>Sign in or launch Guest Workspace</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -1153,30 +1153,30 @@ export function AuthView({
             </div>
 
             <div className="lg:col-span-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
-                <Brain className="h-5 w-5 text-[#D97757]" />
-                <h3 className="mt-3 font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+              <div className="rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-5 dark:border-[#252D40] dark:bg-[#101525]">
+                <Brain className="h-5 w-5 text-[#8B5CF6]" />
+                <h3 className="mt-3 font-display text-sm font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                   01. Memory &amp; Language
                 </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+                <p className="mt-1.5 text-xs leading-relaxed text-[#526079] dark:text-[#929AAF]">
                   Detects Hindi, Hinglish, and English automatically and recalls your personal notes across threads.
                 </p>
               </div>
-              <div className="rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
-                <ImageIcon className="h-5 w-5 text-[#D97757]" />
-                <h3 className="mt-3 font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+              <div className="rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-5 dark:border-[#252D40] dark:bg-[#101525]">
+                <ImageIcon className="h-5 w-5 text-[#8B5CF6]" />
+                <h3 className="mt-3 font-display text-sm font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                   02. Image &amp; Site Studio
                 </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+                <p className="mt-1.5 text-xs leading-relaxed text-[#526079] dark:text-[#929AAF]">
                   Creates multi-ratio SVG/PNG visuals inline and compiles live HTML5 site previews side-by-side.
                 </p>
               </div>
-              <div className="rounded-2xl border border-[#E6E3DA] bg-[#FFFFFF] p-5 dark:border-[#3A3832] dark:bg-[#292824]">
-                <ShieldCheck className="h-5 w-5 text-[#D97757]" />
-                <h3 className="mt-3 font-display text-sm font-semibold text-[#1A1918] dark:text-[#F0EEE6]">
+              <div className="rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-5 dark:border-[#252D40] dark:bg-[#101525]">
+                <ShieldCheck className="h-5 w-5 text-[#8B5CF6]" />
+                <h3 className="mt-3 font-display text-sm font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
                   03. Billing &amp; Offline Ready
                 </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#6E6B63] dark:text-[#A39F95]">
+                <p className="mt-1.5 text-xs leading-relaxed text-[#526079] dark:text-[#929AAF]">
                   Tokenized Card, UPI &amp; Wallet billing with full offline fallback runtime for chat and artwork.
                 </p>
               </div>
@@ -1185,20 +1185,20 @@ export function AuthView({
         </section>
       </main>
 
-      <footer className="border-t border-[#E6E3DA] bg-[#F3F1EA] py-6 dark:border-[#3A3832] dark:bg-[#21201D]">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 text-xs text-[#6E6B63] sm:flex-row sm:px-6 lg:px-8 dark:text-[#A39F95]">
+      <footer className="border-t border-[#D8E0EE] bg-[#EEF2F9] py-6 dark:border-[#252D40] dark:bg-[#111522]">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 text-xs text-[#526079] sm:flex-row sm:px-6 lg:px-8 dark:text-[#929AAF]">
           <span>Vesper Personal AI — Bilingual Reasoning, Image Studio &amp; Website Builder</span>
           <div className="flex items-center gap-4">
-            <a href="#top" className="hover:text-[#1A1918] dark:hover:text-[#F0EEE6]">
+            <a href="#top" className="hover:text-[#0F172A] dark:hover:text-[#F5F7FF]">
               Top
             </a>
-            <a href="#pricing" className="hover:text-[#1A1918] dark:hover:text-[#F0EEE6]">
+            <a href="#pricing" className="hover:text-[#0F172A] dark:hover:text-[#F5F7FF]">
               Plans
             </a>
             <a
               href="#auth-card"
               onClick={() => switchMode('admin')}
-              className="hover:text-[#1A1918] dark:hover:text-[#F0EEE6]"
+              className="hover:text-[#0F172A] dark:hover:text-[#F5F7FF]"
             >
               Admin Access
             </a>

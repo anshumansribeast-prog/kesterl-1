@@ -1,5 +1,5 @@
-import { Menu, Moon, Plus, Sun } from 'lucide-react';
-import type { WorkspaceView } from './Sidebar';
+import { Menu, Moon, PanelLeftOpen, Plus, Sun } from 'lucide-react';
+import { VesperMark, type WorkspaceView } from './Sidebar';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
@@ -13,19 +13,20 @@ interface TopBarProps {
   onOpenMobileMenu: () => void;
   onPrimaryAction: () => void;
   onOpenPlansModal?: () => void;
+  sidebarCollapsed?: boolean;
+  onExpandSidebar?: () => void;
 }
 
 export function TopBar({
   isAdmin,
   activeView,
   activeConversationTitle,
-  currentPlanName = 'Free',
-  currentPlanPriceUsd = 0,
   darkMode,
   onToggleDarkMode,
   onOpenMobileMenu,
   onPrimaryAction,
-  onOpenPlansModal,
+  sidebarCollapsed,
+  onExpandSidebar,
 }: TopBarProps) {
   const viewBreadcrumbs: Record<WorkspaceView, string> = {
     chat: activeConversationTitle || 'New Chat',
@@ -41,19 +42,36 @@ export function TopBar({
   const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'chat' : activeView;
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E6E3DA] bg-[#FAF9F5]/95 px-4 backdrop-blur-sm dark:border-[#3A3832] dark:bg-[#1A1917]/95 md:px-6">
-      <div className="flex min-w-0 items-center gap-3">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#D8E0EE] bg-[#F6F8FC]/88 px-4 backdrop-blur-md dark:border-[#252D40] dark:bg-[#090B12]/82 md:px-6">
+      <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"
           onClick={onOpenMobileMenu}
           aria-label="Open navigation menu"
-          className="rounded-lg p-2 text-[#6E6B63] hover:bg-[#EAE7DD] hover:text-[#1A1918] dark:text-[#A39F95] dark:hover:bg-[#292824] dark:hover:text-[#F0EEE6] md:hidden"
+          className="rounded-lg p-2 text-[#526079] transition-colors hover:bg-[#E2E8F4] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] md:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>
-        <div className="truncate font-display text-sm font-medium tracking-tight text-[#1A1918] dark:text-[#F0EEE6]">
-          {viewBreadcrumbs[effectiveView]}
+
+        {sidebarCollapsed && onExpandSidebar && (
+          <button
+            type="button"
+            onClick={onExpandSidebar}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="hidden rounded-lg p-2 text-[#526079] transition-colors hover:bg-[#E2E8F4] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] md:inline-flex"
+          >
+            <PanelLeftOpen className="h-4 w-4" />
+          </button>
+        )}
+
+        <div className="flex items-center gap-2 md:hidden">
+          <VesperMark className="h-6 w-6 shrink-0" />
         </div>
+
+        <h1 className="truncate font-display text-sm font-semibold tracking-tight text-[#0F172A] dark:text-[#F5F7FF]">
+          {viewBreadcrumbs[effectiveView]}
+        </h1>
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
@@ -63,7 +81,8 @@ export function TopBar({
           type="button"
           onClick={onToggleDarkMode}
           aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="rounded-lg border border-[#E6E3DA] bg-[#FFFFFF] p-2 text-[#6E6B63] transition-colors hover:bg-[#F3F1EA] hover:text-[#1A1918] dark:border-[#3A3832] dark:bg-[#292824] dark:text-[#A39F95] dark:hover:bg-[#3A3832] dark:hover:text-[#F0EEE6]"
+          title={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+          className="rounded-xl border border-[#D8E0EE] bg-white p-2 text-[#526079] transition-colors hover:border-[#8B5CF6]/40 hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:border-[#8B5CF6]/50 dark:hover:text-[#F5F7FF]"
         >
           {darkMode ? (
             <Sun className="h-4 w-4" />
@@ -75,7 +94,7 @@ export function TopBar({
         <button
           type="button"
           onClick={onPrimaryAction}
-          className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-[#D97757] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#C66242] whitespace-nowrap shrink-0"
+          className="vesper-gradient-btn hidden shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white transition-all whitespace-nowrap sm:inline-flex"
         >
           <Plus className="h-3.5 w-3.5" />
           <span>New chat</span>

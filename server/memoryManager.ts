@@ -1,4 +1,4 @@
-import type { MemoryCategory, MemoryNote } from '../src/types/assistant.ts';
+import type { Conversation, MemoryCategory, MemoryNote } from '../src/types/assistant.ts';
 
 export interface ExtractedFactCandidate {
   content: string;
@@ -143,10 +143,26 @@ export function extractLastingFactsFromMessage(
     }
   }
 
+  const hinglishLocMatch = text.match(
+    /\bmain\s+([A-Za-z][A-Za-z' -]{1,36}?)\s+(?:me|mein)\s+(?:rehta|rehti)\s+(?:hoon|hu|h)\b/i,
+  );
+  if (hinglishLocMatch?.[1]) {
+    const loc = cleanValue(hinglishLocMatch[1]);
+    if (loc) {
+      pushCandidate({
+        content: `User is based in ${loc}`,
+        category: 'identity',
+        replacesPrefix: 'user is based in ',
+      });
+    }
+  }
+
   // 3. Projects
   const projectPatterns = [
     /\bi(?:'m| am) (?:working on|building|developing|creating|making)\s+(?:a |an |the )?([^.!?\n]{3,90})/i,
     /\bmy project is\s+(?:called |named )?([^.!?\n]{2,90})/i,
+    /\bmain\s+([^,.!?\n]{2,75}?)\s+(?:pe|par)\s+kaam\s+kar\s+(?:raha|rahi)\s+(?:hoon|hu|h)\b/i,
+    /\bmera\s+project\s+([^,.!?\n]{2,75}?)\s+(?:hai|h)\b/i,
     /मैं\s+([^,।.!?\n]{2,75}?)\s+(?:पर काम कर रहा हूँ|पर काम कर रही हूँ|बना रहा हूँ|बना रही हूँ)/,
     /मेरा प्रोजेक्ट\s+([^,।.!?\n]{2,75}?)\s+है/,
   ];
@@ -154,7 +170,7 @@ export function extractLastingFactsFromMessage(
     const m = text.match(re);
     if (m && m[1]) {
       const proj = cleanValue(m[1]);
-      if (proj && !/^(it|that|this|यह|इस)$/i.test(proj)) {
+      if (proj && !/^(it|that|this|यह|इस|ek)$/i.test(proj)) {
         pushCandidate({
           content: `User is working on ${proj}`,
           category: 'project',
@@ -181,6 +197,16 @@ export function extractLastingFactsFromMessage(
   const hiPrefMatch = text.match(/मुझे\s+([^,।.!?\n]{2,70}?)\s+पसंद है/);
   if (hiPrefMatch && hiPrefMatch[1]) {
     const pref = cleanValue(hiPrefMatch[1]);
+    if (pref) {
+      pushCandidate({
+        content: `User prefers ${pref}`,
+        category: 'preference',
+      });
+    }
+  }
+  const hinglishPrefMatch = text.match(/\bmujhe\s+([^,.!?\n]{2,70}?)\s+pasand\s+(?:hai|h)\b/i);
+  if (hinglishPrefMatch?.[1]) {
+    const pref = cleanValue(hinglishPrefMatch[1]);
     if (pref) {
       pushCandidate({
         content: `User prefers ${pref}`,
@@ -221,11 +247,11 @@ export function extractLastingFactsFromMessage(
     }
   }
 
-  // 6. Explicit "remember that ..." / "याद रखो ..."
+  // 6. Explicit "remember that ..." / "yaad rakhna ..." / "याद रखो ..."
   const explicitMatch = text.match(
-    /(?:\b(?:please )?remember(?: that)?\s+([^.!?\n]{3,140})|(?:कृपया\s+)?याद रख(?:ना|ो)\s+(?:कि\s+)?([^।.!?\n]{3,140}))/i,
+    /(?:\b(?:please )?remember(?: that)?\s+([^.!?\n]{3,140})|\byaad\s+rakh(?:na|o)\s+(?:ki\s+)?([^.!?\n]{3,140})|(?:कृपया\s+)?याद रख(?:ना|ो)\s+(?:कि\s+)?([^।.!?\n]{3,140}))/i,
   );
-  const rawExplicit = explicitMatch?.[1] || explicitMatch?.[2];
+  const rawExplicit = explicitMatch?.[1] || explicitMatch?.[2] || explicitMatch?.[3];
   if (rawExplicit) {
     const note = cleanValue(rawExplicit);
     if (note && !/^my name is/i.test(note)) {
@@ -338,3 +364,123 @@ export function extractRememberedUserName(notes: MemoryNote[]): string | null {
   }
   return null;
 }
+
+export interface HistoricalTurnMatch {
+  conversationId: string;
+  conversationTitle: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+  score: number;
+}
+
+const HISTORY_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'what', 'when',
+  'where', 'which', 'how', 'why', 'who', 'can', 'could', 'would', 'should',
+  'will', 'about', 'into', 'your', 'our', 'their', 'they', 'them', 'then',
+  'just', 'like', 'also', 'please', 'tell', 'explain', 'does', 'did', 'are',
+  'was', 'were', 'been', 'being', 'has', 'had', 'not', 'but', 'yes', 'you',
+  'me', 'my', 'kya', 'hai', 'hain', 'kaise', 'kyu', 'kyon', 'batao', 'karo',
+]);
+
+function tokenizeForHistory(text: string): Set<string> {
+  const tokens = tokenize(text);
+  const filtered = new Set<string>();
+  for (const t of tokens) {
+    if (t.length >= 3 && !HISTORY_STOPWORDS.has(t)) {
+      filtered.add(t);
+    }
+  }
+  return filtered;
+}
+
+/**
+ * Retrieves strictly owner-isolated historical turns relevant to the current query,
+ * excluding messages already present in the active sliding context window.
+ * Returns [] when no turn meets the relevance threshold so context is never bloated.
+ */
+export function retrieveRelevantPastConversationTurns(input: {
+  ownerId: string;
+  conversations: Conversation[];
+  activeConversationId: string;
+  activeWindowMessageIds: ReadonlySet<string>;
+  query: string;
+  maxResults?: number;
+  minScore?: number;
+}): HistoricalTurnMatch[] {
+  if (!input.ownerId) return [];
+  const qTokens = tokenizeForHistory(input.query);
+  if (qTokens.size === 0) return [];
+
+  const maxResults = Math.max(1, Math.min(8, input.maxResults ?? 4));
+  const minScore = input.minScore ?? 0.34;
+  const nowMs = Date.now();
+  const matches: HistoricalTurnMatch[] = [];
+
+  for (const conv of input.conversations) {
+    // Hard tenant isolation boundary — never read another user's conversations
+    if (conv.ownerId !== input.ownerId) continue;
+
+    for (const msg of conv.messages) {
+      if (
+        conv.id === input.activeConversationId &&
+        input.activeWindowMessageIds.has(msg.id)
+      ) {
+        continue;
+      }
+      if (!msg.content || msg.content.trim().length < 12) continue;
+
+      const mTokens = tokenizeForHistory(msg.content);
+      if (mTokens.size === 0) continue;
+
+      let overlap = 0;
+      for (const qt of qTokens) {
+        if (mTokens.has(qt)) overlap += 1;
+      }
+      if (overlap === 0) continue;
+
+      const queryCoverage = overlap / qTokens.size;
+      // Require meaningful multi-term match when query is multi-word
+      if (qTokens.size >= 3 && overlap < 2) continue;
+
+      const ageDays = Math.max(
+        0,
+        (nowMs - (Date.parse(msg.createdAt) || nowMs)) / (24 * 60 * 60 * 1000),
+      );
+      const recencyBonus = Math.exp(-ageDays / 30) * 0.12;
+      const sameConvBonus = conv.id === input.activeConversationId ? 0.08 : 0;
+      const score = Number(
+        Math.min(1, queryCoverage * 0.85 + recencyBonus + sameConvBonus).toFixed(3),
+      );
+
+      if (score >= minScore) {
+        matches.push({
+          conversationId: conv.id,
+          conversationTitle: conv.title || 'Previous Conversation',
+          role: msg.role,
+          content: msg.content.trim().slice(0, 420),
+          createdAt: msg.createdAt,
+          score,
+        });
+      }
+    }
+  }
+
+  matches.sort(
+    (a, b) =>
+      b.score - a.score || (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0),
+  );
+  return matches.slice(0, maxResults);
+}
+
+export function formatPastConversationsBlock(matches: HistoricalTurnMatch[]): string {
+  if (matches.length === 0) return '';
+  const lines = matches.map((m) => {
+    const dateLabel = typeof m.createdAt === 'string' && m.createdAt.length >= 10
+      ? m.createdAt.slice(0, 10)
+      : 'past';
+    return `- [${dateLabel} · "${m.conversationTitle}" · ${m.role}] ${m.content.replace(/\s+/g, ' ')}`;
+  });
+  return `[RELEVANT PAST CONVERSATION RECALL — strictly user-owned history, use only if pertinent]\n${lines.join('\n')}`;
+}
+

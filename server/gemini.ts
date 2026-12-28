@@ -3,7 +3,6 @@ import {
   type GenerateContentResponse,
   GoogleGenAI,
   type Part,
-  ThinkingLevel,
   Type,
 } from '@google/genai';
 import type {
@@ -162,175 +161,6 @@ export function parseImageDataUrlPart(dataUrl?: string): Part | null {
   return { inlineData: { mimeType, data } };
 }
 
-async function streamWithModelFallback(
-  buildParams: (model: string) => GenerateContentParameters,
-  preferredModel: string = PRIMARY_MODEL,
-  timeoutMs: number = 14000,
-  onDelta?: (delta: string) => void,
-  externalSignal?: AbortSignal,
-): Promise<{
-  text: string;
-  sources: GroundingSource[];
-  modelUsed: string;
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
-}> {
-  if (!onDelta) {
-    const { response, modelUsed } = await generateWithModelFallback(
-      buildParams,
-      preferredModel,
-      timeoutMs,
-    );
-    const meta = (response as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } }).usageMetadata;
-    const promptTokens = Number(meta?.promptTokenCount ?? 0);
-    const completionTokens = Number(meta?.candidatesTokenCount ?? 0);
-    const totalTokens = Number(meta?.totalTokenCount ?? promptTokens + completionTokens);
-    return {
-      text: response.text || '',
-      sources: extractGroundingSourcesFromResponse(
-        response as Parameters<typeof extractGroundingSourcesFromResponse>[0],
-      ),
-      modelUsed,
-      ...(totalTokens > 0
-        ? { usage: { promptTokens, completionTokens, totalTokens } }
-        : {}),
-    };
-  }
-
-  const ai = getClient();
-  const schedule = buildRetrySchedule({
-    preferredModel,
-    secondaryModel: FAST_LITE_MODEL,
-    cooldownMap: modelCooldowns,
-  });
-
-  let lastError: unknown;
-  for (let i = 0; i < schedule.length; i += 1) {
-    const step = schedule[i];
-    if (externalSignal?.aborted) {
-      throw new Error('Request cancelled by user.');
-    }
-    if (step.delayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, step.delayMs));
-    }
-    const controller = new AbortController();
-    const onExternalAbort = () => controller.abort();
-    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
-
-    const attemptTimeoutMs =
-      i === 0 && schedule.length > 1 ? Math.min(timeoutMs, 6500) : timeoutMs;
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let emitted = false;
-    let fullText = '';
-    const sourceMap = new Map<string, GroundingSource>();
-
-    try {
-      const base = buildParams(step.model);
-      const safeConfig = buildModelConfigForTarget(
-        step.model,
-        (base.config ?? {}) as Record<string, unknown>,
-      );
-      const params: GenerateContentParameters = {
-        ...base,
-        config: {
-          ...(safeConfig ?? {}),
-          abortSignal: controller.signal,
-        },
-      };
-
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(new Error(`Model ${step.model} timed out after ${attemptTimeoutMs}ms`));
-        }, attemptTimeoutMs);
-      });
-
-      let promptTokens = 0;
-      let completionTokens = 0;
-      let totalTokens = 0;
-
-      const stream = await Promise.race([
-        ai.models.generateContentStream(params),
-        timeoutPromise,
-      ]);
-      for await (const chunk of stream) {
-        if (controller.signal.aborted) {
-          throw new Error(
-            externalSignal?.aborted
-              ? 'Request cancelled by user.'
-              : `Model ${step.model} timed out after ${attemptTimeoutMs}ms`,
-          );
-        }
-        const chunkText = typeof chunk.text === 'string' ? chunk.text : '';
-        if (chunkText) {
-          emitted = true;
-          fullText += chunkText;
-          onDelta(chunkText);
-        }
-        const meta = (chunk as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number } }).usageMetadata;
-        if (meta) {
-          if (typeof meta.promptTokenCount === 'number' && meta.promptTokenCount > promptTokens) {
-            promptTokens = meta.promptTokenCount;
-          }
-          if (typeof meta.candidatesTokenCount === 'number' && meta.candidatesTokenCount > completionTokens) {
-            completionTokens = meta.candidatesTokenCount;
-          }
-          if (typeof meta.totalTokenCount === 'number' && meta.totalTokenCount > totalTokens) {
-            totalTokens = meta.totalTokenCount;
-          }
-        }
-        for (const s of extractGroundingSourcesFromResponse(
-          chunk as Parameters<typeof extractGroundingSourcesFromResponse>[0],
-        )) {
-          if (!sourceMap.has(s.uri)) {
-            sourceMap.set(s.uri, s);
-          }
-        }
-      }
-
-      if (controller.signal.aborted && externalSignal?.aborted) {
-        throw new Error('Request cancelled by user.');
-      }
-
-      const resolvedTotal = Math.max(totalTokens, promptTokens + completionTokens);
-      return {
-        text: fullText,
-        sources: Array.from(sourceMap.values()).slice(0, 8),
-        modelUsed: step.model,
-        ...(resolvedTotal > 0
-          ? { usage: { promptTokens, completionTokens, totalTokens: resolvedTotal } }
-          : {}),
-      };
-    } catch (err) {
-      lastError = err;
-      if (externalSignal?.aborted) {
-        throw err;
-      }
-      // Only fall back to another model cleanly if nothing has been streamed to the client yet
-      if (!emitted && isTransientOrQuotaError(err)) {
-        if (isDailyQuotaError(err)) {
-          recordModelCooldown(modelCooldowns, step.model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
-        } else if (isQuotaError(err)) {
-          recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
-        } else if (i === schedule.length - 1 || schedule[i + 1]?.model !== step.model) {
-          recordModelCooldown(
-            modelCooldowns,
-            step.model,
-            Date.now(),
-            Math.max(DEFAULT_COOLDOWN_MS, 90_000),
-          );
-        }
-        continue;
-      }
-      throw err;
-    } finally {
-      if (timer) clearTimeout(timer);
-      externalSignal?.removeEventListener('abort', onExternalAbort);
-    }
-  }
-  throw lastError;
-}
-
 function extractGroundingSourcesFromResponse(response: {
   candidates?: Array<{
     groundingMetadata?: {
@@ -393,12 +223,207 @@ export async function embedText(text: string): Promise<number[] | undefined> {
   return undefined;
 }
 
+export interface ChatToolContext {
+  ownerId: string;
+  conversationId: string;
+  isAdmin: boolean;
+}
+
 export interface ChatGptStyleReplyResult {
   text: string;
   sources: GroundingSource[];
   modelUsed: string;
   groundedFromGoogle: boolean;
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  toolsExecuted?: string[];
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    thoughtTokens?: number;
+    totalTokens: number;
+  };
+}
+
+const CHAT_FUNCTION_TOOLS = [
+  {
+    type: 'function' as const,
+    name: 'file_doc_extractor',
+    description:
+      'List the current user’s uploaded workspace files or extract text from a specific user-owned file by fileId.',
+    parameters: {
+      type: 'object',
+      properties: {
+        fileId: {
+          type: 'string',
+          description: 'Optional ID of a specific uploaded file to read.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'project_analyzer',
+    description:
+      'Inspect the current user’s saved workspace projects, uploaded file count, and project memory count.',
+    parameters: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'memory_retrieve',
+    description:
+      'Retrieve persistent tenant-isolated memory notes stored for the current user.',
+    parameters: {
+      type: 'object',
+      properties: {
+        memoryType: {
+          type: 'string',
+          description: 'Optional category filter (e.g. identity, preference, project, goal).',
+        },
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'document_generator',
+    description:
+      'Save a structured document (such as an export, report, spec, or CMMS schedule) into the current user’s persistent knowledge store when the user explicitly asks to create or save one.',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Document title.' },
+        content: { type: 'string', description: 'Full structured document content.' },
+        category: { type: 'string', description: 'Optional category tag.' },
+      },
+      required: ['title', 'content'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'web_search',
+    description:
+      'Fetch authoritative live web and Wikipedia evidence with verifiable source URLs when current or specialized factual verification is needed.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search query to verify.' },
+      },
+      required: ['query'],
+    },
+  },
+];
+
+function extractCitationsFromInteractionSteps(
+  steps: Array<Record<string, unknown>> | undefined,
+): GroundingSource[] {
+  if (!Array.isArray(steps)) return [];
+  const seen = new Set<string>();
+  const out: GroundingSource[] = [];
+  for (const step of steps) {
+    if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+    for (const block of step.content as Array<Record<string, unknown>>) {
+      if (block?.type !== 'text' || !Array.isArray(block.annotations)) continue;
+      for (const ann of block.annotations as Array<Record<string, unknown>>) {
+        if (ann?.type === 'url_citation' && typeof ann.url === 'string') {
+          try {
+            const parsed = new URL(ann.url);
+            if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
+            const cleanUri = parsed.toString();
+            if (seen.has(cleanUri)) continue;
+            seen.add(cleanUri);
+            const rawTitle = typeof ann.title === 'string' ? ann.title.trim() : '';
+            out.push({
+              title: (rawTitle || parsed.hostname).slice(0, 140),
+              uri: cleanUri,
+            });
+          } catch {
+            // Skip malformed citation URL
+          }
+        }
+      }
+    }
+  }
+  return out.slice(0, 8);
+}
+
+function shouldOfferFunctionTools(userText: string): boolean {
+  return /\b(my files?|uploaded files?|list .*files?|read .*file|extract .*file|my projects?|analyze .*project|project summary|export|cmms|inventory|save (?:this|a|the) (?:doc|document|report|note)|create (?:a|the) document|my memories?|saved memor|what did i save|recall)\b/i.test(
+    userText,
+  );
+}
+
+function buildInteractionsHistoryInput(
+  recentHistory: Array<{ role: 'user' | 'model'; text: string }>,
+  userText: string,
+  attachments?: MultimodalAttachment[],
+): Array<Record<string, unknown>> {
+  const inputSteps: Array<Record<string, unknown>> = [];
+  for (const turn of recentHistory) {
+    if (turn.role === 'user') {
+      inputSteps.push({
+        type: 'user_input',
+        content: [{ type: 'text', text: turn.text }],
+      });
+    } else {
+      inputSteps.push({
+        type: 'model_output',
+        content: [{ type: 'text', text: turn.text }],
+      });
+    }
+  }
+  const currentContent: Array<Record<string, unknown>> = [];
+  for (const a of attachments ?? []) {
+    if (a.kind !== 'image') continue;
+    const part = parseImageDataUrlPart(a.dataUrl);
+    if (part && 'inlineData' in part && part.inlineData?.data && part.inlineData?.mimeType) {
+      currentContent.push({
+        type: 'image',
+        mime_type: part.inlineData.mimeType,
+        data: part.inlineData.data,
+      });
+    }
+  }
+  currentContent.push({ type: 'text', text: userText });
+  inputSteps.push({ type: 'user_input', content: currentContent });
+  return inputSteps;
+}
+
+function readInteractionUsage(rawUsage: unknown): ChatGptStyleReplyResult['usage'] | undefined {
+  if (!rawUsage || typeof rawUsage !== 'object') return undefined;
+  const u = rawUsage as {
+    total_input_tokens?: number;
+    total_output_tokens?: number;
+    total_thought_tokens?: number;
+    total_tokens?: number;
+  };
+  const promptTokens = Number(u.total_input_tokens ?? 0);
+  const completionTokens = Number(u.total_output_tokens ?? 0);
+  const thoughtTokens = Number(u.total_thought_tokens ?? 0);
+  const totalTokens = Math.max(
+    Number(u.total_tokens ?? 0),
+    promptTokens + completionTokens + thoughtTokens,
+  );
+  if (totalTokens <= 0) return undefined;
+  return {
+    promptTokens,
+    completionTokens,
+    ...(thoughtTokens > 0 ? { thoughtTokens } : {}),
+    totalTokens,
+  };
+}
+
+function resolveThinkingLevelForModel(
+  model: string,
+  requestedMode: ReasoningEffort,
+  isDeepCodingRequest: boolean,
+): 'minimal' | 'low' | 'medium' | 'high' | undefined {
+  if (model === FAST_LITE_MODEL) {
+    return undefined;
+  }
+  if (requestedMode === 'fast') return 'minimal';
+  if (requestedMode === 'deep') return 'high';
+  return isDeepCodingRequest ? 'medium' : 'low';
 }
 
 export async function generateChatGptStyleReply(input: {
@@ -412,6 +437,7 @@ export async function generateChatGptStyleReply(input: {
   voiceMode?: boolean;
   reasoningMode?: ReasoningEffort;
   maxContextTurns?: number;
+  toolContext?: ChatToolContext;
   onDelta?: (delta: string) => void;
   abortSignal?: AbortSignal;
 }): Promise<ChatGptStyleReplyResult> {
@@ -426,23 +452,8 @@ export async function generateChatGptStyleReply(input: {
     .slice(input.voiceMode ? -Math.min(8, maxSlice) : -maxSlice)
     .map((m) => ({
       role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
-      parts: [{ text: m.content.slice(0, input.voiceMode ? 4000 : 24000) }],
+      text: m.content.slice(0, input.voiceMode ? 4000 : 24000),
     }));
-
-  const imageParts: Part[] = (input.attachments ?? [])
-    .filter((a) => a.kind === 'image')
-    .map((a) => parseImageDataUrlPart(a.dataUrl))
-    .filter((part): part is Part => Boolean(part));
-
-  const userParts: Part[] = [...imageParts, { text: input.userText }];
-
-  const contents = [
-    ...recentHistory,
-    {
-      role: 'user' as const,
-      parts: userParts,
-    },
-  ];
 
   const isCodingQuery = detectCodingQueryIntent(input.userText);
   const requestedMode: ReasoningEffort = input.voiceMode
@@ -457,13 +468,6 @@ export async function generateChatGptStyleReply(input: {
       )) ||
       (isCodingQuery && input.userText.length > 220));
 
-  const targetThinkingLevel =
-    requestedMode === 'deep'
-      ? ThinkingLevel.HIGH
-      : requestedMode === 'balanced' || isDeepCodingRequest
-        ? ThinkingLevel.MEDIUM
-        : ThinkingLevel.MEDIUM;
-
   const preferredChatModel =
     requestedMode === 'fast' && !isCodingQuery
       ? FAST_LITE_MODEL
@@ -476,7 +480,7 @@ export async function generateChatGptStyleReply(input: {
 
   const deepDirective =
     requestedMode === 'deep' && !input.voiceMode
-      ? '\n\nDEEP THINK MODE: Think methodically from first principles, examine edge cases, trade-offs, and second-order effects, and produce a rigorous, cleanly structured answer.'
+      ? '\n\nDEEP THINK MODE: Think methodically from first principles, examine edge cases, trade-offs, and second-order effects, verify intermediate steps for contradictions, and produce a rigorous, cleanly structured answer.'
       : '';
 
   const baseSystemInstruction = [input.systemInstruction, codingDirective, deepDirective]
@@ -486,10 +490,14 @@ export async function generateChatGptStyleReply(input: {
   const enableSearch = input.enableGoogleSearch === true;
   const detectedUrls = extractUrlsFromText(input.userText);
   const shouldFetchExternalEvidence = enableSearch || input.needsWebEvidence === true;
-  const searchTimeoutMs = input.voiceMode ? 4500 : requestedMode === 'deep' ? 11000 : 8000;
-  const directTimeoutMs = input.voiceMode ? 4000 : requestedMode === 'deep' ? 11000 : 7500;
+  const offerFunctionTools =
+    !input.voiceMode &&
+    Boolean(input.toolContext?.ownerId) &&
+    shouldOfferFunctionTools(input.userText);
 
-  // Kick off live web evidence concurrently when needed (unless orchestrator already passed fresh evidence)
+  const searchTimeoutMs = input.voiceMode ? 4500 : requestedMode === 'deep' ? 12000 : 8500;
+  const directTimeoutMs = input.voiceMode ? 4000 : requestedMode === 'deep' ? 12000 : 8500;
+
   const evidencePromise: Promise<{ contextText: string; sources: GroundingSource[] }> =
     input.preFetchedEvidence && input.preFetchedEvidence.contextText
       ? Promise.resolve(input.preFetchedEvidence)
@@ -505,13 +513,266 @@ export async function generateChatGptStyleReply(input: {
           ])
         : Promise.resolve({ contextText: '', sources: [] });
 
+  const ai = getClient();
+  const interactionHistoryInput = buildInteractionsHistoryInput(
+    recentHistory,
+    input.userText,
+    input.attachments,
+  );
+
+  const executeSingleInteractionAttempt = async (params: {
+    model: string;
+    systemInstruction: string;
+    tools: Array<Record<string, unknown>>;
+    timeoutMs: number;
+    emitDelta?: (delta: string) => void;
+  }): Promise<{
+    text: string;
+    sources: GroundingSource[];
+    usage?: ChatGptStyleReplyResult['usage'];
+    toolsExecuted: string[];
+  }> => {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    input.abortSignal?.addEventListener('abort', onExternalAbort, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutError = new Error(`Model ${params.model} timed out after ${params.timeoutMs}ms`);
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(timeoutError);
+      }, params.timeoutMs);
+    });
+
+    try {
+      const thinkingLevel = resolveThinkingLevelForModel(
+        params.model,
+        requestedMode,
+        isDeepCodingRequest,
+      );
+      const requestBody: Record<string, unknown> = {
+        model: params.model,
+        input: interactionHistoryInput,
+        system_instruction: params.systemInstruction,
+        store: false,
+        ...(thinkingLevel ? { generation_config: { thinking_level: thinkingLevel } } : {}),
+        ...(params.tools.length > 0 ? { tools: params.tools } : {}),
+      };
+
+      const toolsExecuted: string[] = [];
+      let allSources: GroundingSource[] = [];
+      let totalUsage: ChatGptStyleReplyResult['usage'] | undefined;
+
+      const addUsage = (next?: ChatGptStyleReplyResult['usage']) => {
+        if (!next) return;
+        if (!totalUsage) {
+          totalUsage = { ...next };
+          return;
+        }
+        totalUsage = {
+          promptTokens: totalUsage.promptTokens + next.promptTokens,
+          completionTokens: totalUsage.completionTokens + next.completionTokens,
+          ...((totalUsage.thoughtTokens ?? 0) + (next.thoughtTokens ?? 0) > 0
+            ? { thoughtTokens: (totalUsage.thoughtTokens ?? 0) + (next.thoughtTokens ?? 0) }
+            : {}),
+          totalTokens: totalUsage.totalTokens + next.totalTokens,
+        };
+      };
+
+      // If streaming & no custom function tools are offered, stream incrementally right away
+      const hasCustomFunctions = params.tools.some((t) => t.type === 'function');
+      if (params.emitDelta && !hasCustomFunctions) {
+        const stream = await Promise.race([
+          ai.interactions.create({ ...requestBody, stream: true } as Parameters<
+            typeof ai.interactions.create
+          >[0]),
+          timeoutPromise,
+        ]);
+        let fullText = '';
+        let completedSteps: Array<Record<string, unknown>> | undefined;
+        for await (const event of stream as AsyncIterable<Record<string, unknown>>) {
+          if (controller.signal.aborted) {
+            throw input.abortSignal?.aborted
+              ? new Error('Request cancelled by user.')
+              : timeoutError;
+          }
+          if (event.event_type === 'step.delta') {
+            const delta = event.delta as { type?: string; text?: string } | undefined;
+            if (delta?.type === 'text' && delta.text) {
+              fullText += delta.text;
+              params.emitDelta(delta.text);
+            }
+          } else if (event.event_type === 'interaction.completed') {
+            const completed = event.interaction as
+              | { steps?: Array<Record<string, unknown>>; usage?: unknown }
+              | undefined;
+            completedSteps = completed?.steps;
+            addUsage(readInteractionUsage(completed?.usage));
+          }
+        }
+        allSources = extractCitationsFromInteractionSteps(completedSteps);
+        return { text: fullText, sources: allSources, usage: totalUsage, toolsExecuted };
+      }
+
+      // Function-calling or non-streaming turn (executes real server-side tools safely if requested)
+      const turn1 = (await Promise.race([
+        ai.interactions.create(requestBody as Parameters<typeof ai.interactions.create>[0]),
+        timeoutPromise,
+      ])) as {
+        output_text?: string;
+        steps?: Array<Record<string, unknown>>;
+        usage?: unknown;
+      };
+      addUsage(readInteractionUsage(turn1.usage));
+      allSources = extractCitationsFromInteractionSteps(turn1.steps);
+
+      const fnCalls = (turn1.steps ?? []).filter((s) => s?.type === 'function_call') as Array<{
+        id?: string;
+        name?: string;
+        arguments?: Record<string, unknown>;
+      }>;
+
+      if (fnCalls.length > 0 && input.toolContext) {
+        const { executeBackendTool } = await import('./toolExecutor.ts');
+        const toolResults = await Promise.all(
+          fnCalls.slice(0, 4).map(async (call) => {
+            const toolName = String(call.name || '');
+            toolsExecuted.push(toolName);
+            const execRes = await executeBackendTool({
+              ownerId: input.toolContext!.ownerId,
+              isAdmin: input.toolContext!.isAdmin,
+              conversationId: input.toolContext!.conversationId,
+              toolId: toolName,
+              args: call.arguments ?? {},
+            });
+            if (toolName === 'web_search' && execRes.ok && execRes.data && typeof execRes.data === 'object') {
+              const foundSources = (execRes.data as { sources?: GroundingSource[] }).sources ?? [];
+              allSources = [...allSources, ...foundSources].slice(0, 8);
+            }
+            return {
+              type: 'function_result' as const,
+              call_id: String(call.id || ''),
+              name: toolName,
+              result: JSON.stringify(execRes),
+            };
+          }),
+        );
+
+        const turn2 = (await Promise.race([
+          ai.interactions.create({
+            ...requestBody,
+            input: [...interactionHistoryInput, ...(turn1.steps ?? []), ...toolResults],
+          } as Parameters<typeof ai.interactions.create>[0]),
+          timeoutPromise,
+        ])) as {
+          output_text?: string;
+          steps?: Array<Record<string, unknown>>;
+          usage?: unknown;
+        };
+        addUsage(readInteractionUsage(turn2.usage));
+        const turn2Sources = extractCitationsFromInteractionSteps(turn2.steps);
+        if (turn2Sources.length > 0) {
+          allSources = [...allSources, ...turn2Sources].slice(0, 8);
+        }
+        const finalOut = (turn2.output_text || '').trim();
+        if (params.emitDelta && finalOut) {
+          params.emitDelta(finalOut);
+        }
+        return { text: finalOut, sources: allSources, usage: totalUsage, toolsExecuted };
+      }
+
+      const finalOut = (turn1.output_text || '').trim();
+      if (params.emitDelta && finalOut) {
+        params.emitDelta(finalOut);
+      }
+      return { text: finalOut, sources: allSources, usage: totalUsage, toolsExecuted };
+    } finally {
+      if (timer) clearTimeout(timer);
+      input.abortSignal?.removeEventListener('abort', onExternalAbort);
+    }
+  };
+
+  const runWithFallback = async (params: {
+    systemInstruction: string;
+    tools: Array<Record<string, unknown>>;
+    timeoutMs: number;
+  }) => {
+    const schedule = buildRetrySchedule({
+      preferredModel: preferredChatModel,
+      secondaryModel: FAST_LITE_MODEL,
+      cooldownMap: modelCooldowns,
+    });
+    let lastError: unknown;
+    for (let i = 0; i < schedule.length; i += 1) {
+      const step = schedule[i];
+      if (input.abortSignal?.aborted) {
+        throw new Error('Request cancelled by user.');
+      }
+      if (step.delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+      }
+      let emitted = false;
+      const attemptTimeoutMs =
+        i === 0 && schedule.length > 1 ? Math.min(params.timeoutMs, 6500) : params.timeoutMs;
+      try {
+        const res = await executeSingleInteractionAttempt({
+          model: step.model,
+          systemInstruction: params.systemInstruction,
+          tools: params.tools,
+          timeoutMs: attemptTimeoutMs,
+          emitDelta: input.onDelta
+            ? (delta) => {
+                emitted = true;
+                input.onDelta!(delta);
+              }
+            : undefined,
+        });
+        clearModelCooldown(modelCooldowns, step.model);
+        return { ...res, modelUsed: step.model, emitted };
+      } catch (err) {
+        lastError = err;
+        if (input.abortSignal?.aborted || emitted) {
+          throw err;
+        }
+        const isTimeout = err instanceof Error && /timed out|abort/i.test(err.message);
+        if (isDailyQuotaError(err)) {
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
+          continue;
+        }
+        if (isQuotaError(err)) {
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
+          continue;
+        }
+        if (isTimeout && step.model === PRIMARY_MODEL) {
+          // Promote healthy fallback for 10 min when primary model queue stalls
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
+          continue;
+        }
+        if (isTransientOrQuotaError(err)) {
+          if (i === schedule.length - 1 || schedule[i + 1]?.model !== step.model) {
+            recordModelCooldown(
+              modelCooldowns,
+              step.model,
+              Date.now(),
+              Math.max(DEFAULT_COOLDOWN_MS, 90_000),
+            );
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastError;
+  };
+
   if (
-    (enableSearch || detectedUrls.length > 0) &&
+    (enableSearch || detectedUrls.length > 0 || offerFunctionTools) &&
     Date.now() >= googleSearchToolBlockedUntil
   ) {
-    const activeTools: Array<{ googleSearch?: Record<string, never>; urlContext?: Record<string, never> }> = [];
-    if (enableSearch) activeTools.push({ googleSearch: {} });
-    if (detectedUrls.length > 0) activeTools.push({ urlContext: {} });
+    const activeTools: Array<Record<string, unknown>> = [];
+    if (enableSearch) activeTools.push({ type: 'google_search' });
+    if (detectedUrls.length > 0) activeTools.push({ type: 'url_context' });
+    if (offerFunctionTools) activeTools.push(...CHAT_FUNCTION_TOOLS);
 
     const preWarmEvidence = input.preFetchedEvidence?.contextText
       ? input.preFetchedEvidence
@@ -520,29 +781,13 @@ export async function generateChatGptStyleReply(input: {
       ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${preWarmEvidence.contextText}`
       : baseSystemInstruction;
 
-    let toolEmitted = false;
     try {
-      const streamed = await streamWithModelFallback(
-        (model) => ({
-          model,
-          contents,
-          config: {
-            systemInstruction: searchSystemInstruction,
-            tools: activeTools,
-            thinkingConfig: { thinkingLevel: targetThinkingLevel },
-          },
-        }),
-        preferredChatModel,
-        searchTimeoutMs,
-        input.onDelta
-          ? (delta) => {
-              toolEmitted = true;
-              input.onDelta!(delta);
-            }
-          : undefined,
-        input.abortSignal,
-      );
-      const rawText = streamed.text.trim();
+      const result = await runWithFallback({
+        systemInstruction: searchSystemInstruction,
+        tools: activeTools,
+        timeoutMs: searchTimeoutMs,
+      });
+      const rawText = result.text.trim();
       const concurrentEvidence = await Promise.race([
         evidencePromise,
         new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
@@ -550,23 +795,24 @@ export async function generateChatGptStyleReply(input: {
         ),
       ]);
       const combinedSources =
-        streamed.sources.length > 0
-          ? streamed.sources
+        result.sources.length > 0
+          ? result.sources
           : concurrentEvidence.sources.length > 0
             ? concurrentEvidence.sources
             : preWarmEvidence.sources;
 
-      if (rawText && (!enableSearch || combinedSources.length > 0 || toolEmitted)) {
+      if (rawText && (!enableSearch || combinedSources.length > 0 || result.emitted || result.toolsExecuted.length > 0)) {
         return {
           text: formatMarkdownCodeBlocks(rawText),
           sources: combinedSources,
-          modelUsed: streamed.modelUsed,
+          modelUsed: result.modelUsed,
           groundedFromGoogle: combinedSources.length > 0,
-          ...(streamed.usage ? { usage: streamed.usage } : {}),
+          ...(result.toolsExecuted.length > 0 ? { toolsExecuted: result.toolsExecuted } : {}),
+          ...(result.usage ? { usage: result.usage } : {}),
         };
       }
     } catch (err) {
-      if (input.abortSignal?.aborted || toolEmitted) {
+      if (input.abortSignal?.aborted) {
         throw err;
       }
       if (isQuotaError(err) || isDailyQuotaError(err)) {
@@ -577,40 +823,30 @@ export async function generateChatGptStyleReply(input: {
     }
   }
 
-  // Ensure live internet evidence is resolved and injected whenever live search is needed OR local RAG lacks coverage
   const evidence = await evidencePromise;
-
   const enrichedSystemInstruction = evidence.contextText
     ? `${baseSystemInstruction}\n\nLIVE WEB & AUTHORITATIVE REFERENCE EVIDENCE:\n${evidence.contextText}\n\nSynthesize verified facts from the evidence above and your own expertise into a razor-sharp, authoritative, comprehensive response matching the user's language.`
     : baseSystemInstruction;
 
-  const streamed = await streamWithModelFallback(
-    (model) => ({
-      model,
-      contents,
-      config: {
-        systemInstruction: enrichedSystemInstruction,
-        thinkingConfig: { thinkingLevel: targetThinkingLevel },
-      },
-    }),
-    preferredChatModel,
-    directTimeoutMs,
-    input.onDelta,
-    input.abortSignal,
-  );
+  const fallbackRes = await runWithFallback({
+    systemInstruction: enrichedSystemInstruction,
+    tools: offerFunctionTools ? [...CHAT_FUNCTION_TOOLS] : [],
+    timeoutMs: directTimeoutMs,
+  });
 
-  const rawText = streamed.text.trim();
+  const rawText = fallbackRes.text.trim();
   if (!rawText) {
     throw new Error('Model returned an empty response.');
   }
 
-  const finalSources = streamed.sources.length > 0 ? streamed.sources : evidence.sources;
+  const finalSources = fallbackRes.sources.length > 0 ? fallbackRes.sources : evidence.sources;
   return {
     text: formatMarkdownCodeBlocks(rawText),
     sources: finalSources,
-    modelUsed: streamed.modelUsed,
+    modelUsed: fallbackRes.modelUsed,
     groundedFromGoogle: finalSources.length > 0,
-    ...(streamed.usage ? { usage: streamed.usage } : {}),
+    ...(fallbackRes.toolsExecuted.length > 0 ? { toolsExecuted: fallbackRes.toolsExecuted } : {}),
+    ...(fallbackRes.usage ? { usage: fallbackRes.usage } : {}),
   };
 }
 

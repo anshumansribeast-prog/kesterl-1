@@ -31,7 +31,7 @@ const CATEGORIES: { value: MemoryCategory; label: string }[] = [
 
 const CATEGORY_STYLES: Record<MemoryCategory, string> = {
   identity:
-    'border-[#D97757]/30 bg-[#D97757]/10 text-[#D97757]',
+    'border-[#8B5CF6]/30 bg-[#8B5CF6]/10 text-[#8B5CF6]',
   project:
     'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-950/40 dark:text-sky-300',
   preference:
@@ -39,7 +39,7 @@ const CATEGORY_STYLES: Record<MemoryCategory, string> = {
   goal:
     'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-300',
   note:
-    'border-[#E6E3DA] bg-[#F3F1EA] text-[#1A1918] dark:border-[#3A3832] dark:bg-[#21201D] dark:text-[#F0EEE6]',
+    'border-[#D8E0EE] bg-[#EEF2F9] text-[#0F172A] dark:border-[#252D40] dark:bg-[#111522] dark:text-[#F5F7FF]',
 };
 
 export function MemoryNotesView({
@@ -125,10 +125,10 @@ export function MemoryNotesView({
 
   return (
     <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
-      <div className="mx-auto max-w-4xl space-y-6 animate-kestrel-in">
+      <div className="mx-auto max-w-4xl space-y-6 animate-vesper-in">
         <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#D97757]/12 text-[#D97757]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6]/12 text-[#8B5CF6]">
               <Brain className="h-4 w-4" />
             </div>
             <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
@@ -142,7 +142,7 @@ export function MemoryNotesView({
 
         <form
           onSubmit={handleAdd}
-          className="rounded-2xl border border-[#E6E3DA] bg-white p-4 dark:border-[#3A3832] dark:bg-[#292824]"
+          className="rounded-2xl border border-[#D8E0EE] bg-white p-4 dark:border-[#252D40] dark:bg-[#101525]"
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
@@ -160,13 +160,13 @@ export function MemoryNotesView({
               placeholder="e.g., User's name is Alex, or User prefers concise TypeScript answers"
               aria-label="New memory note content"
               maxLength={300}
-              className="flex-1 rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3.5 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-zinc-100"
+              className="flex-1 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3.5 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-zinc-100"
             />
             <select
               value={newCategory}
               onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
               aria-label="New memory note category"
-              className="rounded-xl border border-[#E6E3DA] bg-[#FAF9F5] px-3 py-2 text-sm text-zinc-900 dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-zinc-100"
+              className="rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] px-3 py-2 text-sm text-zinc-900 dark:border-[#252D40] dark:bg-[#090B12] dark:text-zinc-100"
             >
               {CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
@@ -177,7 +177,7 @@ export function MemoryNotesView({
             <button
               type="submit"
               disabled={isSaving || !newContent.trim()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D97757] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#C66242] disabled:opacity-40 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#8B5CF6] px-4 py-2 text-sm font-medium text-white transition-all hover:bg-[#7C3AED] disabled:opacity-40 whitespace-nowrap"
             >
               <Plus className="h-4 w-4" />
               <span>Save Memory</span>
@@ -250,7 +250,7 @@ export function MemoryNotesView({
               return (
                 <li
                   key={note.id}
-                  className="rounded-2xl border border-[#E6E3DA] bg-white p-4 transition-colors hover:border-[#D97757]/50 dark:border-[#3A3832] dark:bg-[#292824]"
+                  className="rounded-2xl border border-[#D8E0EE] bg-white p-4 transition-colors hover:border-[#8B5CF6]/50 dark:border-[#252D40] dark:bg-[#101525]"
                 >
                   {isEditing ? (
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -260,7 +260,7 @@ export function MemoryNotesView({
                         onChange={(e) => setEditContent(e.target.value)}
                         aria-label="Edit memory note content"
                         maxLength={300}
-                        className="flex-1 rounded-lg border border-[#E6E3DA] bg-[#FAF9F5] px-3 py-1.5 text-sm text-zinc-900 focus:border-[#D97757] focus:outline-none dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-zinc-100"
+                        className="flex-1 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-3 py-1.5 text-sm text-zinc-900 focus:border-[#8B5CF6] focus:outline-none dark:border-[#252D40] dark:bg-[#090B12] dark:text-zinc-100"
                       />
                       <select
                         value={editCategory}
@@ -268,7 +268,7 @@ export function MemoryNotesView({
                           setEditCategory(e.target.value as MemoryCategory)
                         }
                         aria-label="Edit memory note category"
-                        className="rounded-lg border border-[#E6E3DA] bg-[#FAF9F5] px-2.5 py-1.5 text-xs text-zinc-900 dark:border-[#3A3832] dark:bg-[#1A1917] dark:text-zinc-100"
+                        className="rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2.5 py-1.5 text-xs text-zinc-900 dark:border-[#252D40] dark:bg-[#090B12] dark:text-zinc-100"
                       >
                         {CATEGORIES.map((c) => (
                           <option key={c.value} value={c.value}>
@@ -282,7 +282,7 @@ export function MemoryNotesView({
                           disabled={isSaving}
                           onClick={() => handleSaveEdit(note.id)}
                           aria-label="Save edited memory note"
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#D97757] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#C66242]"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#8B5CF6] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#7C3AED]"
                         >
                           <Check className="h-3.5 w-3.5" />
                           <span>Save</span>

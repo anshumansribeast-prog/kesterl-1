@@ -525,12 +525,12 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
   const activeTheme = ANIMATION_THEMES[project.styleId] || ANIMATION_THEMES.cosmic;
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto bg-[#FAF9F5] dark:bg-[#1A1917]">
+    <div className="flex h-full flex-col overflow-y-auto bg-[#F6F8FC] dark:bg-[#090B12]">
       <div className="mx-auto w-full max-w-7xl space-y-5 p-4 sm:p-6">
         {/* Header + Instant Export Buttons */}
         <div className="flex flex-col gap-3 border-b border-zinc-200 pb-4 lg:flex-row lg:items-end lg:justify-between dark:border-zinc-800">
           <div className="space-y-1">
-            <p className="text-xs font-medium text-[#D97757]">
+            <p className="text-xs font-medium text-[#8B5CF6]">
               Multi-Style Motion Studio · HD MP4, GIF &amp; WebM
             </p>
             <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
@@ -546,7 +546,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               type="button"
               disabled={!!exportingFormat}
               onClick={() => void handleExport('mp4')}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#D97757] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#C66242] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#8B5CF6] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#7C3AED] disabled:opacity-50"
             >
               <Film className="h-3.5 w-3.5" />
               <span>
@@ -598,7 +598,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                 if (e.key === 'Enter' && !isGenerating) void handleGenerateStoryboard();
               }}
               placeholder="e.g. How solar panels convert sunlight into electricity"
-              className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#D97757] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              className="flex-1 rounded-lg border border-zinc-300 bg-zinc-50 px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
             />
             <button
               type="button"
@@ -624,7 +624,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               value={customDirection}
               onChange={(e) => setCustomDirection(e.target.value)}
               placeholder="e.g. Glowing planets orbiting a star with golden rings, or neural data particles flowing fast"
-              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-[#D97757] focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100"
             />
           </div>
 
@@ -638,7 +638,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                   setPrompt(ex);
                   void handleGenerateStoryboard(ex);
                 }}
-                className="text-left underline decoration-zinc-300 underline-offset-2 hover:text-[#D97757] dark:decoration-zinc-700"
+                className="text-left underline decoration-zinc-300 underline-offset-2 hover:text-[#8B5CF6] dark:decoration-zinc-700"
               >
                 {ex.slice(0, 26)}…
               </button>
@@ -694,7 +694,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                       if (currentTimeSec >= totalDurationSec - 0.05) setCurrentTimeSec(0);
                       setIsPlaying((p) => !p);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#D97757] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#C66242] disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#8B5CF6] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#7C3AED] disabled:opacity-50"
                   >
                     {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                     <span>{isPlaying ? 'Pause' : 'Play'}</span>
@@ -718,7 +718,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                     onClick={togglePreviewMusic}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                       musicPreviewActive
-                        ? 'border-[#D97757] bg-[#D97757]/12 text-[#C66242] dark:text-[#E59275]'
+                        ? 'border-[#8B5CF6] bg-[#8B5CF6]/12 text-[#7C3AED] dark:text-[#B9A2FF]'
                         : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'
                     }`}
                   >
@@ -735,7 +735,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                     }
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
                       project.showSubtitles !== false
-                        ? 'border-[#D97757]/60 bg-[#D97757]/10 text-[#C66242] dark:text-[#E59275]'
+                        ? 'border-[#8B5CF6]/60 bg-[#8B5CF6]/10 text-[#7C3AED] dark:text-[#B9A2FF]'
                         : 'border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800'
                     }`}
                   >
@@ -776,7 +776,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                   setIsPlaying(false);
                   setCurrentTimeSec(Number(e.target.value));
                 }}
-                className="w-full accent-[#D97757]"
+                className="w-full accent-[#8B5CF6]"
               />
 
               {/* Clickable Scene Timeline Strip */}
@@ -799,7 +799,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                       }}
                       className={`min-w-[115px] flex-1 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
                         isActiveAtTime
-                          ? 'border-[#D97757] bg-[#D97757]/12 text-zinc-900 dark:text-zinc-100'
+                          ? 'border-[#8B5CF6] bg-[#8B5CF6]/12 text-zinc-900 dark:text-zinc-100'
                           : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400'
                       }`}
                     >
@@ -902,7 +902,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                       onChange={(e) =>
                         setProject((prev) => ({ ...prev, musicVolume: Number(e.target.value) }))
                       }
-                      className="w-20 accent-[#D97757]"
+                      className="w-20 accent-[#8B5CF6]"
                     />
                   </div>
                 </div>
@@ -926,7 +926,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                         onClick={() => setProject((prev) => ({ ...prev, styleId: t.id }))}
                         className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
                           active
-                            ? 'border-[#D97757] bg-[#D97757]/12 font-semibold text-zinc-900 dark:text-zinc-100'
+                            ? 'border-[#8B5CF6] bg-[#8B5CF6]/12 font-semibold text-zinc-900 dark:text-zinc-100'
                             : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300'
                         }`}
                       >
@@ -979,10 +979,10 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3 dark:border-zinc-800">
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#D97757]">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8B5CF6]">
                       {project.topicDossier?.category || project.category || 'Topic Research Dossier'}
                     </span>
-                    <span className="rounded-sm bg-[#D97757]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#C66242] dark:text-[#E59275]">
+                    <span className="rounded-sm bg-[#8B5CF6]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#7C3AED] dark:text-[#B9A2FF]">
                       VERIFIED FACT BASE
                     </span>
                   </div>
@@ -998,7 +998,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                       onClick={handleDownloadDossierMd}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
                     >
-                      <FileText className="h-3.5 w-3.5 text-[#D97757]" />
+                      <FileText className="h-3.5 w-3.5 text-[#8B5CF6]" />
                       <span>Download Dossier (.md)</span>
                     </button>
                   )}
@@ -1015,7 +1015,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                   {project.topicDossier?.overview || project.summary}
                 </p>
                 {project.topicDossier?.historicalContext && (
-                  <p className="border-l-2 border-[#D97757] pl-2.5 text-zinc-600 dark:text-zinc-400">
+                  <p className="border-l-2 border-[#8B5CF6] pl-2.5 text-zinc-600 dark:text-zinc-400">
                     <strong>Historical Origins: </strong>
                     {project.topicDossier.historicalContext}
                   </p>
@@ -1034,7 +1034,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                         key={mi}
                         className="rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 dark:border-zinc-800 dark:bg-zinc-950"
                       >
-                        <div className="font-mono text-base font-bold text-[#D97757]">
+                        <div className="font-mono text-base font-bold text-[#8B5CF6]">
                           {metric.value}
                         </div>
                         <div className="truncate text-[11px] font-semibold text-zinc-900 dark:text-zinc-100">
@@ -1062,7 +1062,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                         className="flex flex-col justify-between rounded-lg border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/60"
                       >
                         <div className="space-y-1">
-                          <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#D97757]">
+                          <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#8B5CF6]">
                             <span>0{pi + 1}</span>
                             <span>·</span>
                             <span className="truncate">{prin.title}</span>
@@ -1071,7 +1071,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                             {prin.explanation}
                           </p>
                         </div>
-                        <div className="mt-2 rounded border border-[#D97757]/25 bg-[#D97757]/10 px-2 py-1 text-[10.5px] font-medium text-[#C66242] dark:text-[#E59275]">
+                        <div className="mt-2 rounded border border-[#8B5CF6]/25 bg-[#8B5CF6]/10 px-2 py-1 text-[10.5px] font-medium text-[#7C3AED] dark:text-[#B9A2FF]">
                           Takeaway: {prin.takeaway}
                         </div>
                       </div>
@@ -1101,7 +1101,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               {project.topicDossier?.recommendedReferences && project.topicDossier.recommendedReferences.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-2.5 text-[11px] text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
                   <span className="flex items-center gap-1 font-semibold text-zinc-700 dark:text-zinc-300">
-                    <BookOpen className="h-3 w-3 text-[#D97757]" />
+                    <BookOpen className="h-3 w-3 text-[#8B5CF6]" />
                     References:
                   </span>
                   {project.topicDossier.recommendedReferences.map((ref, ri) => (

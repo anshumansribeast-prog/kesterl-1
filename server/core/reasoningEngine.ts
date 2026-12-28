@@ -60,37 +60,45 @@ export function classifyReasoningTask(query: string): ReasoningTaskKind {
 
   if (
     /^\s*(?:calculate|compute|solve|what\s+is)?\s*[-+]?[\d(][\d\s+\-*/%^().,]*[\d)]\s*\??\s*$/i.test(q) ||
-    /\b(derive|equation|probability|integral|derivative|percentage|compound interest|sum of)\b/i.test(q)
+    /\b(derive|equation|probability|integral|derivative|percentage|percent|compound interest|sum of|calculate|calcuate|solve for|\d+%\s*(?:of|ka)|ka\s+\d+%|kitna\s+hoga|ganana)\b/i.test(q) ||
+    /(?:गणना|प्रतिशत|समीकरण|वर्गमूल|कितना\s+होगा)/.test(q)
   ) {
     return 'mathematical';
   }
   if (
-    /\b(compare|versus|vs\.?|difference between|pros and cons|trade-?offs?|which is better)\b/i.test(q)
+    /\b(compare|compar|versus|vs\.?|difference between|diffrence|pros and cons|trade-?offs?|which is better|fark|antar|tulna|behtar)\b/i.test(q) ||
+    /(?:अंतर|फर्क|तुलना|बेहतर)/.test(q)
   ) {
     return 'comparative';
   }
   if (
-    /\b(plan|roadmap|step[- ]by[- ]step|strategy|architecture|how should i build|milestone|schedule)\b/i.test(q)
+    /\b(plan|roadmap|step[- ]by[- ]step|strategy|architecture|how should i build|milestone|schedule|kaise\s+banaye)\b/i.test(q) ||
+    /(?:योजना|रोडमैप|रणनीति|आर्किटेक्चर)/.test(q)
   ) {
     return 'planning';
   }
   if (
-    /\b(if\s+.+\s+then|logical|deduce|syllogism|fallacy|contradict|prove|implies|necessary and sufficient)\b/i.test(q)
+    /\b(if\s+.+\s+then|logical|deduce|syllogism|fallacy|contradict|prove|implies|necessary and sufficient|paradox)\b/i.test(q) ||
+    /(?:तर्क|सिद्ध\s+करो|यदि\s+.+\s+तो)/.test(q)
   ) {
     return 'logical';
   }
   if (
-    /\b(code|debug|refactor|function|class|typescript|javascript|python|sql|api|bug|stack trace|test)\b/i.test(q)
+    /\b(code|debug|debg|refactor|function|class|typescript|javascript|python|pythn|java|c\+\+|cpp|next\.?js|node\.?js|react|sql|api|bug|error|stack trace|test|fix\s+karo)\b/i.test(q) ||
+    /(?:कोड|डिबग|एरर|बग|प्रोग्राम|फंक्शन)/.test(q) ||
+    /```/.test(q)
   ) {
     return 'coding';
   }
   if (
-    /\b(my |i told you|remember|earlier|previous|last message|we discussed|our project)\b/i.test(q)
+    /\b(my |i told you|remember|earlier|previous|last message|we discussed|our project|mera\s+naam|yaad\s+hai|yaad\s+rakhna)\b/i.test(q) ||
+    /(?:मेरा\s+नाम|याद\s+है|पिछली\s+बार)/.test(q)
   ) {
     return 'contextual';
   }
   if (
-    /\b(who|what|when|where|define|explain|history|latest|current|price|release|version)\b/i.test(q)
+    /\b(who|what|when|where|define|explain|history|latest|current|price|release|version|kya\s+hai|kaise|batao|samjhao)\b/i.test(q) ||
+    /(?:क्या\s+है|कैसे|क्यों|कब|कहाँ|बताओ|समझाओ)/.test(q)
   ) {
     return 'factual';
   }
@@ -165,8 +173,27 @@ export function extractComparisonDimensions(query: string): string[] {
 }
 
 export function tryVerifyArithmetic(query: string): { expression: string; value: number } | undefined {
-  const candidate = query
-    .replace(/^(?:what\s+is|calculate|compute|solve|evaluate)\s+/i, '')
+  const trimmed = query.trim().replace(/[?।!]+$/, '').trim();
+  // Support English/Hinglish/Hindi percentages: "18% of 2400" or "2400 ka 18%" or "2400 का 18%"
+  const pctOf = trimmed.match(/^(?:what\s+is|calculate|compute|find)?\s*(\d+(?:\.\d+)?)\s*%\s*(?:of|ka)\s*(\d+(?:,\d+)*(?:\.\d+)?)/i);
+  if (pctOf) {
+    const expr = `(${pctOf[1]} / 100) * ${pctOf[2].replace(/,/g, '')}`;
+    const res = safeEvaluateMathExpression(expr);
+    if (res.ok && typeof res.value === 'number' && Number.isFinite(res.value)) {
+      return { expression: `${pctOf[1]}% of ${pctOf[2]}`, value: res.value };
+    }
+  }
+  const hiPct = trimmed.match(/(\d+(?:,\d+)*(?:\.\d+)?)\s*(?:ka|का)\s*(\d+(?:\.\d+)?)\s*%/i);
+  if (hiPct) {
+    const expr = `(${hiPct[2]} / 100) * ${hiPct[1].replace(/,/g, '')}`;
+    const res = safeEvaluateMathExpression(expr);
+    if (res.ok && typeof res.value === 'number' && Number.isFinite(res.value)) {
+      return { expression: `${hiPct[2]}% of ${hiPct[1]}`, value: res.value };
+    }
+  }
+
+  const candidate = trimmed
+    .replace(/^(?:what\s+is|calculate|calcuate|compute|solve|evaluate)\s+/i, '')
     .replace(/[?=].*$/, '')
     .trim();
   if (!/^[-+]?[\d(][\d\s+\-*/%^().,]*[\d)]$/.test(candidate)) {

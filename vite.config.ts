@@ -22,12 +22,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Kestrel Personal AI',
-          short_name: 'Kestrel',
+          name: 'Vesper Personal AI',
+          short_name: 'Vesper',
           description:
             'Offline-capable personal AI workspace with persistent memory notes, live website builder, project website audits, and team admin controls.',
-          theme_color: '#09090b',
-          background_color: '#09090b',
+          theme_color: '#090B12',
+          background_color: '#090B12',
           display: 'standalone',
           start_url: '/',
           scope: '/',
