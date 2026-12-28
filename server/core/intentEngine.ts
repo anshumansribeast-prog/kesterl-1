@@ -42,6 +42,7 @@ export type WebsiteArchetypeId =
   | 'hospitality_restaurant'
   | 'ecommerce_store'
   | 'portfolio_creative'
+  | 'enterprise_software'
   | 'saas_product'
   | 'education_learning'
   | 'healthcare_clinic'
@@ -303,9 +304,21 @@ const ARCHETYPES: readonly ArchetypeTemplate[] = [
     brandSuffixes: ['Studio', 'Works', 'Archive'],
   },
   {
+    id: 'enterprise_software',
+    label: 'Enterprise & Operations Software',
+    pattern: /\b(cmms|computerized maintenance|preventive maintenance|maintenance management|maintenance software|work orders?|spare parts|erp|enterprise resource|crm|customer relationship|sales pipeline|hrms|human resource|payroll system|employee management|school management|student management|college management|hospital management|clinic management|patient management|pharmacy management|hotel management|fleet management|warehouse management|wms|inventory management|inventory system|inventory tracker|inventory software|stock management|pos system|point of sale|billing system|billing software|invoicing system|accounting software|helpdesk|help desk|ticketing system|ticket tracker|issue tracker|bug tracker|kanban|task manager|task management|project management|project tracker|management system|tracking system|operations software|enterprise software|business software)\b/i,
+    audience: 'Operations teams, managers, technicians, and staff managing daily workflows',
+    layoutConcept: 'Interactive management workspace with module navigation, KPI overview cards, live SVG status distribution chart, searchable/filterable CRUD tables, status cycling, CSV export, and browser persistence.',
+    heroAngle: (t) => `Launch directly into the ${t} operations overview with live module counts, key status KPIs, and instant record creation.`,
+    sections: ['Module Sidebar Navigation', 'KPI Overview Cards', 'SVG Status Distribution Chart', 'Search & Status Filter Toolbar', 'Interactive CRUD Data Table', 'Add Record Modal & CSV Export'],
+    features: ['Working add/delete records with localStorage persistence', 'Click-to-cycle status badges & stock +/- controls', 'Live search, filtering, theme toggle, and CSV export'],
+    visualMood: { theme: 'light', paletteHint: 'Crisp slate/white operational workspace with dark mode toggle and restrained teal/indigo accents', typographyVibe: 'Clean neo-grotesk UI font with tabular numbers for KPIs and IDs', imageryDirection: 'Inline SVG status charts, crisp status pills, and zero decorative clutter' },
+    brandSuffixes: ['Ops', 'Desk', 'Core'],
+  },
+  {
     id: 'saas_product',
     label: 'SaaS / Software Product',
-    pattern: /\b(saas|software|platform|dashboard|analytics|crm|developer tool|api|cloud|ai tool|productivity|app landing|startup)\b/i,
+    pattern: /\b(saas|software|platform|dashboard|analytics|developer tool|api|cloud|ai tool|productivity|app landing|startup)\b/i,
     audience: 'Product teams, engineers, and business buyers evaluating ROI',
     layoutConcept: 'Modular conversion layout pairing an interactive product preview in the hero with tabbed workflow demos, transparent pricing, and FAQ.',
     heroAngle: (t) => `Sharp outcome-driven headline for ${t} above an interactive product or code preview card.`,

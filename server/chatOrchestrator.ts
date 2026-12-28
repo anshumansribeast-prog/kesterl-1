@@ -14,6 +14,7 @@ import type {
   ProjectWebsiteProfile,
   ReasoningEffort,
   RouteDecision,
+  StructuredTaskPlan,
   VerificationStatus,
   VerifiedFact,
   WebsiteAuditReport,
@@ -99,12 +100,18 @@ import {
 } from './store.ts';
 import { loadSystemPrompt } from './systemPrompt.ts';
 import {
+  CODING_AGENT_SYSTEM_PROMPT,
+  applyWebsiteBuildExecutionOutcome,
   buildReasoningPlan,
   buildSafeEditWorkflow,
   classifyCodingTask,
   classifyVesperIntent,
   classifyWebsiteAndGenerateIdeas,
   compressMemoriesToBudget,
+  evaluateTaskPlanForTurn,
+  findLatestTaskPlanInHistory,
+  formatTaskPlanProgressReport,
+  formatTaskPlanSystemDirective,
   mapMemoryNotesToLayers,
   observability,
   type VesperIntentResult,
@@ -780,6 +787,74 @@ export async function executeKestrelChatTurn(input: {
     saveAllMemoryNotesForOwner(input.authUser.id, updatedOwnerMemories);
   }
 
+  // 3.5 Structured Task Planning & Execution System (adaptive, zero extra LLM calls)
+  const previousTaskPlan = findLatestTaskPlanInHistory(history);
+  const taskPlanEval = evaluateTaskPlanForTurn({
+    userText: trimmed,
+    previousPlan: previousTaskPlan,
+    hasExistingArtifact: history.some((m) => Boolean(m.artifact)),
+  });
+
+  if (taskPlanEval.mode === 'progress_query' && taskPlanEval.activePlan) {
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: formatTaskPlanProgressReport(taskPlanEval.activePlan),
+      route: 'conversational',
+      verificationStatus: 'conversational',
+      providerUsed: 'kestrel-native',
+      modelUsed: 'vesper-task-planner-v1',
+      retrievedFromInternet: false,
+      sources: [],
+      memoryNotesUsedCount: 0,
+      contextChunksUsed: [],
+      extractedMemories: extractedMemories.map((m) => m.content),
+      detectedLanguage,
+      taskPlan: taskPlanEval.activePlan,
+      vesperIntent: intentTraceBase,
+      steps: [
+        {
+          label: 'Structured Task Progress',
+          detail: `Reported ${taskPlanEval.activePlan.progress.completedPhases}/${taskPlanEval.activePlan.progress.totalPhases} completed phases (${taskPlanEval.activePlan.progress.percentComplete}%).`,
+          status: 'done',
+        },
+      ],
+    });
+  }
+
+  if (taskPlanEval.mode === 'skip_and_advance' && taskPlanEval.activePlan) {
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: `${taskPlanEval.skipOutcomeNote || 'Updated the execution plan.'}\n\n${formatTaskPlanProgressReport(taskPlanEval.activePlan)}`,
+      route: 'conversational',
+      verificationStatus: 'conversational',
+      providerUsed: 'kestrel-native',
+      modelUsed: 'vesper-task-planner-v1',
+      retrievedFromInternet: false,
+      sources: [],
+      memoryNotesUsedCount: 0,
+      contextChunksUsed: [],
+      extractedMemories: extractedMemories.map((m) => m.content),
+      detectedLanguage,
+      taskPlan: taskPlanEval.activePlan,
+      vesperIntent: intentTraceBase,
+      steps: [
+        {
+          label: 'Dependency-Aware Skip',
+          detail: `Advanced independent tasks while blocking dependent work (${taskPlanEval.activePlan.progress.blockedTasks} blocked).`,
+          status: 'done',
+        },
+      ],
+    });
+  }
+
   // 3.9 Route Animated Video requests to live auto-playing Motion Studio player artifact
   if (detectAnimatedVideoIntent(trimmed)) {
     let project = buildDeterministicStoryboard(trimmed, { sceneCount: 4 });
@@ -893,13 +968,29 @@ export async function executeKestrelChatTurn(input: {
           ? site.replyText
           : verifiedSite.replyText;
 
+      const executedTaskPlan = taskPlanEval.activePlan
+        ? applyWebsiteBuildExecutionOutcome(taskPlanEval.activePlan, {
+            passedValidation: verifiedSite.consistencyReport.passed,
+            errorText: verifiedSite.consistencyReport.passed
+              ? undefined
+              : verifiedSite.consistencyReport.brokenStructureIssues?.[0] ||
+                verifiedSite.consistencyReport.missingRequirements?.[0] ||
+                'Validation check reported issues.',
+            isSingleFilePreview: true,
+          })
+        : undefined;
+
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText: `${websiteIdeas.briefSummaryLine}\n\n${baseReply}`,
+        replyText: `${
+          verifiedSite.intent.domainId === 'enterprise_software'
+            ? `Classified as **${verifiedSite.intentClassification.categoryLabel}** for **${verifiedSite.title}** — interactive management app with live CRUD modules, KPIs, search/filters, CSV export, and browser storage.`
+            : websiteIdeas.briefSummaryLine
+        }\n\n${baseReply}`,
         route: 'website_builder',
         verificationStatus: 'website_artifact',
         providerUsed: 'gemini',
@@ -912,6 +1003,7 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: 0,
         contextChunksUsed: [],
         extractedMemories: extractedMemories.map((m) => m.content),
+        taskPlan: executedTaskPlan,
         vesperIntent: {
           ...websiteIntentTrace,
           websiteLayout: verifiedSite.intentClassification.layoutLabel,
@@ -945,10 +1037,24 @@ export async function executeKestrelChatTurn(input: {
           websiteClassificationConfidence: verifiedSite.intentClassification.confidence,
         },
       });
-    } catch {
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Model generation unavailable';
+      console.warn('[website_builder] falling back to domain-native engine:', reason);
       const pipelineResult = runUniversalWebsitePipeline({
         prompt: trimmed,
       });
+
+      const executedTaskPlan = taskPlanEval.activePlan
+        ? applyWebsiteBuildExecutionOutcome(taskPlanEval.activePlan, {
+            passedValidation: pipelineResult.consistencyReport.passed,
+            errorText: pipelineResult.consistencyReport.passed
+              ? undefined
+              : pipelineResult.consistencyReport.brokenStructureIssues?.[0] ||
+                pipelineResult.consistencyReport.missingRequirements?.[0] ||
+                'Validation check reported issues.',
+            isSingleFilePreview: true,
+          })
+        : undefined;
 
       return finalizeTurn({
         startedAt,
@@ -956,7 +1062,11 @@ export async function executeKestrelChatTurn(input: {
         conversationId: input.conversationId,
         userText: trimmed,
         history,
-        replyText: `${websiteIdeas.briefSummaryLine}\n\n${pipelineResult.replyText}`,
+        replyText: `${
+          pipelineResult.intent.domainId === 'enterprise_software'
+            ? `Classified as **${pipelineResult.intentClassification.categoryLabel}** for **${pipelineResult.title}** — interactive management app with live CRUD modules, KPIs, search/filters, CSV export, and browser storage.`
+            : websiteIdeas.briefSummaryLine
+        }\n\n${pipelineResult.replyText}`,
         route: 'website_builder',
         verificationStatus: 'website_artifact',
         providerUsed: 'kestrel-native',
@@ -966,6 +1076,7 @@ export async function executeKestrelChatTurn(input: {
         memoryNotesUsedCount: 0,
         contextChunksUsed: [],
         extractedMemories: extractedMemories.map((m) => m.content),
+        taskPlan: executedTaskPlan,
         vesperIntent: {
           ...websiteIntentTrace,
           websiteLayout: pipelineResult.intentClassification.layoutLabel,
@@ -984,7 +1095,7 @@ export async function executeKestrelChatTurn(input: {
           },
           {
             label: 'Domain-Native Build & Self-Correction',
-            detail: `Built "${pipelineResult.title}" (${pipelineResult.consistencyReport.semanticAlignmentScore}% domain alignment, zero template bleed).`,
+            detail: `Built "${pipelineResult.title}" (${pipelineResult.consistencyReport.semanticAlignmentScore}% domain alignment, zero script errors; fallback reason: ${reason.slice(0, 80)}).`,
             status: 'done',
           },
         ],
@@ -1059,7 +1170,7 @@ export async function executeKestrelChatTurn(input: {
   });
   const codingDirectiveBlock =
     vesperIntent.intent === 'coding'
-      ? `[VESPER CODING INTELLIGENCE — ${classifyCodingTask(trimmed).toUpperCase()}]\n${buildSafeEditWorkflow(
+      ? `[VESPER CODING INTELLIGENCE — ${classifyCodingTask(trimmed).toUpperCase()}]\n${CODING_AGENT_SYSTEM_PROMPT}\n\n[SAFE EDIT WORKFLOW]\n${buildSafeEditWorkflow(
           vesperIntent.topic,
         )
           .slice(0, 4)
@@ -1120,6 +1231,7 @@ export async function executeKestrelChatTurn(input: {
         : ''
     }`,
     reasoningPlan.directiveBlock,
+    taskPlanEval.activePlan ? formatTaskPlanSystemDirective(taskPlanEval.activePlan) : '',
     codingDirectiveBlock,
     detectedLanguage.code === 'hi'
       ? 'LANGUAGE DIRECTIVE: Reply naturally in clear Hindi (Devanagari).'
@@ -1345,6 +1457,7 @@ export async function executeKestrelChatTurn(input: {
       reasoningMode: effectiveReasoningMode,
       attachments: input.attachments,
       vesperIntent: intentTraceBase,
+      taskPlan: taskPlanEval.activePlan ?? undefined,
       tokenUsage: geminiReply.usage,
       steps: [
         {
@@ -1352,6 +1465,15 @@ export async function executeKestrelChatTurn(input: {
           detail: `${vesperIntent.summary} · ${reasoningPlan.taskKind} (${reasoningPlan.complexity})`,
           status: 'done',
         },
+        ...(taskPlanEval.activePlan
+          ? [
+              {
+                label: 'Structured Task Planning',
+                detail: `${taskPlanEval.activePlan.planAction}: ${taskPlanEval.activePlan.progress.totalPhases} phases, ${taskPlanEval.activePlan.progress.totalTasks} tasks (${taskPlanEval.activePlan.complexity}).`,
+                status: 'done' as const,
+              },
+            ]
+          : []),
         ...steps,
       ],
     });
@@ -1417,6 +1539,7 @@ export async function executeKestrelChatTurn(input: {
         detectedLanguage: nativeResult.detectedLanguage || detectedLanguage,
         attachments: input.attachments,
         artifact: nativeResult.artifact,
+        taskPlan: taskPlanEval.activePlan ?? undefined,
         vesperIntent: intentTraceBase,
         steps: [
           {
@@ -1485,6 +1608,7 @@ export async function executeKestrelChatTurn(input: {
       extractedMemories: extractedMemories.map((m) => m.content),
       detectedLanguage,
       attachments: input.attachments,
+      taskPlan: taskPlanEval.activePlan ?? undefined,
       vesperIntent: intentTraceBase,
       steps: [
         {
@@ -1528,6 +1652,7 @@ function finalizeTurn(params: {
   detectedLanguage?: DetectedLanguageResult;
   attachments?: MultimodalAttachment[];
   vesperIntent?: PipelineTrace['vesperIntent'];
+  taskPlan?: StructuredTaskPlan;
   tokenUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }): ExecutedChatTurn {
   const isAdmin = params.authUser.role === 'admin';
@@ -1585,6 +1710,7 @@ function finalizeTurn(params: {
     trace,
     artifact: params.artifact,
     ...(params.imageArtifact ? { imageArtifact: params.imageArtifact } : {}),
+    ...(params.taskPlan ? { taskPlan: params.taskPlan } : {}),
   };
 
   const conversation = upsertConversationMessage(

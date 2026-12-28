@@ -19,6 +19,7 @@ import { memoryLayersModule } from './memoryLayers.ts';
 import { listRegisteredModels, modelRegistryModule } from './modelRegistry.ts';
 import { observability, observabilityModule } from './observability.ts';
 import { reasoningEngineModule } from './reasoningEngine.ts';
+import { taskPlannerModule } from './taskPlanner.ts';
 
 let bootstrapped = false;
 
@@ -33,6 +34,7 @@ export function ensureVesperCoreBootstrapped(): void {
   vesperExtensionRegistry.register(codingIntelligenceModule);
   vesperExtensionRegistry.register(databaseAdapterModule);
   vesperExtensionRegistry.register(observabilityModule);
+  vesperExtensionRegistry.register(taskPlannerModule);
 }
 
 ensureVesperCoreBootstrapped();
@@ -71,3 +73,4 @@ export * from './modelRegistry.ts';
 export * from './codingIntelligence.ts';
 export * from './databaseAdapter.ts';
 export * from './observability.ts';
+export * from './taskPlanner.ts';

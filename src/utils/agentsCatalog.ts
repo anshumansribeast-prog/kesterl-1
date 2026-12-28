@@ -4,6 +4,7 @@ import type {
   ToolDefinition,
 } from '../types/assistant.ts';
 import { FAST_LITE_MODEL, PRIMARY_MODEL } from './modelRouter.ts';
+import { CODING_AGENT_SYSTEM_PROMPT } from './codingAgentPrompt.ts';
 
 const BUILT_IN_TS = '2026-01-01T00:00:00.000Z';
 
@@ -231,6 +232,7 @@ export const BUILT_IN_AGENTS: AgentDefinition[] = [
     requiredPermission: 'WRITE',
     defaultModelTier: 'coding',
     keywords: ['fullstack', 'full-stack', 'full stack', 'app', 'software', 'coding', 'code'],
+    systemPrompt: CODING_AGENT_SYSTEM_PROMPT,
     builtIn: true,
     createdAt: BUILT_IN_TS,
   },

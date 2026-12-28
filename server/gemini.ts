@@ -887,11 +887,11 @@ export async function generateWebsiteHtmlWithGemini(input: {
     .join('\n');
 
   const systemInstruction =
-    'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow every explicit user command exactly: brand name, colors, dark/light theme, niche items/products/menu/projects, requested sections (pricing, FAQ, gallery, booking, calculator, testimonials, cart, etc.), and tone. Never reuse generic SaaS boilerplate or unrelated industry templates. Every heading, paragraph, dataset table, SVG illustration, color scheme, navigation bar, and vanilla JS interactive widget must belong strictly to the user request. Ensure responsive CSS: keep the header brand and action buttons on a single line with white-space: nowrap and flex-shrink: 0, include @media mobile breakpoints (collapsing nav links on small screens), zero external CDN/image URLs (use crisp inline SVG illustrations where visuals help), and complete valid <!DOCTYPE html> with embedded <style> and working vanilla <script>. Return JSON with: title, replyText (1-2 concise sentences), and html.';
+    'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow EVERY explicit user command faithfully: exact brand/app name, requested software type (e.g. CMMS with Work Orders, Assets, Preventive Maintenance, Spare Parts Inventory & Technicians; CRM; HRMS; School/Hospital/Inventory Management; Kanban; e-commerce; restaurant; etc.), colors, dark/light theme, niche items/products/menu/projects, requested sections, and tone. Never substitute unrelated SaaS pricing pages or shopping carts for management software! Build real, complete, interactive single-file HTML5 software/websites with working CRUD forms, search/filter, status toggles, inline SVG charts/illustrations, realistic clearly-labeled sample data, and sandbox-safe localStorage persistence. Ensure responsive CSS (@media mobile breakpoints, header brand/buttons white-space: nowrap & flex-shrink: 0), zero external CDN/script/image URLs, XSS-safe DOM updates, and zero JavaScript syntax errors. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> document).';
 
   const ai = getClient();
   const candidates = Array.from(new Set([PRIMARY_MODEL, FAST_LITE_MODEL]));
-  const deadline = Date.now() + 14000;
+  const deadline = Date.now() + 52000;
   let lastError: unknown = new Error('No healthy website generation model available.');
   let raw = '';
   let modelUsed = '';
@@ -901,10 +901,10 @@ export async function generateWebsiteHtmlWithGemini(input: {
       continue;
     }
     const remainingMs = deadline - Date.now();
-    if (remainingMs < 2000) {
+    if (remainingMs < 4000) {
       break;
     }
-    const attemptTimeoutMs = Math.min(11000, remainingMs);
+    const attemptTimeoutMs = Math.min(40000, remainingMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
     try {
@@ -961,7 +961,18 @@ export async function generateWebsiteHtmlWithGemini(input: {
     throw lastError;
   }
 
-  const parsed = JSON.parse(raw) as {
+  const strippedRaw = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const jsonStart = strippedRaw.indexOf('{');
+  const jsonEnd = strippedRaw.lastIndexOf('}');
+  const jsonSlice =
+    jsonStart >= 0 && jsonEnd > jsonStart
+      ? strippedRaw.slice(jsonStart, jsonEnd + 1)
+      : strippedRaw;
+
+  const parsed = JSON.parse(jsonSlice) as {
     title?: string;
     replyText?: string;
     html?: string;
@@ -969,6 +980,18 @@ export async function generateWebsiteHtmlWithGemini(input: {
 
   if (!parsed.html || !parsed.html.includes('<')) {
     throw new Error('Website generator returned invalid HTML.');
+  }
+
+  // Validate inline <script> blocks compile cleanly with zero JS syntax errors
+  const scriptBlocks = [...parsed.html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  for (const m of scriptBlocks) {
+    const attrs = m[1] || '';
+    const code = (m[2] || '').trim();
+    if (!code || /type=["']application\/(?:ld\+)?json["']/i.test(attrs)) continue;
+    if (!/\b(import|export)\s+/m.test(code)) {
+      // eslint-disable-next-line no-new-func
+      new Function(code);
+    }
   }
 
   let candidateHtml = parsed.html;

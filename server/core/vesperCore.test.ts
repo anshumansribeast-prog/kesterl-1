@@ -252,6 +252,25 @@ describe('Vesper Core — Coding Intelligence', () => {
     const workflow = buildSafeEditWorkflow('harden sandbox', ['server/toolExecutor.ts']);
     assert.equal(workflow.length, 8);
   });
+
+  it('includes the full coding agent specification on core and built-in coding agent', async () => {
+    const { CODING_AGENT_SYSTEM_PROMPT } = await import('./codingIntelligence.ts');
+    const { BUILT_IN_AGENTS } = await import('../../src/utils/agentsCatalog.ts');
+    for (const tag of [
+      '<role>',
+      '<workflow>',
+      '<technology_choices>',
+      '<code_standards>',
+      '<design_standards>',
+      '<security>',
+      '<honesty>',
+      '<communication>',
+    ]) {
+      assert.ok(CODING_AGENT_SYSTEM_PROMPT.includes(tag), `Missing ${tag}`);
+    }
+    const codingAgent = BUILT_IN_AGENTS.find((a) => a.id === 'fullstack-developer');
+    assert.equal(codingAgent?.systemPrompt, CODING_AGENT_SYSTEM_PROMPT);
+  });
 });
 
 describe('Vesper Core — Observability, DB Adapter & Snapshot', () => {

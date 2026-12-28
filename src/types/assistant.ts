@@ -241,6 +241,7 @@ export interface AgentDefinition {
   requiredPermission: ToolPermissionLevel;
   defaultModelTier: 'fast' | 'balanced' | 'reasoning' | 'coding';
   keywords: string[];
+  systemPrompt?: string;
   builtIn: boolean;
   createdAt: string;
 }
@@ -633,6 +634,70 @@ export interface ExecutionFileArtifact {
   createdAt: string;
 }
 
+export type TaskPlanComplexity =
+  | 'simple'
+  | 'normal'
+  | 'moderate'
+  | 'large'
+  | 'specialized_exceeds_scope';
+
+export type TaskExecutionStatus =
+  | 'pending'
+  | 'in_progress'
+  | 'completed'
+  | 'blocked'
+  | 'failed'
+  | 'skipped';
+
+export interface StructuredPlanTask {
+  id: string;
+  label: string;
+  status: TaskExecutionStatus;
+  dependsOn: string[];
+  note?: string;
+  errorText?: string;
+  recoveryNote?: string;
+}
+
+export interface StructuredPlanPhase {
+  id: string;
+  index: number;
+  title: string;
+  objective: string;
+  status: TaskExecutionStatus;
+  dependsOnPhaseIds: string[];
+  tasks: StructuredPlanTask[];
+}
+
+export interface StructuredTaskPlan {
+  id: string;
+  projectTitle: string;
+  objective: string;
+  complexity: TaskPlanComplexity;
+  exceedsNormalScope?: boolean;
+  scopeNote?: string;
+  planAction: 'created' | 'updated' | 'progress_report' | 'advanced' | 'skipped_independent';
+  revision: number;
+  currentPhaseId: string | null;
+  phases: StructuredPlanPhase[];
+  progress: {
+    totalPhases: number;
+    completedPhases: number;
+    pendingPhases: number;
+    totalTasks: number;
+    completedTasks: number;
+    pendingTasks: number;
+    blockedTasks: number;
+    failedTasks: number;
+    skippedTasks: number;
+    percentComplete: number;
+  };
+  decisions: string[];
+  limitations: string[];
+  errors: string[];
+  updatedAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -651,6 +716,7 @@ export interface ChatMessage {
   artifact?: WebsiteArtifact;
   imageArtifact?: ImageArtifact;
   fileArtifacts?: ExecutionFileArtifact[];
+  taskPlan?: StructuredTaskPlan;
   pinned?: boolean;
   pinnedAt?: string;
 }

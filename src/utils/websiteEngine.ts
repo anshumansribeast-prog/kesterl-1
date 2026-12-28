@@ -8,6 +8,11 @@ import {
 } from './specializedWebsites.ts';
 import { buildDynamicCustomWebsite } from './dynamicWebsiteTemplates.ts';
 import {
+  ENTERPRISE_SOFTWARE_PATTERN,
+  buildEnterpriseSoftwareHtml,
+  detectEnterpriseAppKind,
+} from './enterpriseSoftwareBuilder.ts';
+import {
   classifyWebsiteRequestIntent,
   type WebsiteIntentCategoryId,
   type WebsiteIntentClassification,
@@ -693,9 +698,8 @@ const DOMAIN_DEFINITIONS: Record<Exclude<WebsiteDomainId, 'custom_domain' | 'mat
   },
   enterprise_software: {
     id: 'enterprise_software',
-    label: 'Knowledge & Productivity Workspace',
-    keywords:
-      /\b(knowledge base|wiki|documentation portal|research hub|notes app|study hub|workspace app)\b/i,
+    label: 'Enterprise & Operations Software',
+    keywords: ENTERPRISE_SOFTWARE_PATTERN,
     defaultPurpose: 'enterprise_software_app',
     defaultAudience: 'Operations teams, plant managers, technicians, and business administrators',
     defaultTheme: 'light',
@@ -757,7 +761,14 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
   const withoutDirective = prompt.replace(/\[Preferred layout:[^\]]*\]/gi, ' ').trim();
   const namedMatch = withoutDirective.match(/(?:called|named)\s+["']?([^"'\n.,!?]{2,64})["']?/i);
   if (namedMatch?.[1]) {
-    return namedMatch[1].replace(/[.,!?;:]+$/g, '').trim().slice(0, 64);
+    const cleanedName = namedMatch[1]
+      .replace(/\s+(?:with|featuring|including|that|having|which|for|and\s+also|where)\b[\s\S]*$/i, '')
+      .replace(/[.,!?;:]+$/g, '')
+      .trim()
+      .slice(0, 64);
+    if (cleanedName.length >= 2) {
+      return cleanedName;
+    }
   }
   const strippedDirectives = withoutDirective
     .replace(
@@ -767,6 +778,10 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
     .replace(
       /\b(?:with|featuring|including|plus)\s+(?:a\s+|an\s+)?(?:pricing|prices|plans|packages|faq|faqs|testimonials?|reviews?|gallery|booking|reservations?|schedule|contact|form|cart|checkout|quiz|newsletter|blog|dark mode|light mode|and|,|\s)+$/gi,
       ' ',
+    )
+    .replace(
+      /(\b(?:management system|system|software|platform|portal|website|web app|app|dashboard|tracker))\s+(?:with|featuring|including|covering|for managing)\b[\s\S]*$/i,
+      '$1',
     );
 
   const clean = strippedDirectives
@@ -787,7 +802,12 @@ export function extractDynamicSiteTitle(prompt: string, domainLabel: string): st
       shortened = shortened ? `${shortened} ${w}` : w;
     }
     const base = shortened || clean.slice(0, 48);
-    const titleCased = base.replace(/\b\w/g, (c) => c.toUpperCase());
+    const titleCased = base
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .replace(
+        /\b(Cmms|Crm|Hrms|Erp|Wms|Pos|Lms|Hms|Emr|Ehr|Sql|Api|Ai|Ui|Ux|Kpi|Csv|Saas|Faq)\b/g,
+        (m) => (m.toLowerCase() === 'saas' ? 'SaaS' : m.toUpperCase()),
+      );
     if (titleCased.split(/\s+/).length >= 2) {
       return titleCased;
     }
@@ -915,12 +935,24 @@ export function analyzeWebsiteIntentAndDomain(
     (/\b(blog|blogs|blogger|magazine|journal|newsletter|publication|digital publication|editorial|substack|digest)\b/i.test(q) &&
       !/\b(portfolio|online store|e-?commerce|shopping cart|saas landing page)\b/i.test(q));
 
+  const isExplicitStorefront =
+    /\b(e-?commerce|online store|online shop|storefront|shopping cart|add to bag|shopping bag|checkout|boutique|marketplace|selling\s+\w+)\b/i.test(q);
+  const isExplicitSaasLanding =
+    /\b(saas landing|landing page|pricing tiers|waitlist|early access|developer tool|devtools|api platform|request demo|book a demo)\b/i.test(q);
+  const isEnterpriseSoftwareRequest =
+    ENTERPRISE_SOFTWARE_PATTERN.test(q) &&
+    !isExplicitStorefront &&
+    !isExplicitSaasLanding &&
+    !/\b(portfolio|resume website|cv website|game|arcade)\b/i.test(q);
+
   let primaryDomainId: WebsiteDomainId = 'custom_domain';
   const secondaryDomainIds: WebsiteDomainId[] = [];
   if (classifierResult.overridden) {
     primaryDomainId = mapCategoryToDomainId(classifierResult.categoryId);
   } else if (isMathGame) {
     primaryDomainId = 'math_game';
+  } else if (isEnterpriseSoftwareRequest) {
+    primaryDomainId = 'enterprise_software';
   } else if (classifierResult.categoryId === 'blog' || isBlogRequest) {
     primaryDomainId = 'custom_domain';
   } else if (
@@ -2014,6 +2046,13 @@ function renderDomainWebsiteHtml(
   }
   if (intent.domainId === 'fitness') {
     return buildFitnessWebsite(title, navHtml, v, plan, intent);
+  }
+  if (intent.domainId === 'enterprise_software') {
+    return buildEnterpriseSoftwareHtml({
+      prompt: intent.rawPrompt,
+      title: intent.siteTitle,
+      themeMode: intent.visualThemeMode,
+    });
   }
   if (intent.domainId === 'interactive_game' || intent.domainId === 'math_game') {
     return buildPlayableGameWebsite(title, navHtml, v, plan, intent);
@@ -3699,11 +3738,28 @@ export function runUniversalWebsitePipeline(input: {
   externalCandidateTitle?: string;
   preferredLayoutCategory?: WebsiteIntentCategoryId;
 }): WebsitePipelineResult {
-  const intentClassification = classifyWebsiteRequestIntent(
+  const rawIntentClassification = classifyWebsiteRequestIntent(
     input.prompt,
     input.preferredLayoutCategory,
   );
-  const intent = analyzeWebsiteIntentAndDomain(input.prompt, intentClassification);
+  const intent = analyzeWebsiteIntentAndDomain(input.prompt, rawIntentClassification);
+  const intentClassification: WebsiteIntentClassification =
+    intent.domainId === 'enterprise_software'
+      ? {
+          ...rawIntentClassification,
+          categoryLabel: 'Enterprise & Operations Software',
+          layoutLabel: 'Interactive Management App (CRUD, KPIs & Workflows)',
+          recommendedComponents: [
+            'Module Sidebar Navigation',
+            'KPI Overview & SVG Status Chart',
+            'Live Search & Status Filters',
+            'Add/Delete Record Modal',
+            'CSV Export & Local Persistence',
+          ],
+          reason:
+            'Detected enterprise/operations software request → selected interactive CRUD management app.',
+        }
+      : rawIntentClassification;
   const initialTraceability = buildRequirementTraceabilitySpec(intent);
   const architecture = retrieveDomainKnowledgeAndArchitecture(intent);
 
@@ -3767,6 +3823,23 @@ function buildWebsiteSummaryReply(
     return is3d
       ? `I built a playable browser **3D Web Game** for **${intent.siteTitle}** (${intent.domainLabel}) using a real-time perspective 3D engine (zero external downloads)—complete with a **3D Neon Highway Racer**, **3D First-Person Raycast Maze Escape** with live minimap, plus 2D arcade classics, procedural audio, and keyboard/touch controls. Note: browser games built in a single HTML file are lightweight indie/arcade 3D (not AAA open-world engines like GTA V), so it launches instantly in the preview pane!`
       : `I built a fully playable interactive HTML5 game for **${intent.siteTitle}** (${intent.domainLabel}) with a 60 FPS canvas loop (including both 2D arcade games and playable 3D modes), procedural audio synthesis, score tracking, and keyboard/touch controls—validated for ${report.semanticAlignmentScore}% domain consistency—and opened it in the live preview pane. Have fun playing!`;
+  }
+  if (intent.domainId === 'enterprise_software') {
+    const appKind = detectEnterpriseAppKind(intent.rawPrompt);
+    const labelMap: Record<string, string> = {
+      cmms: 'CMMS maintenance platform (Work Orders, Assets, PM Schedules, Spare Parts Inventory & Technicians)',
+      crm: 'CRM sales pipeline app (Deals, Accounts, Stages & Forecast)',
+      hrms: 'HRMS console (Employees, Attendance, Roles & Status Tracking)',
+      school: 'School Management System (Students, Faculty, Attendance & Fee Status)',
+      hospital: 'Hospital Management System (Patients, Appointments, Departments & Physicians)',
+      inventory: 'Inventory / WMS console (SKUs, Bin Locations, Low-Stock Alerts & Stock +/- Controls)',
+      helpdesk: 'Helpdesk ticketing app',
+      kanban: 'Kanban & task manager board',
+      billing: 'Billing & invoicing console',
+      erp: 'ERP operations console',
+      custom_software: 'interactive operations software app',
+    };
+    return `I built a working **${intent.siteTitle}** ${labelMap[appKind] ?? 'management web app'} with full add/delete records, click-to-cycle status workflows, live search & filters, SVG status chart, CSV export, dark/light theme toggle, and browser \`localStorage\` persistence (loaded with clearly labeled **sample data**)—validated with zero script errors—and opened it in the preview pane. Tell me any custom fields, modules, or styling updates you want!`;
   }
   const features = intent.requestedFeatures
     .slice(0, 3)

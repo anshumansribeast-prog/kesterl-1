@@ -29,6 +29,7 @@ import {
   kestrelFetch,
   safeParseJsonResponse,
 } from './utils/kestrelApi';
+import { consumeSseChatStream } from './utils/sseStream';
 import {
   applyVesperAccentsToDocument,
   loadVesperAccents,
@@ -1051,6 +1052,14 @@ export default function App() {
     setLastFailedSend(null);
     setChatError(null);
     setChatErrorCode(null);
+    let flushRafId: number | null = null;
+    const cancelScheduledDeltaFlush = () => {
+      if (flushRafId !== null) {
+        window.cancelAnimationFrame(flushRafId);
+        flushRafId = null;
+      }
+    };
+
     try {
       const resolvedRoute =
         forceRoute === 'image'
@@ -1086,13 +1095,14 @@ export default function App() {
         throw new Error(errData.error || 'Request failed');
       }
 
-      let finalPayload: {
+      type StreamPayload = {
         conversation?: AssistantStateSnapshot['conversations'][0];
         userMessage?: ChatMessage;
         assistantMessage?: ChatMessage;
         updatedProjectProfiles?: ProjectWebsiteProfile[];
         snapshot?: AssistantStateSnapshot;
-      } | null = null;
+      };
+      let finalPayload: StreamPayload | null = null;
 
       const contentType = res.headers.get('content-type') || '';
       if (
@@ -1101,54 +1111,53 @@ export default function App() {
         typeof res.body.getReader === 'function'
       ) {
         const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let accumulated = '';
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const events = buffer.split('\n\n');
-          buffer = events.pop() || '';
-          for (const rawEvent of events) {
-            const line = rawEvent
-              .split('\n')
-              .find((l) => l.startsWith('data: '));
-            if (!line) continue;
-            let parsed: {
-              type?: string;
-              text?: string;
-              error?: string;
-              code?: string;
-              payload?: typeof finalPayload;
-            } | null = null;
-            try {
-              parsed = JSON.parse(line.slice(6));
-            } catch {
-              continue;
-            }
-            if (!parsed) continue;
-            if (parsed.type === 'delta' && typeof parsed.text === 'string') {
-              accumulated += parsed.text;
-              setStreamingReplyText(accumulated);
-            } else if (parsed.type === 'done' && parsed.payload) {
-              finalPayload = parsed.payload;
-            } else if (parsed.type === 'error') {
-              if (parsed.code) setChatErrorCode(parsed.code);
-              throw new Error(parsed.error || 'Chat generation failed.');
-            }
+        let latestAccumulated = '';
+        const scheduleDeltaRender = (accumulated: string) => {
+          latestAccumulated = accumulated;
+          if (flushRafId !== null || chatAbortRef.current !== abortController) {
+            return;
           }
-        }
+          flushRafId = window.requestAnimationFrame(() => {
+            flushRafId = null;
+            if (chatAbortRef.current === abortController) {
+              setStreamingReplyText(latestAccumulated);
+            }
+          });
+        };
+
+        const streamResult = await consumeSseChatStream<StreamPayload>(reader, {
+          signal: abortController.signal,
+          onDelta: (_delta, accumulated) => {
+            scheduleDeltaRender(accumulated);
+          },
+          onErrorCode: (code) => {
+            if (chatAbortRef.current === abortController) {
+              setChatErrorCode(code);
+            }
+          },
+        });
+        cancelScheduledDeltaFlush();
+        finalPayload = streamResult.finalPayload;
       } else {
-        finalPayload = await safeParseJsonResponse(res);
+        finalPayload = await safeParseJsonResponse<StreamPayload>(res);
       }
 
       if (!finalPayload?.snapshot) {
         throw new Error('Incomplete response received from Vesper.');
       }
 
-      setSnapshot(finalPayload.snapshot);
+      cancelScheduledDeltaFlush();
+      const isCurrentRequest = chatAbortRef.current === abortController;
+      if (isCurrentRequest) {
+        // Apply final snapshot and clear streaming state together in one render batch to avoid handoff flicker
+        chatAbortRef.current = null;
+        setSnapshot(finalPayload.snapshot);
+        setIsSending(false);
+        setPendingUserText(null);
+        setStreamingReplyText(null);
+      } else {
+        setSnapshot(finalPayload.snapshot);
+      }
 
       if (isFirebaseUser && snapshot?.user) {
         if (
@@ -1176,10 +1185,11 @@ export default function App() {
         }
       }
     } catch (err) {
+      cancelScheduledDeltaFlush();
       const wasAborted =
         abortController.signal.aborted ||
         (err instanceof Error && err.name === 'AbortError');
-      if (!wasAborted) {
+      if (!wasAborted && chatAbortRef.current === abortController) {
         setLastFailedSend({
           text,
           forceRoute,
@@ -1192,12 +1202,13 @@ export default function App() {
         );
       }
     } finally {
+      cancelScheduledDeltaFlush();
       if (chatAbortRef.current === abortController) {
         chatAbortRef.current = null;
+        setIsSending(false);
+        setPendingUserText(null);
+        setStreamingReplyText(null);
       }
-      setIsSending(false);
-      setPendingUserText(null);
-      setStreamingReplyText(null);
     }
   };
 

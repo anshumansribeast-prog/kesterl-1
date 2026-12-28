@@ -70,6 +70,7 @@ import {
   SUPPORTED_LANGUAGES,
 } from '../utils/multilingualEngine.ts';
 import { detectImageGenerationIntent } from '../utils/knowledgeEngine.ts';
+import { splitTextPreservingSurrogates } from '../utils/sseStream.ts';
 import {
   getSubscriptionPlanById as getPlanDefinition,
   isValidSubscriptionTier,
@@ -2102,10 +2103,10 @@ export async function handleOfflineApiRequest(
       const encoder = new TextEncoder();
       const text = finalReplyText;
       const chunkSize = Math.max(8, Math.ceil(text.length / 6));
+      const chunks = splitTextPreservingSurrogates(text, chunkSize);
       const stream = new ReadableStream({
         start(controller) {
-          for (let i = 0; i < text.length; i += chunkSize) {
-            const chunk = text.slice(i, i + chunkSize);
+          for (const chunk of chunks) {
             controller.enqueue(
               encoder.encode(
                 `data: ${JSON.stringify({ type: 'delta', text: chunk })}\n\n`,

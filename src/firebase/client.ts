@@ -12,7 +12,7 @@ import {
   doc,
   enableNetwork,
   getDocFromServer,
-  getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -30,7 +30,15 @@ let googleProvider: GoogleAuthProvider | null = null;
 
 if (isConfigured) {
   app = initializeApp(firebaseConfig);
-  db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  // Auto-detect long polling so Firestore stays reachable inside sandboxed iframes, proxies, and strict networks
+  db = initializeFirestore(
+    app,
+    {
+      experimentalAutoDetectLongPolling: true,
+      ignoreUndefinedProperties: true,
+    },
+    firebaseConfig.firestoreDatabaseId,
+  );
   auth = getAuth(app);
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -51,15 +59,42 @@ if (isConfigured) {
 
 export { auth, db, isConfigured as isFirebaseConfigured };
 
+let connectionCheckPromise: Promise<void> | null = null;
+
 export async function testFirestoreConnection(): Promise<void> {
   if (!db) return;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (connectionCheckPromise) return connectionCheckPromise;
+
+  const activeDb = db;
+  connectionCheckPromise = (async () => {
+    try {
+      await getDocFromServer(doc(activeDb, 'test', 'connection'));
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      const message = error instanceof Error ? error.message : String(error);
+
+      // Ignore transient network/proxy/offline blips; Firestore will reconnect automatically when reachable
+      if (
+        code === 'unavailable' ||
+        code === 'deadline-exceeded' ||
+        message.includes('the client is offline') ||
+        message.includes('Could not reach Cloud Firestore backend')
+      ) {
+        connectionCheckPromise = null;
+        return;
+      }
+
+      if (code === 'failed-precondition' || code === 'invalid-argument') {
+        console.error('Please check your Firebase configuration.', message);
+      }
     }
-  }
+  })();
+
+  return connectionCheckPromise;
 }
 
 export async function signInWithGooglePopup(): Promise<UserCredential> {

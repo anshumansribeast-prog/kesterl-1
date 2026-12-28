@@ -2,6 +2,7 @@ import { isValidElement, type ReactNode, useEffect, useMemo, useRef, useState } 
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  ArrowDown,
   ArrowUp,
   BookmarkPlus,
   Brain,
@@ -18,6 +19,7 @@ import {
   Globe,
   Image as ImageIcon,
   Layout,
+  Lock,
   Maximize2,
   Mic,
   MicOff,
@@ -29,6 +31,7 @@ import {
   RotateCcw,
   Sparkles,
   Square,
+  Unlock,
   Volume2,
   VolumeX,
   Wand2,
@@ -50,6 +53,7 @@ import type {
 import { sanitizeAccountDisplayName } from '../utils/greetingsCatalog';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
 import { WEBSITE_TEMPLATES } from '../utils/websiteTemplates';
+import { TaskPlanCard } from './TaskPlanCard';
 import {
   classifyWebsiteRequestIntent,
   CORE_WEBSITE_LAYOUT_TRACKS,
@@ -62,6 +66,13 @@ import {
   normalizeCodeLanguageLabel,
 } from '../utils/prismHighlighter';
 import {
+  readAutoScrollLockPref,
+  resolveAutoScrollOnScroll,
+  shouldAutoFollowStream,
+  writeAutoScrollLockPref,
+} from '../utils/streamScroll';
+import { shouldShowTrailingStreamCursor } from '../utils/sseStream';
+import {
   formatPinnedPreview,
   getPinnedMessages,
 } from '../utils/pinnedMessages';
@@ -72,6 +83,9 @@ import {
 } from '../utils/voiceSettings';
 import { VesperMark } from './Sidebar';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
+
+const ASSISTANT_MARKDOWN_CLASS =
+  'space-y-2.5 text-[15px] leading-[1.72] text-[#0F172A] dark:text-[#F5F7FF] [&_h1]:font-display [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-display [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-[1.72] [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-[#8B5CF6]/70 [&_blockquote]:pl-3 [&_blockquote]:text-[#526079] dark:[&_blockquote]:text-[#929AAF] [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded-md [&_:not(pre)>code]:border [&_:not(pre)>code]:border-[#D8E0EE] [&_:not(pre)>code]:bg-[#EEF2F9] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs [&_:not(pre)>code]:text-[#6D28D9] dark:[&_:not(pre)>code]:border-[#252D40] dark:[&_:not(pre)>code]:bg-[#141A2E] dark:[&_:not(pre)>code]:text-[#B9A2FF] [&_a]:text-[#0891B2] [&_a]:underline dark:[&_a]:text-[#22D3EE] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#D8E0EE] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-[#252D40] [&_td]:border [&_td]:border-[#D8E0EE] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-[#252D40]';
 
 export type ForceRouteMode = 'auto' | 'website_builder' | 'image';
 
@@ -601,10 +615,17 @@ export function ChatView({
   const voiceTranscriptRef = useRef<string>('');
   const speechSupported = useMemo(() => isSpeechRecognitionSupported(), []);
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const lastSpokenIdRef = useRef<string | null>(null);
+  const prevMsgCountRef = useRef<number>(messages.length);
+  const wasStreamingRef = useRef<boolean>(false);
+  const [autoScrollLocked, setAutoScrollLocked] = useState<boolean>(() =>
+    readAutoScrollLockPref(),
+  );
+  const [userDetached, setUserDetached] = useState<boolean>(false);
 
   const pinnedMessages = useMemo(() => getPinnedMessages(messages), [messages]);
 
@@ -652,9 +673,78 @@ export function ChatView({
     }
   }, [messages, activeArtifact]);
 
+  const handleChatScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const decision = resolveAutoScrollOnScroll(
+      {
+        scrollTop: el.scrollTop,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+      },
+      autoScrollLocked,
+    );
+    setUserDetached((prev) =>
+      prev === decision.userDetached ? prev : decision.userDetached,
+    );
+  };
+
+  const scrollToLatest = (behavior: ScrollBehavior = 'smooth') => {
+    setUserDetached(false);
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    } else {
+      scrollEndRef.current?.scrollIntoView({ behavior });
+    }
+  };
+
+  const toggleAutoScrollLock = () => {
+    setAutoScrollLocked((prev) => {
+      const next = !prev;
+      writeAutoScrollLockPref(next);
+      if (next) {
+        setUserDetached(false);
+        const el = scrollContainerRef.current;
+        if (el) {
+          el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        }
+      }
+      return next;
+    });
+  };
+
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, isSending, streamingReplyText]);
+    const isNewMessage = messages.length > prevMsgCountRef.current;
+    const isCurrentlyStreaming = Boolean(
+      isSending && streamingReplyText && streamingReplyText.trim().length > 0,
+    );
+    const justFinishedStreaming =
+      wasStreamingRef.current && !isSending && isNewMessage;
+    prevMsgCountRef.current = messages.length;
+    wasStreamingRef.current = isCurrentlyStreaming;
+
+    if (!shouldAutoFollowStream({ autoScrollLocked, userDetached })) {
+      return;
+    }
+
+    const scrollBehavior: ScrollBehavior =
+      isCurrentlyStreaming || justFinishedStreaming ? 'auto' : isNewMessage || !streamingReplyText ? 'smooth' : 'auto';
+
+    const el = scrollContainerRef.current;
+    if (!el) {
+      scrollEndRef.current?.scrollIntoView({ behavior: scrollBehavior });
+      return;
+    }
+
+    const rafId = window.requestAnimationFrame(() => {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: scrollBehavior,
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [messages.length, isSending, streamingReplyText, autoScrollLocked, userDetached]);
 
   // Auto-resize composer textarea cleanly
   useEffect(() => {
@@ -1085,7 +1175,12 @@ export function ChatView({
           </section>
         )}
 
-        <div className="vesper-chat-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8">
+        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleChatScroll}
+          className="vesper-chat-canvas flex-1 overflow-y-auto px-4 py-6 md:px-8"
+        >
           <div className="mx-auto max-w-3xl">
             {!hasMessages ? (
               <div className="animate-vesper-in flex flex-col items-center py-10 text-center md:py-16">
@@ -1312,7 +1407,7 @@ export function ChatView({
                       <div className="flex items-start gap-3">
                         <VesperMark className="mt-0.5 h-7 w-7 shrink-0" />
                         <div className="min-w-0 flex-1 space-y-3">
-                          <div className="space-y-2.5 text-[15px] leading-[1.72] text-[#0F172A] dark:text-[#F5F7FF] [&_h1]:font-display [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-display [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-[1.72] [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-[#8B5CF6]/70 [&_blockquote]:pl-3 [&_blockquote]:text-[#526079] dark:[&_blockquote]:text-[#929AAF] [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded-md [&_:not(pre)>code]:border [&_:not(pre)>code]:border-[#D8E0EE] [&_:not(pre)>code]:bg-[#EEF2F9] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs [&_:not(pre)>code]:text-[#6D28D9] dark:[&_:not(pre)>code]:border-[#252D40] dark:[&_:not(pre)>code]:bg-[#141A2E] dark:[&_:not(pre)>code]:text-[#B9A2FF] [&_a]:text-[#0891B2] [&_a]:underline dark:[&_a]:text-[#22D3EE] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#D8E0EE] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-[#252D40] [&_td]:border [&_td]:border-[#D8E0EE] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-[#252D40]">
+                          <div className={ASSISTANT_MARKDOWN_CLASS}>
                             <Markdown
                               remarkPlugins={[remarkGfm]}
                               components={{
@@ -1324,6 +1419,8 @@ export function ChatView({
                               {msg.content}
                             </Markdown>
                           </div>
+
+                          {msg.taskPlan && <TaskPlanCard plan={msg.taskPlan} />}
 
                           {msg.imageArtifact && (
                             <ImageArtifactCard
@@ -1601,18 +1698,37 @@ export function ChatView({
                   </div>
                 )}
 
-                {isSending && streamingReplyText ? (
-                  <article aria-live="polite" className="flex items-start gap-3 py-1">
+                {isSending && streamingReplyText && streamingReplyText.trim().length > 0 ? (
+                  <article
+                    aria-live="polite"
+                    data-testid="streaming-message"
+                    className="flex items-start gap-3"
+                  >
                     <VesperMark className="mt-0.5 h-7 w-7 shrink-0" />
-                    <div className="min-w-0 flex-1 space-y-2.5 text-[15px] leading-[1.72] text-[#0F172A] dark:text-[#F5F7FF] [&_pre_code]:whitespace-pre [&_code]:font-mono">
-                      <Markdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          pre: ({ children }) => <MarkdownPreBlock>{children}</MarkdownPreBlock>,
-                        }}
+                    <div className="min-w-0 flex-1 space-y-3">
+                      <div className={`vesper-streaming-md ${ASSISTANT_MARKDOWN_CLASS}`}>
+                        <Markdown
+                          remarkPlugins={[remarkGfm]}
+                          components={{
+                            pre: ({ children }) => <MarkdownPreBlock>{children}</MarkdownPreBlock>,
+                          }}
+                        >
+                          {streamingReplyText}
+                        </Markdown>
+                      </div>
+                      {shouldShowTrailingStreamCursor(streamingReplyText) && (
+                        <span
+                          data-testid="streaming-cursor"
+                          aria-hidden="true"
+                          className="vesper-stream-cursor"
+                        />
+                      )}
+                      <span
+                        data-testid="streaming-cursor-indicator"
+                        className="sr-only"
                       >
-                        {streamingReplyText}
-                      </Markdown>
+                        Streaming response in progress
+                      </span>
                     </div>
                   </article>
                 ) : isSending ? (
@@ -1630,6 +1746,7 @@ export function ChatView({
                           ? 'Deep thinking...'
                           : 'Thinking...'}
                     </span>
+                    <span aria-hidden="true" className="vesper-stream-cursor !h-3.5 !w-1.5" />
                   </div>
                 ) : null}
 
@@ -1637,6 +1754,27 @@ export function ChatView({
               </div>
             )}
           </div>
+        </div>
+
+        {(userDetached || (!autoScrollLocked && isSending)) && hasMessages && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-4">
+            <button
+              type="button"
+              data-testid="jump-to-latest-btn"
+              onClick={() => scrollToLatest('smooth')}
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#D8E0EE] bg-white/95 px-3.5 py-1.5 text-xs font-medium text-[#0F172A] shadow-[0_8px_28px_-8px_rgba(9,11,18,0.45)] backdrop-blur-md transition hover:border-[#8B5CF6]/60 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525]/92 dark:text-[#F5F7FF] dark:hover:border-[#22D3EE]/50 dark:hover:text-[#22D3EE]"
+            >
+              {isSending && (
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#22D3EE] shadow-[0_0_8px_rgba(34,211,238,0.9)]"
+                />
+              )}
+              <ArrowDown className="h-3.5 w-3.5" />
+              <span>{isSending ? 'Jump to live stream' : 'Jump to latest'}</span>
+            </button>
+          </div>
+        )}
         </div>
 
         {(errorMessage || voiceError) && (
@@ -1807,8 +1945,32 @@ export function ChatView({
                   </div>
                 )}
 
-                <span className="hidden text-[11px] text-[#526079] dark:text-[#929AAF] sm:inline">
-                  Ctrl+K focus · Enter send
+                <button
+                  type="button"
+                  data-testid="auto-scroll-lock-toggle"
+                  onClick={toggleAutoScrollLock}
+                  aria-pressed={autoScrollLocked}
+                  title={
+                    autoScrollLocked
+                      ? 'Auto-scroll lock is ON (follows new messages). Click to pause.'
+                      : 'Auto-scroll lock is OFF (scroll stays where you read). Click to resume.'
+                  }
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    autoScrollLocked
+                      ? 'border-[#22D3EE]/50 bg-[#22D3EE]/10 text-[#0891B2] hover:bg-[#22D3EE]/16 dark:text-[#22D3EE]'
+                      : 'border-[#D8E0EE] bg-white text-[#526079] hover:border-[#8B5CF6]/50 hover:text-[#0F172A] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
+                  }`}
+                >
+                  {autoScrollLocked ? (
+                    <Lock className="h-3 w-3" />
+                  ) : (
+                    <Unlock className="h-3 w-3" />
+                  )}
+                  <span>{autoScrollLocked ? 'Auto-scroll' : 'Scroll paused'}</span>
+                </button>
+
+                <span className="hidden text-[11px] text-[#526079] dark:text-[#929AAF] md:inline">
+                  Ctrl+K · Enter
                 </span>
               </div>
             </div>

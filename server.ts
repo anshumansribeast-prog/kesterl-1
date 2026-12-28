@@ -21,6 +21,7 @@ import {
   getVesperArchitectureSnapshot,
   observability,
 } from './server/core/index.ts';
+import { splitTextPreservingSurrogates } from './src/utils/sseStream.ts';
 import {
   listUserFiles,
   removeUserUploadedFile,
@@ -1439,13 +1440,45 @@ async function createApp() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    req.socket?.setTimeout?.(0);
     if (typeof res.flushHeaders === 'function') {
       res.flushHeaders();
     }
 
     const abortController = new AbortController();
     let clientDisconnected = false;
+    const writeSseRaw = (raw: string): boolean => {
+      if (clientDisconnected || res.writableEnded || res.destroyed) return false;
+      try {
+        res.write(raw);
+        const maybeFlush = (res as { flush?: () => void }).flush;
+        if (typeof maybeFlush === 'function') {
+          maybeFlush.call(res);
+        }
+        return true;
+      } catch {
+        clientDisconnected = true;
+        abortController.abort();
+        return false;
+      }
+    };
+
+    const heartbeatTimer = setInterval(() => {
+      if (!writeSseRaw(': keep-alive\n\n')) {
+        clearInterval(heartbeatTimer);
+      }
+    }, 12_000);
+    if (typeof heartbeatTimer.unref === 'function') {
+      heartbeatTimer.unref();
+    }
+
+    const stopHeartbeat = () => {
+      clearInterval(heartbeatTimer);
+    };
+
     res.on('close', () => {
+      stopHeartbeat();
       if (!res.writableEnded) {
         clientDisconnected = true;
         abortController.abort();
@@ -1478,7 +1511,7 @@ async function createApp() {
         onDelta: (delta) => {
           if (clientDisconnected || !delta) return;
           streamedDeltaChunks += 1;
-          res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
+          writeSseRaw(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
         },
       });
 
@@ -1529,18 +1562,16 @@ async function createApp() {
 
       // For fast local/native turns (greetings, math, offline fallback), emit content over SSE if no upstream chunks arrived
       if (streamedDeltaChunks === 0 && outcome.assistantMessage.content) {
-        const fullText = outcome.assistantMessage.content;
-        const stepSize = 96;
-        for (let i = 0; i < fullText.length; i += stepSize) {
-          if (clientDisconnected) break;
-          res.write(
-            `data: ${JSON.stringify({ type: 'delta', text: fullText.slice(i, i + stepSize) })}\n\n`,
-          );
+        const chunks = splitTextPreservingSurrogates(outcome.assistantMessage.content, 96);
+        for (const chunk of chunks) {
+          if (!writeSseRaw(`data: ${JSON.stringify({ type: 'delta', text: chunk })}\n\n`)) {
+            break;
+          }
         }
       }
 
-      if (!clientDisconnected) {
-        res.write(
+      if (!clientDisconnected && !res.writableEnded && !res.destroyed) {
+        writeSseRaw(
           `data: ${JSON.stringify({
             type: 'done',
             payload: {
@@ -1567,8 +1598,11 @@ async function createApp() {
         { conversationId: targetConvId },
       );
       logger.error('chat', messageText, { userId: authUser.id });
-      res.write(`data: ${JSON.stringify({ type: 'error', error: messageText })}\n\n`);
-      res.end();
+      if (writeSseRaw(`data: ${JSON.stringify({ type: 'error', error: messageText })}\n\n`)) {
+        res.end();
+      }
+    } finally {
+      stopHeartbeat();
     }
   });
 

@@ -271,3 +271,5 @@ export const codingIntelligenceModule: VesperCoreModule = {
     checkedAt: new Date().toISOString(),
   }),
 };
+
+export { CODING_AGENT_SYSTEM_PROMPT } from '../../src/utils/codingAgentPrompt.ts';

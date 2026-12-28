@@ -224,6 +224,51 @@
   animation: vesperStreamDash 1.2s linear infinite;
 }
 
+@keyframes vesperCursorGlow {
+  0%, 100% {
+    opacity: 1;
+    box-shadow:
+      0 0 6px rgba(var(--vesper-accent-cyan-rgb), 0.78),
+      0 0 14px rgba(var(--vesper-accent-rgb), 0.55);
+  }
+  50% {
+    opacity: 0.25;
+    box-shadow:
+      0 0 2px rgba(var(--vesper-accent-cyan-rgb), 0.25),
+      0 0 6px rgba(var(--vesper-accent-rgb), 0.15);
+  }
+}
+
+.vesper-stream-cursor {
+  display: inline-block;
+  width: 0.42rem;
+  height: 1.12em;
+  margin-left: 0.2rem;
+  border-radius: 9999px;
+  vertical-align: -0.18em;
+  background-image: linear-gradient(180deg, var(--vesper-accent) 0%, var(--vesper-accent-cyan) 100%);
+  animation: vesperCursorGlow 0.95s ease-in-out infinite;
+}
+
+.vesper-streaming-md > p:last-child::after,
+.vesper-streaming-md > h1:last-child::after,
+.vesper-streaming-md > h2:last-child::after,
+.vesper-streaming-md > h3:last-child::after,
+.vesper-streaming-md > h4:last-child::after,
+.vesper-streaming-md > ul:last-child > li:last-child::after,
+.vesper-streaming-md > ol:last-child > li:last-child::after,
+.vesper-streaming-md > blockquote:last-child > p:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.42rem;
+  height: 1.08em;
+  margin-left: 0.2rem;
+  border-radius: 9999px;
+  vertical-align: -0.17em;
+  background-image: linear-gradient(180deg, var(--vesper-accent) 0%, var(--vesper-accent-cyan) 100%);
+  animation: vesperCursorGlow 0.95s ease-in-out infinite;
+}
+
 /* Safe PrismJS React token coloring (Obsidian / dynamic accents) */
 .vtok-comment, .vtok-prolog, .vtok-doctype, .vtok-cdata { color: #6B7490; font-style: italic; }
 .vtok-punctuation { color: #929AAF; }
