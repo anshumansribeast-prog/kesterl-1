@@ -1,0 +1,327 @@
+openapi: 3.1.0
+info:
+  title: Vesper Developer API
+  version: 1.0.0
+  description: |
+    Versioned API for Vesper chat completions, model discovery, user-owned
+    conversations, file ingestion, embeddings, usage, and developer API keys.
+    API keys are shown once at creation and stored only as SHA-256 hashes.
+servers:
+  - url: /api/v1
+security:
+  - BearerAuth: []
+paths:
+  /health:
+    get:
+      security: []
+      summary: API liveness
+      responses:
+        '200':
+          description: API process is responding.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+                  apiVersion: { type: string, const: v1 }
+                  timestamp: { type: string, format: date-time }
+                  uptimeSeconds: { type: integer }
+  /models:
+    get:
+      security: []
+      summary: List configured models
+      responses:
+        '200':
+          description: Models configured on this server. This does not guarantee upstream availability.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  object: { type: string, const: list }
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        object: { type: string, const: model }
+                        provider: { $ref: '#/components/schemas/Provider' }
+                        owned_by: { type: string }
+                        display_name: { type: string }
+  /api-keys:
+    get:
+      summary: List current account API key metadata
+      description: Requires an authenticated Vesper browser session. Secret values are never returned.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Key metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/ApiKeyMetadata' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+    post:
+      summary: Create a developer API key
+      description: Requires a Vesper browser session. The token is returned once; store it securely.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                scopes:
+                  type: array
+                  uniqueItems: true
+                  items: { $ref: '#/components/schemas/Scope' }
+                expiresAt: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Created key. Copy the token; it cannot be retrieved again.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiKeyMetadata'
+                  - type: object
+                    required: [token]
+                    properties:
+                      token: { type: string }
+                      warning: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/StorageUnavailable' }
+  /api-keys/{id}:
+    delete:
+      summary: Revoke an owned API key
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Revocation result.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked: { type: boolean }
+        '404': { description: Key not found, already revoked, or not owned by this user. }
+  /account:
+    get:
+      summary: Read account metadata
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Authenticated account.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  email: { type: string, format: email }
+                  role: { type: string }
+                  isGuest: { type: boolean }
+  /usage:
+    get:
+      summary: Read current usage and plan
+      responses:
+        '200':
+          description: Current usage counters.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  usage: { type: object, additionalProperties: true }
+                  subscription: { type: object, properties: { planId: { type: string } } }
+  /conversations:
+    get:
+      summary: List conversations owned by the authenticated user
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Owned conversation metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        updatedAt: { type: string }
+  /chat/completions:
+    post:
+      summary: Create a multi-provider chat completion
+      description: |
+        When provider/model is omitted, the configured provider order is used.
+        An explicitly requested provider or model is strict and is not silently
+        replaced. Set stream=true for Server-Sent Events terminated by data: [DONE].
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema: { type: string, maxLength: 120 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items: { $ref: '#/components/schemas/ChatMessage' }
+                provider: { $ref: '#/components/schemas/Provider' }
+                model: { type: string, maxLength: 160 }
+                max_tokens: { type: integer, minimum: 1, maximum: 8192, default: 2048 }
+                temperature: { type: number, minimum: 0, maximum: 2, default: 0.7 }
+                stream: { type: boolean, default: false }
+                conversation_id: { type: string, maxLength: 120 }
+      responses:
+        '200':
+          description: Completion JSON or an event-stream response when stream=true.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCompletion'
+            text/event-stream:
+              schema:
+                type: string
+                description: SSE chunks followed by data: [DONE].
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Missing required API key scope or plan entitlement. }
+        '429': { description: Rate limit or Vesper plan quota reached. }
+        '502': { description: All eligible upstream providers failed. }
+        '503': { description: No eligible provider is configured. }
+  /embeddings:
+    post:
+      summary: Create text embeddings
+      description: Uses the configured Gemini embedding integration; alternate embedding providers are not yet implemented.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [input]
+              properties:
+                input:
+                  oneOf:
+                    - type: string
+                    - type: array
+                      minItems: 1
+                      maxItems: 8
+                      items: { type: string, maxLength: 6000 }
+      responses:
+        '200': { description: Embedding vectors generated. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '502': { description: Embedding provider failed. }
+        '503': { description: Gemini embedding provider is not configured. }
+  /files:
+    post:
+      summary: Upload and index an owned document
+      description: Reuses Vesper's existing file parsing, storage, and private knowledge indexing path. Maximum raw file size is 10 MB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, mimeType, base64Data]
+              properties:
+                name: { type: string }
+                mimeType: { type: string }
+                base64Data: { type: string, description: Base64 or data URI payload. }
+                projectId: { type: string, nullable: true }
+      responses:
+        '201': { description: File metadata and indexing status. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '413': { description: Encoded file payload is too large. }
+        '503': { description: Storage service is unavailable. }
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Vesper session token or vsk_live API key
+  schemas:
+    Provider:
+      type: string
+      enum: [gemini, openai, anthropic, groq, openrouter, ollama]
+    Scope:
+      type: string
+      enum: [account:read, chat:read, chat:write, embeddings:write, files:write, models:read, usage:read]
+    ChatMessage:
+      type: object
+      required: [role, content]
+      properties:
+        role: { type: string, enum: [system, user, assistant] }
+        content: { type: string, minLength: 1 }
+    ChatCompletion:
+      type: object
+      properties:
+        id: { type: string }
+        object: { type: string, const: chat.completion }
+        created: { type: integer }
+        model: { type: string }
+        provider: { $ref: '#/components/schemas/Provider' }
+        choices: { type: array, items: { type: object } }
+        usage: { type: object, properties: { prompt_tokens: { type: integer }, completion_tokens: { type: integer }, total_tokens: { type: integer }, estimated: { type: boolean } } }
+        conversation_id: { type: string }
+        request_id: { type: string }
+    ApiKeyMetadata:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        prefix: { type: string }
+        scopes: { type: array, items: { $ref: '#/components/schemas/Scope' } }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+  responses:
+    BadRequest:
+      description: Request payload is invalid.
+      content:
+        application/json:
+          schema: { type: object, properties: { error: { type: string } } }
+    Unauthorized:
+      description: Authentication is missing or invalid.
+      content:
+        application/json:
+          schema: { type: object, properties: { error: { type: string } } }
+    StorageUnavailable:
+      description: PostgreSQL-backed developer key storage is unavailable.
+      content:
+        application/json:
+          schema: { type: object, properties: { error: { type: string } } }
