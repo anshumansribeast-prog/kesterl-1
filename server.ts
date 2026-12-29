@@ -666,9 +666,27 @@ async function createApp() {
 
   app.post('/api/v1/api-keys', requireAuth, async (req: AuthenticatedRequest, res) => {
     const { name, scopes, expiresAt } = req.body ?? {};
-    if (typeof name !== 'string' || name.trim().length < 2) {
-      res.status(400).json({ error: 'A name of at least 2 characters is required.' });
+    if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) {
+      res.status(400).json({ error: 'A name between 2 and 80 characters is required.' });
       return;
+    }
+    if (scopes !== undefined &&
+        (!Array.isArray(scopes) || scopes.length === 0 ||
+          scopes.some((scope: unknown) => typeof scope !== 'string' ||
+            !API_KEY_SCOPES.includes(scope as (typeof API_KEY_SCOPES)[number])))) {
+      res.status(400).json({ error: 'scopes must be a non-empty array of supported API key scopes.' });
+      return;
+    }
+    if (expiresAt !== undefined && expiresAt !== null) {
+      if (typeof expiresAt !== 'string') {
+        res.status(400).json({ error: 'expiresAt must be a valid future date.' });
+        return;
+      }
+      const expiry = new Date(expiresAt).getTime();
+      if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 365 * 24 * 60 * 60 * 1000) {
+        res.status(400).json({ error: 'expiresAt must be within the next 365 days.' });
+        return;
+      }
     }
     try {
       await pgUpsertUser(req.authUser!);
@@ -809,39 +827,60 @@ async function createApp() {
 
   app.post('/api/v1/chat/completions', requireV1Scope('chat:write'), async (req: AuthenticatedRequest, res) => {
     const body = req.body ?? {};
-    if (!Array.isArray(body.messages) || body.messages.length === 0) {
-      res.status(400).json({ error: 'messages must be a non-empty array.' });
-      return;
-    }
-    const supportedProviders = new Set<ProviderId>(['gemini', 'openai', 'anthropic', 'groq', 'openrouter', 'ollama']);
-    if (body.provider !== undefined && !supportedProviders.has(body.provider)) {
-      res.status(400).json({ error: 'Unsupported provider value.' });
-      return;
-    }
-    if (body.model !== undefined && (typeof body.model !== 'string' || body.model.length > 160)) {
-      res.status(400).json({ error: 'model must be a string of at most 160 characters.' });
-      return;
-    }
-    const messages = body.messages as ProviderChatMessage[];
-    if (messages.some((item) => !item || !['system', 'user', 'assistant'].includes(item.role) || typeof item.content !== 'string' || !item.content.trim())) {
-      res.status(400).json({ error: 'Each message must have a valid role (system, user, assistant) and non-empty string content.' });
-      return;
-    }
-    const promptText = messages
-      .filter((item) => item.role === 'user' && typeof item.content === 'string')
-      .map((item) => item.content)
-      .join('\n')
-      .slice(0, 100_000);
-    if (!promptText.trim()) {
-      res.status(400).json({ error: 'At least one non-empty user message is required.' });
+    if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 50) {
+      res.status(400).json({ error: 'messages must contain between 1 and 50 entries.' });
       return;
     }
 
-    const user = req.authUser!;
-    const subscription = getUserSubscription(user.id);
-    const quota = consumeDailyQuota(user.id, subscription.planId, user.role === 'admin', 'message');
-    if (!quota.allowed) {
-      res.status(429).json({ error: 'Vesper usage limit reached.', code: 'USAGE_LIMIT_REACHED', usage: quota.usage });
+    const supportedProviders = new Set<ProviderId>(['gemini', 'openai', 'anthropic', 'groq', 'openrouter', 'ollama']);
+    if (body.provider !== undefined && (typeof body.provider !== 'string' || !supportedProviders.has(body.provider as ProviderId))) {
+      res.status(400).json({ error: 'Unsupported provider value.' });
+      return;
+    }
+    if (body.model !== undefined && (typeof body.model !== 'string' || body.model.length < 1 || body.model.length > 160)) {
+      res.status(400).json({ error: 'model must be a non-empty string of at most 160 characters.' });
+      return;
+    }
+    if (body.max_tokens !== undefined &&
+        (typeof body.max_tokens !== 'number' || !Number.isInteger(body.max_tokens) || body.max_tokens < 1 || body.max_tokens > 8192)) {
+      res.status(400).json({ error: 'max_tokens must be an integer between 1 and 8192.' });
+      return;
+    }
+    if (body.temperature !== undefined &&
+        (typeof body.temperature !== 'number' || !Number.isFinite(body.temperature) || body.temperature < 0 || body.temperature > 2)) {
+      res.status(400).json({ error: 'temperature must be a number between 0 and 2.' });
+      return;
+    }
+    if (body.stream !== undefined && typeof body.stream !== 'boolean') {
+      res.status(400).json({ error: 'stream must be a boolean.' });
+      return;
+    }
+    if (body.conversation_id !== undefined &&
+        (typeof body.conversation_id !== 'string' || !/^[A-Za-z0-9._:-]{1,120}$/.test(body.conversation_id))) {
+      res.status(400).json({ error: 'conversation_id must contain 1 to 120 safe identifier characters.' });
+      return;
+    }
+
+    const messages = body.messages as ProviderChatMessage[];
+    let combinedMessageCharacters = 0;
+    for (const item of messages) {
+      if (!item || !['system', 'user', 'assistant'].includes(item.role) ||
+          typeof item.content !== 'string' || !item.content.trim()) {
+        res.status(400).json({ error: 'Each message must have a valid role (system, user, assistant) and non-empty string content.' });
+        return;
+      }
+      combinedMessageCharacters += item.content.length;
+      if (combinedMessageCharacters > 100_000) {
+        res.status(413).json({ error: 'Combined message content exceeds the 100,000-character API limit.' });
+        return;
+      }
+    }
+
+    const promptText = messages
+      .filter((item) => item.role === 'user')
+      .at(-1)?.content.trim() || '';
+    if (!promptText) {
+      res.status(400).json({ error: 'At least one non-empty user message is required.' });
       return;
     }
 
@@ -864,6 +903,7 @@ async function createApp() {
       res.status(503).json({ error: 'The requested provider is not configured on this server.' });
       return;
     }
+
     const maxTokens = typeof body.max_tokens === 'number' ? body.max_tokens : undefined;
     const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
     const requestIdHeader = req.headers['x-request-id'];
@@ -872,9 +912,10 @@ async function createApp() {
       : crypto.randomUUID();
     res.setHeader('X-Request-Id', requestId);
 
-    const conversationId = typeof body.conversation_id === 'string' && /^[A-Za-z0-9._:-]{1,120}$/.test(body.conversation_id)
+    const conversationId = typeof body.conversation_id === 'string'
       ? body.conversation_id
       : `api-${crypto.randomUUID()}`;
+    const user = req.authUser!;
     let databaseConversationOwner: string | null = null;
     try {
       databaseConversationOwner = await pgGetConversationOwnerId(conversationId);
@@ -885,6 +926,13 @@ async function createApp() {
     const existing = getStore().conversations.find((item) => item.id === conversationId);
     if ((existing && existing.ownerId !== user.id) || (databaseConversationOwner && databaseConversationOwner !== user.id)) {
       res.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+
+    const subscription = getUserSubscription(user.id);
+    const quota = consumeDailyQuota(user.id, subscription.planId, user.role === 'admin', 'message');
+    if (!quota.allowed) {
+      res.status(429).json({ error: 'Vesper usage limit reached.', code: 'USAGE_LIMIT_REACHED', usage: quota.usage });
       return;
     }
 
@@ -1048,7 +1096,7 @@ async function createApp() {
       sqliteReady = false;
     }
     const pgHealth = await pingPostgres();
-    const ready = sqliteReady;
+    const ready = sqliteReady && (!pgHealth.configured || pgHealth.connected);
     res.status(ready ? 200 : 503).json({
       status: ready ? 'ready' : 'not_ready',
       timestamp: new Date().toISOString(),

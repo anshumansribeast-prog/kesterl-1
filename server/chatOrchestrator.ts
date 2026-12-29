@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   AuthUser,
   ChatMessage,
+  ChatProviderUsed,
   Conversation,
   DetectedLanguageResult,
   ExecutionFileArtifact,
@@ -1822,7 +1823,7 @@ function finalizeTurn(params: {
   replyText: string;
   route: RouteDecision;
   verificationStatus: VerificationStatus;
-  providerUsed: 'gemini' | 'kestrel-native';
+  providerUsed: ChatProviderUsed;
   modelUsed: string;
   retrievedFromInternet: boolean;
   sources: GroundingSource[];

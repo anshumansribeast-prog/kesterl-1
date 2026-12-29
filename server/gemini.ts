@@ -574,24 +574,18 @@ export async function generateChatGptStyleReply(input: {
           ])
         : Promise.resolve({ contextText: '', sources: [] });
 
-  const geminiUnavailable = !hasGeminiApiKey() ||
-    isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL]);
-
-  // If Gemini is not available, route ordinary text-only turns through the configured
-  // provider gateway. Image/document multimodal turns and tool-execution turns remain
-  // on the existing orchestrator/native fallback path rather than pretending support.
-  if (geminiUnavailable && !input.attachments?.length && !offerFunctionTools) {
+  const runAlternateProvider = async (systemInstruction: string) => {
     const otherProviders = getConfiguredProviderModels().filter((model) => model.provider !== 'gemini');
     if (otherProviders.length === 0) {
       throw new Error('Gemini is unavailable and no alternate AI provider is configured on this server.');
     }
 
     const evidence = await evidencePromise;
-    const fallbackSystemInstruction = evidence.contextText
-      ? `${baseSystemInstruction}\n\nLIVE WEB & REFERENCE EVIDENCE:\n${evidence.contextText}\n\nUse the supplied evidence carefully and identify uncertainty.`
-      : baseSystemInstruction;
+    const finalSystemInstruction = evidence.contextText && !systemInstruction.includes('LIVE WEB & REFERENCE EVIDENCE')
+      ? `${systemInstruction}\n\nLIVE WEB & REFERENCE EVIDENCE:\n${evidence.contextText}\n\nUse the supplied evidence carefully and identify uncertainty.`
+      : systemInstruction;
     const providerMessages: ProviderChatMessage[] = [
-      { role: 'system', content: fallbackSystemInstruction },
+      { role: 'system', content: finalSystemInstruction },
       ...recentHistory.map((message) => ({
         role: message.role === 'model' ? 'assistant' as const : 'user' as const,
         content: message.text,
@@ -618,6 +612,8 @@ export async function generateChatGptStyleReply(input: {
         modelUsed: streamed.model,
         providerUsed: streamed.provider,
         groundedFromGoogle: evidence.sources.length > 0,
+        toolsExecuted: [] as string[],
+        emitted: true,
         usage: {
           promptTokens: promptTokenEstimate,
           completionTokens: streamed.estimatedTokens,
@@ -640,11 +636,30 @@ export async function generateChatGptStyleReply(input: {
       modelUsed: completion.model,
       providerUsed: completion.provider,
       groundedFromGoogle: evidence.sources.length > 0,
+      toolsExecuted: [] as string[],
+      emitted: false,
       usage: {
         promptTokens: completion.usage.prompt_tokens,
         completionTokens: completion.usage.completion_tokens,
         totalTokens: completion.usage.total_tokens,
       },
+    };
+  };
+
+  const geminiUnavailable = !hasGeminiApiKey() ||
+    isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL]);
+
+  // Use an alternate provider for text-only turns. Multimodal and tool-execution
+  // requests remain on the existing path until their capabilities are supported.
+  if (geminiUnavailable && !input.attachments?.length && !offerFunctionTools) {
+    const fallback = await runAlternateProvider(baseSystemInstruction);
+    return {
+      text: fallback.text,
+      sources: fallback.sources,
+      modelUsed: fallback.modelUsed,
+      providerUsed: fallback.providerUsed,
+      groundedFromGoogle: fallback.groundedFromGoogle,
+      ...(fallback.usage ? { usage: fallback.usage } : {}),
     };
   }
 
@@ -670,6 +685,7 @@ export async function generateChatGptStyleReply(input: {
     sources: GroundingSource[];
     usage?: ChatGptStyleReplyResult['usage'];
     toolsExecuted: string[];
+    providerUsed: ChatProviderUsed;
   }> => {
     const controller = new AbortController();
     const onExternalAbort = () => controller.abort();
@@ -750,7 +766,7 @@ export async function generateChatGptStyleReply(input: {
           }
         }
         allSources = extractCitationsFromInteractionSteps(completedSteps);
-        return { text: fullText, sources: allSources, usage: totalUsage, toolsExecuted };
+        return { text: fullText, sources: allSources, usage: totalUsage, toolsExecuted, providerUsed: 'gemini' };
       }
 
       // Function-calling or non-streaming turn (executes real server-side tools safely if requested)
@@ -817,14 +833,14 @@ export async function generateChatGptStyleReply(input: {
         if (params.emitDelta && finalOut) {
           params.emitDelta(finalOut);
         }
-        return { text: finalOut, sources: allSources, usage: totalUsage, toolsExecuted };
+        return { text: finalOut, sources: allSources, usage: totalUsage, toolsExecuted, providerUsed: 'gemini' };
       }
 
       const finalOut = (turn1.output_text || '').trim();
       if (params.emitDelta && finalOut) {
         params.emitDelta(finalOut);
       }
-      return { text: finalOut, sources: allSources, usage: totalUsage, toolsExecuted };
+      return { text: finalOut, sources: allSources, usage: totalUsage, toolsExecuted, providerUsed: 'gemini' };
     } finally {
       if (timer) clearTimeout(timer);
       input.abortSignal?.removeEventListener('abort', onExternalAbort);
@@ -886,7 +902,7 @@ export async function generateChatGptStyleReply(input: {
           const probe = await probeQuotaExhaustedOnTimeout(step.model);
           if (probe === 'daily_quota' || probe === 'quota') {
             recordQuotaAcrossKnownModels(probe);
-            throw new Error(`Gemini ${probe} limit confirmed on ${step.model}; failing over quickly.`);
+            continue;
           }
           recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
           continue;
@@ -902,8 +918,14 @@ export async function generateChatGptStyleReply(input: {
           }
           continue;
         }
-        throw err;
+        if (input.attachments?.length || params.tools.some((tool) => tool.type === 'function')) {
+          throw err;
+        }
+        // A configured alternate text provider may still serve this request.
       }
+    }
+    if (!input.attachments?.length && !params.tools.some((tool) => tool.type === 'function')) {
+      return runAlternateProvider(params.systemInstruction);
     }
     throw lastError;
   };
@@ -949,6 +971,7 @@ export async function generateChatGptStyleReply(input: {
           text: formatMarkdownCodeBlocks(rawText),
           sources: combinedSources,
           modelUsed: result.modelUsed,
+          providerUsed: result.providerUsed,
           groundedFromGoogle: combinedSources.length > 0,
           ...(result.toolsExecuted.length > 0 ? { toolsExecuted: result.toolsExecuted } : {}),
           ...(result.usage ? { usage: result.usage } : {}),
@@ -987,6 +1010,7 @@ export async function generateChatGptStyleReply(input: {
     text: formatMarkdownCodeBlocks(rawText),
     sources: finalSources,
     modelUsed: fallbackRes.modelUsed,
+    providerUsed: fallbackRes.providerUsed,
     groundedFromGoogle: finalSources.length > 0,
     ...(fallbackRes.toolsExecuted.length > 0 ? { toolsExecuted: fallbackRes.toolsExecuted } : {}),
     ...(fallbackRes.usage ? { usage: fallbackRes.usage } : {}),

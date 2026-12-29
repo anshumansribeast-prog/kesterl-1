@@ -15,6 +15,7 @@
  */
 
 import type {
+  ChatProviderUsed,
   GroundingSource,
   VerificationStatus,
 } from '../../src/types/assistant.ts';
@@ -298,7 +299,7 @@ export function evaluateWithIntelligenceMirror(input: {
   userText: string;
   draftReplyText: string;
   verificationStatus: VerificationStatus;
-  providerUsed: 'gemini' | 'kestrel-native';
+  providerUsed: ChatProviderUsed;
   sources: GroundingSource[];
   contextChunks: KnowledgeChunk[];
   reasoningPlan?: ReasoningPlan;

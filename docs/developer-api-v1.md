@@ -99,6 +99,6 @@ The migration creates `api_keys` and `app_schema_migrations`; it does not drop o
 - Embeddings currently use the existing Gemini embedding integration. A separate embedding-provider fallback is not implemented.
 - The v1 text gateway implements Gemini, OpenAI, Anthropic, Groq, OpenRouter, and Ollama chat adapters. It does not expose provider tool-calling or structured JSON-schema modes.
 - Conversation records are written to the existing local store and mirrored to PostgreSQL when configured.
-- The existing core UI chat endpoint remains compatible and continues to use the existing chat orchestrator. The v1 multi-provider gateway is an additional backend API surface.
-- Redis-backed distributed rate limiting, durable job queues, pgvector migrations, and object-store migration are not part of this initial v1 foundation increment.
+- The existing core UI chat endpoint remains on the original chat orchestrator. For text-only turns, it now uses the configured alternate providers when Gemini is unavailable or fails before emitting a response. Tool-execution and attachment-heavy turns stay on their existing safe fallback path until those capabilities are implemented by each provider.
+- Redis-backed distributed rate limiting, durable job queues, pgvector migrations, object-store migration, and model-specific monetary cost estimation are not part of this initial v1 foundation increment.
 - Production verification requires live provider credentials, PostgreSQL, persistent file storage, and deployment-specific tests.
