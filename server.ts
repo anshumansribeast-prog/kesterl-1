@@ -18,7 +18,7 @@ import { encryptSecret, isVaultSecretConfigured, maskSecret } from './server/cry
 import { logger } from './server/logger.ts';
 import { createRateLimiter } from './server/rateLimiter.ts';
 import { API_KEY_SCOPES, createApiKeyForOwner, listApiKeysForOwner, revokeApiKeyForOwner, verifyApiKey } from './server/apiKeys.ts';
-import { generateChatCompletion, getConfiguredProviderModels, streamChatCompletion, type ProviderId, type ProviderChatMessage } from './server/providerGateway.ts';
+import { generateChatCompletion, getConfiguredProviderModels, getProviderHealthSnapshot, streamChatCompletion, type ProviderId, type ProviderChatMessage } from './server/providerGateway.ts';
 import {
   deleteGraphNodeForOwner,
   extractProjectContinuityFromRecord,
@@ -56,6 +56,7 @@ import {
   pgListModelProviderConfigs,
   pgListRecentSystemLogs,
   pgListConversationsForOwner,
+  pgGetConversationOwnerId,
   pgSeedAgentDefinitions,
   pgUpsertUser,
   pgUpsertConversationAndMessages,
@@ -586,6 +587,8 @@ async function createApp() {
 
   app.use('/api/evaluations/benchmarks/run', modelTestLimiter);
   app.use('/api/v1/api-keys', authLimiter);
+  app.use('/api/v1/files', uploadLimiter);
+  app.use('/api/v1/embeddings', modelTestLimiter);
 
   // Versioned public developer API. Browser sessions retain their existing auth;
   // vsk_live_* credentials are hashed and verified against PostgreSQL.
@@ -810,8 +813,12 @@ async function createApp() {
       return;
     }
     const messages = body.messages as ProviderChatMessage[];
+    if (messages.some((item) => !item || !['system', 'user', 'assistant'].includes(item.role) || typeof item.content !== 'string' || !item.content.trim())) {
+      res.status(400).json({ error: 'Each message must have a valid role (system, user, assistant) and non-empty string content.' });
+      return;
+    }
     const promptText = messages
-      .filter((item) => item && item.role === 'user' && typeof item.content === 'string')
+      .filter((item) => item.role === 'user' && typeof item.content === 'string')
       .map((item) => item.content)
       .join('\n')
       .slice(0, 100_000);
@@ -830,6 +837,19 @@ async function createApp() {
 
     const requestedProvider = body.provider as ProviderId | undefined;
     const model = typeof body.model === 'string' ? body.model : undefined;
+    const availableModels = getConfiguredProviderModels();
+    if (availableModels.length === 0) {
+      res.status(503).json({ error: 'No AI provider is configured for the developer API.' });
+      return;
+    }
+    if (model && !availableModels.some((entry) => entry.id === model)) {
+      res.status(400).json({ error: 'The requested model is not configured on this server.' });
+      return;
+    }
+    if (requestedProvider && !availableModels.some((entry) => entry.provider === requestedProvider)) {
+      res.status(503).json({ error: 'The requested provider is not configured on this server.' });
+      return;
+    }
     const maxTokens = typeof body.max_tokens === 'number' ? body.max_tokens : undefined;
     const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
     const requestIdHeader = req.headers['x-request-id'];
@@ -841,8 +861,15 @@ async function createApp() {
     const conversationId = typeof body.conversation_id === 'string' && /^[A-Za-z0-9._:-]{1,120}$/.test(body.conversation_id)
       ? body.conversation_id
       : `api-${crypto.randomUUID()}`;
+    let databaseConversationOwner: string | null = null;
+    try {
+      databaseConversationOwner = await pgGetConversationOwnerId(conversationId);
+    } catch {
+      res.status(503).json({ error: 'Conversation ownership could not be verified.' });
+      return;
+    }
     const existing = getStore().conversations.find((item) => item.id === conversationId);
-    if (existing && existing.ownerId !== user.id) {
+    if ((existing && existing.ownerId !== user.id) || (databaseConversationOwner && databaseConversationOwner !== user.id)) {
       res.status(404).json({ error: 'Conversation not found.' });
       return;
     }
@@ -1038,7 +1065,8 @@ async function createApp() {
           poolStats: metrics.database.poolStats,
         },
         models: {
-          configuredCount: hasGeminiApiKey() ? 1 : 0,
+          configuredCount: Object.values(getProviderHealthSnapshot()).filter((provider) => provider.configured).length,
+          providers: getProviderHealthSnapshot(),
           usage: metrics.modelUsage,
         },
         agents: metrics.agents,
