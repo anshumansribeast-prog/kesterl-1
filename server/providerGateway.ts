@@ -34,6 +34,8 @@ export interface ProviderChatInput {
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
+  timeoutMs?: number;
+  excludeProviders?: ProviderId[];
 }
 
 interface ProviderConfig extends ConfiguredProviderModel {
@@ -123,7 +125,8 @@ export function estimateTokens(text: string): number {
 }
 
 function getRequestedProviders(input: ProviderChatInput): ProviderConfig[] {
-  const configs = configuredProviders();
+  const excluded = new Set(input.excludeProviders ?? []);
+  const configs = configuredProviders().filter((item) => !excluded.has(item.provider));
   if (input.provider) {
     const requested = configs.find((item) => item.provider === input.provider);
     if (!requested) throw new ProviderRequestError(`Provider "${input.provider}" is not configured on this Vesper server.`, input.provider);
@@ -269,7 +272,7 @@ function extractUsage(config: ProviderConfig, data: Record<string, any>, prompt:
 
 async function callProvider(config: ProviderConfig, input: ProviderChatInput, stream: boolean): Promise<Response> {
   const request = requestBody(config, input, stream);
-  const timeoutSignal = AbortSignal.timeout(Math.max(1000, Math.min(90_000, Number(process.env.VESPER_PROVIDER_TIMEOUT_MS || 35_000))));
+  const timeoutSignal = AbortSignal.timeout(Math.max(1000, Math.min(90_000, input.timeoutMs ?? Number(process.env.VESPER_PROVIDER_TIMEOUT_MS || 35_000))));
   const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
   try {
     const response = await fetch(request.url, {
