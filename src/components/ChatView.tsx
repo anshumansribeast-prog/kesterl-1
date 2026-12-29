@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   FileText,
   Globe,
+  GraduationCap,
   Image as ImageIcon,
   Layout,
   Lock,
@@ -29,6 +30,7 @@ import {
   PinOff,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
   Square,
   Unlock,
@@ -39,8 +41,10 @@ import {
 } from 'lucide-react';
 import type {
   ChatMessage,
+  ExecutionFileArtifact,
   ImageArtifact,
   ImageAspectRatio,
+  KnowledgeConfidenceTier,
   LanguageCode,
   MultimodalAttachment,
   PipelineTrace,
@@ -48,6 +52,7 @@ import type {
   SubscriptionTierId,
   TrainingLoopState,
   VerifiedFact,
+  VesperActivityMode,
   WebsiteArtifact,
 } from '../types/assistant';
 import { sanitizeAccountDisplayName } from '../utils/greetingsCatalog';
@@ -482,6 +487,55 @@ function ImageArtifactCard({
   );
 }
 
+const ACTIVITY_MODE_META: Record<
+  VesperActivityMode,
+  { label: string; description: string; badgeClass: string }
+> = {
+  coding: {
+    label: 'Coding Intelligence',
+    description: 'Syntax-checked solutions, architecture & diffs',
+    badgeClass:
+      'border-[#8B5CF6]/40 bg-[#8B5CF6]/10 text-[#6D28D9] dark:text-[#B9A2FF]',
+  },
+  research: {
+    label: 'Research & Live Sources',
+    description: 'Timestamped references & cross-checked facts',
+    badgeClass:
+      'border-[#0891B2]/40 bg-[#0891B2]/10 text-[#0891B2] dark:text-[#22D3EE]',
+  },
+  documents: {
+    label: 'Document Intelligence',
+    description: 'Cross-document synthesis, citations & exports',
+    badgeClass:
+      'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  },
+  learning: {
+    label: 'Interactive Learning',
+    description: 'Adaptive explanations, examples & mastery checks',
+    badgeClass:
+      'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  },
+  creating: {
+    label: 'Creator Studio',
+    description: 'Live interactive preview & visual artifacts',
+    badgeClass:
+      'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-700 dark:text-fuchsia-300',
+  },
+  general: {
+    label: 'Adaptive Workspace',
+    description: 'Structured reasoning, memory & verification',
+    badgeClass:
+      'border-[#D8E0EE] bg-[#EEF2F9] text-[#526079] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF]',
+  },
+};
+
+const CONFIDENCE_TIER_STYLES: Record<KnowledgeConfidenceTier, string> = {
+  A: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  B: 'border-[#0891B2]/40 bg-[#0891B2]/10 text-[#0891B2] dark:text-[#22D3EE]',
+  C: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+  D: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
+};
+
 function TraceBanner({ trace }: { trace: PipelineTrace }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -524,6 +578,14 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
               </span>
             </>
           )}
+          {trace.mirror && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                Mirror {trace.mirror.mirrorScore}/100
+              </span>
+            </>
+          )}
         </div>
 
         {trace.steps.length > 0 && (
@@ -544,7 +606,7 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
       </div>
 
       {expanded && (
-        <div className="mt-2 space-y-1.5 rounded-xl border border-[#D8E0EE] bg-[#EEF2F9]/70 p-3 text-xs dark:border-[#252D40] dark:bg-[#101525]">
+        <div className="mt-2 space-y-2 rounded-xl border border-[#D8E0EE] bg-[#EEF2F9]/70 p-3 text-xs dark:border-[#252D40] dark:bg-[#101525]">
           {trace.steps.map((step, i) => (
             <div key={i} className="flex items-start gap-2">
               <span className="font-mono text-[#526079] tabular-nums dark:text-[#929AAF]">
@@ -560,6 +622,23 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
               </div>
             </div>
           ))}
+          {trace.mirror && trace.mirror.verificationChecks.length > 0 && (
+            <div className="border-t border-[#D8E0EE] pt-2 dark:border-[#252D40]">
+              <div className="mb-1 text-[11px] font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
+                Verification Checks ({trace.mirror.confidenceTier} · {trace.mirror.confidenceLabel})
+              </div>
+              <ul className="space-y-1">
+                {trace.mirror.verificationChecks.map((chk, idx) => (
+                  <li key={idx} className="text-[11px] text-[#526079] dark:text-[#929AAF]">
+                    <span className={chk.passed ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                      {chk.passed ? 'PASS' : 'FLAG'}
+                    </span>{' '}
+                    · {chk.label}: {chk.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -606,6 +685,11 @@ export function ChatView({
   const [proHint, setProHint] = useState<string | null>(null);
   const [pinsExpanded, setPinsExpanded] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [exportMenuMsgId, setExportMenuMsgId] = useState<string | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<string | null>(null);
+  const [localExportsByMsg, setLocalExportsByMsg] = useState<
+    Record<string, ExecutionFileArtifact[]>
+  >({});
   const highlightTimerRef = useRef<number | null>(null);
 
   // Real Web Speech API state
@@ -849,6 +933,46 @@ export function ChatView({
             dataUrl,
           });
         }
+      } else if (/\.(pdf|docx|xlsx|pptx)$/i.test(file.name)) {
+        let extractedText = '';
+        if (authFetch && file.size <= 4_000_000) {
+          try {
+            const base64Data = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = () => {
+                const res = String(reader.result || '');
+                resolve(res.includes(',') ? res.split(',')[1] : res);
+              };
+              reader.onerror = () => resolve('');
+              reader.readAsDataURL(file);
+            });
+            if (base64Data) {
+              const upRes = await authFetch('/api/files/upload', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  originalName: file.name,
+                  mimeType: file.type || 'application/octet-stream',
+                  base64Data,
+                }),
+              });
+              const payload = await safeParseJsonResponse<{
+                file?: { extractedTextPreview?: string };
+              }>(upRes).catch(() => ({ file: undefined }));
+              extractedText = payload.file?.extractedTextPreview || '';
+            }
+          } catch {
+            extractedText = '';
+          }
+        }
+        next.push({
+          id,
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          kind: 'document',
+          extractedText: extractedText.slice(0, 24000),
+        });
       } else {
         const text = await file.text().catch(() => '');
         const isCode = /\.(ts|tsx|js|jsx|py|sql|html|css|json|yml|yaml)$/i.test(
@@ -1026,11 +1150,73 @@ export function ChatView({
     URL.revokeObjectURL(url);
   };
 
+  const handleGenerateAndDownloadExport = async (
+    msg: ChatMessage,
+    format: 'xlsx' | 'pdf' | 'docx' | 'pptx' | 'csv' | 'json',
+  ) => {
+    if (!authFetch || exportingFormat) return;
+    setExportingFormat(`${msg.id}:${format}`);
+    setExportMenuMsgId(null);
+    try {
+      const titleLine =
+        msg.content
+          .split('\n')[0]
+          ?.replace(/[#*`]/g, '')
+          .trim()
+          .slice(0, 72) || 'Vesper Export';
+      const genRes = await authFetch('/api/exports/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: titleLine,
+          content: msg.content,
+          format,
+        }),
+      });
+      const payload = await safeParseJsonResponse<{
+        artifact?: ExecutionFileArtifact;
+      }>(genRes);
+      const artifact = payload.artifact;
+      if (!genRes.ok || !artifact) return;
+
+      setLocalExportsByMsg((prev) => ({
+        ...prev,
+        [msg.id]: [...(prev[msg.id] ?? []).filter((f) => f.filename !== artifact.filename), artifact],
+      }));
+
+      const dlRes = await authFetch(artifact.downloadUrl);
+      if (!dlRes.ok) return;
+      const blob = await dlRes.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = artifact.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
   const cleanDisplayName = sanitizeAccountDisplayName(userName);
   const firstName = cleanDisplayName ? cleanDisplayName.split(/\s+/)[0] : '';
   const starterPrompts = isAdmin ? ADMIN_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
   const hasMessages = messages.length > 0 || Boolean(pendingUserText);
   const lastMessage = messages[messages.length - 1];
+  const lastAssistantMode: VesperActivityMode = useMemo(() => {
+    const rev = [...messages].reverse().find((m) => m.role === 'assistant');
+    return rev?.activityMode ?? 'general';
+  }, [messages]);
+  const lastLearningMeta = useMemo(() => {
+    const rev = [...messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.activityMode === 'learning');
+    return rev
+      ? { topic: rev.learningTopic, level: rev.learningLevel }
+      : null;
+  }, [messages]);
 
   const followUpSuggestions =
     !isSending && lastMessage?.role === 'assistant'
@@ -1236,7 +1422,29 @@ export function ChatView({
               </div>
             ) : (
               <div className="space-y-6 pb-4">
-                <div className="flex items-center justify-end border-b border-[#D8E0EE] pb-2.5 text-xs text-[#526079] dark:border-[#252D40] dark:text-[#929AAF]">
+                <div
+                  data-testid="vesper-adaptive-mode-bar"
+                  className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D8E0EE] pb-2.5 text-xs text-[#526079] dark:border-[#252D40] dark:text-[#929AAF]"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                        ACTIVITY_MODE_META[lastAssistantMode].badgeClass
+                      }`}
+                    >
+                      {lastAssistantMode === 'learning' ? (
+                        <GraduationCap className="h-3.5 w-3.5" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      <span>{ACTIVITY_MODE_META[lastAssistantMode].label}</span>
+                    </span>
+                    <span className="hidden text-[11px] text-[#526079] sm:inline dark:text-[#929AAF]">
+                      {lastLearningMeta?.topic
+                        ? `Topic: ${lastLearningMeta.topic} (${lastLearningMeta.level || 'adaptive'})`
+                        : ACTIVITY_MODE_META[lastAssistantMode].description}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={handleExportMarkdown}
@@ -1448,15 +1656,27 @@ export function ChatView({
                                 {validSources.slice(0, 6).map((src, idx) => {
                                   const validHref = safeExternalUrl(src.uri);
                                   if (!validHref) return null;
+                                  const dateStamp = src.publishedAt || src.fetchedAt;
+                                  const formattedDate = dateStamp
+                                    ? new Date(dateStamp).toLocaleDateString(undefined, {
+                                        month: 'short',
+                                        day: 'numeric',
+                                      })
+                                    : '';
                                   return (
                                     <a
                                       key={`${msg.id}-src-${idx}`}
                                       href={validHref}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0891B2] transition-colors hover:border-[#22D3EE] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#22D3EE]"
+                                      className="inline-flex max-w-[280px] items-center gap-1 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0891B2] transition-colors hover:border-[#22D3EE] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#22D3EE]"
                                     >
                                       <span className="truncate">{src.title}</span>
+                                      {formattedDate && (
+                                        <span className="shrink-0 font-mono text-[10px] text-[#526079] dark:text-[#929AAF]">
+                                          ({formattedDate})
+                                        </span>
+                                      )}
                                       <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                                     </a>
                                   );
@@ -1465,8 +1685,45 @@ export function ChatView({
                             </div>
                           )}
 
+                          {msg.knowledgeGaps?.hasGap &&
+                            msg.knowledgeGaps.assumptionsOrUnverified.length > 0 && (
+                              <div className="rounded-xl border border-amber-400/40 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
+                                <span className="font-semibold">Uncertainty &amp; Gap Notice:</span>{' '}
+                                {msg.knowledgeGaps.assumptionsOrUnverified[0]}
+                              </div>
+                            )}
+
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <div className="flex flex-wrap items-center gap-2">
+                              {msg.confidenceTier && (
+                                <span
+                                  data-testid="confidence-badge"
+                                  title={
+                                    msg.mirrorScore !== undefined
+                                      ? `Intelligence Mirror quality score: ${msg.mirrorScore}/100`
+                                      : undefined
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
+                                    CONFIDENCE_TIER_STYLES[msg.confidenceTier]
+                                  }`}
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  <span>
+                                    Tier {msg.confidenceTier} ·{' '}
+                                    {msg.confidenceLabel || 'Verified'}
+                                  </span>
+                                </span>
+                              )}
+
+                              {msg.activityMode === 'learning' && msg.learningTopic && (
+                                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                  <GraduationCap className="h-3 w-3" />
+                                  <span>
+                                    {msg.learningLevel || 'adaptive'} · {msg.learningTopic}
+                                  </span>
+                                </span>
+                              )}
+
                               {msg.artifact && (
                                 <button
                                   type="button"
@@ -1477,8 +1734,8 @@ export function ChatView({
                                   <span>Open Live Preview: {msg.artifact.title}</span>
                                 </button>
                               )}
-                              {msg.fileArtifacts &&
-                                msg.fileArtifacts.map((fileArt) => (
+                              {[...(msg.fileArtifacts ?? []), ...(localExportsByMsg[msg.id] ?? [])].map(
+                                (fileArt) => (
                                   <button
                                     key={fileArt.id}
                                     type="button"
@@ -1509,10 +1766,62 @@ export function ChatView({
                                     </span>
                                     <Download className="h-3 w-3" />
                                   </button>
-                                ))}
+                                ),
+                              )}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1">
+                              {authFetch && !msg.artifact && msg.content.trim().length > 20 && (
+                                <div className="relative">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExportMenuMsgId((curr) =>
+                                        curr === msg.id ? null : msg.id,
+                                      )
+                                    }
+                                    aria-expanded={exportMenuMsgId === msg.id}
+                                    aria-label="Export response as Excel, PDF, Word, or PowerPoint"
+                                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
+                                  >
+                                    <FileDown className="h-3.5 w-3.5" />
+                                    <span>
+                                      {exportingFormat?.startsWith(`${msg.id}:`)
+                                        ? 'Exporting...'
+                                        : 'Export'}
+                                    </span>
+                                  </button>
+                                  {exportMenuMsgId === msg.id && (
+                                    <div
+                                      role="menu"
+                                      className="absolute right-0 bottom-full z-30 mb-1.5 flex min-w-[160px] flex-col rounded-xl border border-[#D8E0EE] bg-white p-1 shadow-lg dark:border-[#252D40] dark:bg-[#101525]"
+                                    >
+                                      {(
+                                        [
+                                          { fmt: 'xlsx', label: 'Excel (.xlsx)' },
+                                          { fmt: 'pdf', label: 'PDF Document (.pdf)' },
+                                          { fmt: 'docx', label: 'Word Doc (.docx)' },
+                                          { fmt: 'pptx', label: 'PowerPoint (.pptx)' },
+                                          { fmt: 'csv', label: 'CSV Table (.csv)' },
+                                          { fmt: 'json', label: 'Structured JSON (.json)' },
+                                        ] as const
+                                      ).map((item) => (
+                                        <button
+                                          key={item.fmt}
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() =>
+                                            void handleGenerateAndDownloadExport(msg, item.fmt)
+                                          }
+                                          className="rounded-lg px-2.5 py-1.5 text-left text-xs text-[#0F172A] transition-colors hover:bg-[#EEF2F9] dark:text-[#F5F7FF] dark:hover:bg-[#1A2136]"
+                                        >
+                                          {item.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               {typeof window !== 'undefined' && 'speechSynthesis' in window && (
                                 <button
                                   type="button"
@@ -2133,7 +2442,7 @@ export function ChatView({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/*,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.sql,.csv,.html,.css,.yml,.yaml"
+                accept="image/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.json,.ts,.tsx,.js,.jsx,.py,.sql,.csv,.html,.css,.yml,.yaml"
                 className="hidden"
                 onChange={(e) => {
                   void handleFilesSelected(e.target.files);

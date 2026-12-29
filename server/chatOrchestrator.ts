@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   Conversation,
   DetectedLanguageResult,
+  ExecutionFileArtifact,
   GreetingQuote,
   GroundingSource,
   ImageArtifact,
@@ -17,6 +18,7 @@ import type {
   StructuredTaskPlan,
   VerificationStatus,
   VerifiedFact,
+  VesperActivityMode,
   WebsiteAuditReport,
 } from '../src/types/assistant.ts';
 import {
@@ -52,6 +54,7 @@ import {
   formatConceptGraphBlock,
 } from './knowledge/knowledgeGraph.ts';
 import { hydrateFactsWithSqliteEmbeddings } from './knowledge/embeddingStore.ts';
+import { synthesizeAcrossDocuments } from './knowledge/documentSynthesis.ts';
 import { classifyKnowledgeTaxonomy } from './knowledge/universalTaxonomy.ts';
 import {
   embedText,
@@ -79,6 +82,7 @@ import {
 import {
   getUserPreferences,
   listAuthorizedKnowledgeChunks,
+  listSqlProjects,
   recordTokenUsage,
 } from './sqliteDb.ts';
 import {
@@ -101,6 +105,7 @@ import {
 import { loadSystemPrompt } from './systemPrompt.ts';
 import {
   CODING_AGENT_SYSTEM_PROMPT,
+  analyzeLearningRequest,
   applyWebsiteBuildExecutionOutcome,
   buildReasoningPlan,
   buildSafeEditWorkflow,
@@ -108,12 +113,22 @@ import {
   classifyVesperIntent,
   classifyWebsiteAndGenerateIdeas,
   compressMemoriesToBudget,
+  detectRequestedExportFormat,
   evaluateTaskPlanForTurn,
+  evaluateWithIntelligenceMirror,
+  extractProjectContinuityFromRecord,
   findLatestTaskPlanInHistory,
+  formatProjectContinuityContext,
   formatTaskPlanProgressReport,
   formatTaskPlanSystemDirective,
+  generateStructuredExport,
   mapMemoryNotesToLayers,
   observability,
+  recordLearningProgress,
+  saveExportArtifact,
+  syncMemoryGraphForOwner,
+  type LearningModePlan,
+  type ReasoningPlan,
   type VesperIntentResult,
 } from './core/index.ts';
 import {
@@ -151,6 +166,21 @@ export interface ChatOrchestratorDeps {
   fetchEvidence?: typeof fetchWikipediaAndGoogleEvidence;
 }
 
+function trimAtSentenceOrWordBoundary(text: string, maxLen: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxLen) return clean;
+  const slice = clean.slice(0, maxLen);
+  const lastPeriod = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '), slice.lastIndexOf('। '));
+  if (lastPeriod >= Math.floor(maxLen * 0.45)) {
+    return slice.slice(0, lastPeriod + 1).trim();
+  }
+  const lastSpace = slice.lastIndexOf(' ');
+  if (lastSpace >= Math.floor(maxLen * 0.55)) {
+    return `${slice.slice(0, lastSpace).trim()}...`;
+  }
+  return `${slice.trim()}...`;
+}
+
 function formatLiveEvidenceAnswer(
   topic: string,
   contextText: string,
@@ -172,12 +202,12 @@ function formatLiveEvidenceAnswer(
 
   const primaryBlock = rawBlocks[0];
   const primarySentences = primaryBlock.match(/[^.!?।]+[.!?।]+/g) ?? [primaryBlock];
-  const leadSummary = primarySentences.slice(0, 3).join(' ').trim().slice(0, 650);
-  const remainderPrimary = primarySentences.slice(3, 7).join(' ').trim().slice(0, 650);
+  const leadSummary = trimAtSentenceOrWordBoundary(primarySentences.slice(0, 3).join(' ').trim(), 650);
+  const remainderPrimary = trimAtSentenceOrWordBoundary(primarySentences.slice(3, 7).join(' ').trim(), 650);
 
   const detailPoints = [
     ...(remainderPrimary ? [remainderPrimary] : []),
-    ...rawBlocks.slice(1).map((b) => b.slice(0, 520)),
+    ...rawBlocks.slice(1).map((b) => trimAtSentenceOrWordBoundary(b, 520)),
   ]
     .filter(Boolean)
     .slice(0, 4);
@@ -776,7 +806,7 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
-  // 3. Extract and persist user Memory Notes automatically before Gemini call
+  // 3. Extract and persist user Memory Notes automatically + sync Memory Graph
   const extractedMemories = extractLastingFactsFromMessage(trimmed);
   const { updatedNotes: updatedOwnerMemories } = mergeExtractedMemories(
     ownerMemories,
@@ -785,6 +815,29 @@ export async function executeKestrelChatTurn(input: {
   );
   if (extractedMemories.length > 0) {
     saveAllMemoryNotesForOwner(input.authUser.id, updatedOwnerMemories);
+    try {
+      syncMemoryGraphForOwner({
+        ownerId: input.authUser.id,
+        userName: input.authUser.name,
+        memoryNotes: updatedOwnerMemories,
+      });
+    } catch {
+      // Non-fatal graph sync failure
+    }
+  }
+
+  const learningPlan = analyzeLearningRequest(trimmed);
+  if (learningPlan.isLearningMode) {
+    try {
+      recordLearningProgress({
+        ownerId: input.authUser.id,
+        topic: learningPlan.topic,
+        level: learningPlan.level,
+        incrementQuiz: learningPlan.wantsQuizOrPractice,
+      });
+    } catch {
+      // Non-fatal learning tracker failure
+    }
   }
 
   // 3.5 Structured Task Planning & Execution System (adaptive, zero extra LLM calls)
@@ -1208,9 +1261,23 @@ export async function executeKestrelChatTurn(input: {
   });
   const pastHistoryBlock = formatPastConversationsBlock(pastTurnMatches);
 
+  const projectContinuities = listSqlProjects(input.authUser.id).map(
+    extractProjectContinuityFromRecord,
+  );
+  const projectContinuityBlock = formatProjectContinuityContext(
+    projectContinuities,
+    trimmed,
+  );
+  const docSynthesis = synthesizeAcrossDocuments({
+    query: trimmed,
+    chunks: contextChunksUsed,
+  });
+
   const contextBlock = [
     formatContextBlock(contextChunksUsed),
+    docSynthesis ? docSynthesis.summaryBlock : '',
     formatConceptGraphBlock(graphExpansion),
+    projectContinuityBlock ? `[PROJECT CONTINUITY STATE]\n${projectContinuityBlock}` : '',
     pastHistoryBlock,
     attachmentContext,
   ]
@@ -1231,6 +1298,7 @@ export async function executeKestrelChatTurn(input: {
         : ''
     }`,
     reasoningPlan.directiveBlock,
+    learningPlan.isLearningMode ? learningPlan.directiveBlock : '',
     taskPlanEval.activePlan ? formatTaskPlanSystemDirective(taskPlanEval.activePlan) : '',
     codingDirectiveBlock,
     detectedLanguage.code === 'hi'
@@ -1264,7 +1332,7 @@ export async function executeKestrelChatTurn(input: {
   };
 
   for (const chunk of contextChunksUsed.slice(0, 5)) {
-    if (chunk.sourceType === 'verified_fact') {
+    if (chunk.sourceType === 'verified_fact' && chunk.score >= 0.46) {
       const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
       if (matchedFact?.sourceUrls?.[0]) {
         addDatasetSource(
@@ -1273,7 +1341,7 @@ export async function executeKestrelChatTurn(input: {
           { sourceType: 'verified_fact' },
         );
       }
-    } else if (chunk.sourceType === 'knowledge_document') {
+    } else if (chunk.sourceType === 'knowledge_document' && chunk.score >= 0.35) {
       addDatasetSource(
         `${chunk.title}${chunk.version ? ` (v${chunk.version})` : ''}`,
         chunk.sourceUrl || `kestrel://knowledge/${chunk.sourceId}`,
@@ -1301,10 +1369,14 @@ export async function executeKestrelChatTurn(input: {
 
   // Proactively pre-fetch live web evidence whenever lookup is enabled & needed (feeds Gemini + fallback cleanly)
   const fetchEvidenceFn = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
+  const webLookupQuery =
+    learningPlan.isLearningMode && learningPlan.topic && learningPlan.topic.length < trimmed.length
+      ? learningPlan.topic
+      : trimmed;
   const preFetchedEvidence =
     internetLookupEnabled && !isAmbiguousRef && (needsWebEvidence || enableGoogleSearchForTurn)
       ? await Promise.race([
-          fetchEvidenceFn(trimmed).catch(() => ({
+          fetchEvidenceFn(webLookupQuery).catch(() => ({
             contextText: '',
             sources: [] as GroundingSource[],
           })),
@@ -1457,6 +1529,8 @@ export async function executeKestrelChatTurn(input: {
       reasoningMode: effectiveReasoningMode,
       attachments: input.attachments,
       vesperIntent: intentTraceBase,
+      reasoningPlan,
+      learningPlan,
       taskPlan: taskPlanEval.activePlan ?? undefined,
       tokenUsage: geminiReply.usage,
       steps: [
@@ -1465,6 +1539,24 @@ export async function executeKestrelChatTurn(input: {
           detail: `${vesperIntent.summary} · ${reasoningPlan.taskKind} (${reasoningPlan.complexity})`,
           status: 'done',
         },
+        ...(learningPlan.isLearningMode
+          ? [
+              {
+                label: 'Interactive Learning Mode',
+                detail: `Adapted explanation for ${learningPlan.level} level on "${learningPlan.topic}".`,
+                status: 'done' as const,
+              },
+            ]
+          : []),
+        ...(docSynthesis
+          ? [
+              {
+                label: 'Multi-Document Synthesis',
+                detail: `Synthesized across ${docSynthesis.documentCount} sources (${docSynthesis.contradictions.length} discrepancy alert(s)).`,
+                status: 'done' as const,
+              },
+            ]
+          : []),
         ...(taskPlanEval.activePlan
           ? [
               {
@@ -1541,6 +1633,8 @@ export async function executeKestrelChatTurn(input: {
         artifact: nativeResult.artifact,
         taskPlan: taskPlanEval.activePlan ?? undefined,
         vesperIntent: intentTraceBase,
+        reasoningPlan,
+        learningPlan,
         steps: [
           {
             label: 'Vesper Intent Classification',
@@ -1564,7 +1658,7 @@ export async function executeKestrelChatTurn(input: {
         ? { contextText: '', sources: [] as GroundingSource[] }
         : preFetchedEvidence.contextText
           ? preFetchedEvidence
-          : await fetchEvidenceFn(trimmed).catch(() => ({
+          : await fetchEvidenceFn(webLookupQuery).catch(() => ({
               contextText: '',
               sources: [] as GroundingSource[],
             }));
@@ -1575,9 +1669,9 @@ export async function executeKestrelChatTurn(input: {
     );
 
     const hasWebEvidence = Boolean(synthesized && evidence.sources.length > 0);
-    // Combine authoritative database knowledge + live evidence when partial DB knowledge also matched
+    // Combine authoritative database knowledge + live evidence when partial DB knowledge also matched strongly
     const finalReply = hasWebEvidence
-      ? !isGenericFallback && effectiveChunks.length > 0 && effectiveTopScore >= 0.35
+      ? !isGenericFallback && effectiveChunks.length > 0 && effectiveTopScore >= 0.48
         ? `${synthesized}\n\n### Related Local Knowledge (${effectiveChunks[0].title})\n${effectiveChunks[0].text}`
         : synthesized
       : nativeResult.replyText;
@@ -1602,7 +1696,11 @@ export async function executeKestrelChatTurn(input: {
       providerUsed: 'kestrel-native',
       modelUsed: hasWebEvidence ? 'kestrel-autonomous-evidence-v1' : nativeResult.modelUsed,
       retrievedFromInternet: hasWebEvidence,
-      sources: hasWebEvidence ? [...evidence.sources, ...datasetSources].slice(0, 8) : datasetSources,
+      sources: hasWebEvidence
+        ? effectiveTopScore >= 0.48
+          ? [...evidence.sources, ...datasetSources].slice(0, 8)
+          : evidence.sources.slice(0, 8)
+        : datasetSources,
       memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
       contextChunksUsed: effectiveChunks,
       extractedMemories: extractedMemories.map((m) => m.content),
@@ -1610,12 +1708,23 @@ export async function executeKestrelChatTurn(input: {
       attachments: input.attachments,
       taskPlan: taskPlanEval.activePlan ?? undefined,
       vesperIntent: intentTraceBase,
+      reasoningPlan,
+      learningPlan,
       steps: [
         {
           label: 'Vesper Intent Classification',
           detail: vesperIntent.summary,
           status: 'done',
         },
+        ...(learningPlan.isLearningMode
+          ? [
+              {
+                label: 'Interactive Learning Mode',
+                detail: `Adapted tutoring flow for ${learningPlan.level} level on "${learningPlan.topic}".`,
+                status: 'done' as const,
+              },
+            ]
+          : []),
         {
           label: 'Internet Lookup Pipeline',
           detail: hasWebEvidence
@@ -1626,6 +1735,27 @@ export async function executeKestrelChatTurn(input: {
       ],
     });
   }
+}
+
+function deriveActivityMode(params: {
+  route: RouteDecision;
+  vesperIntent?: PipelineTrace['vesperIntent'];
+  learningPlan?: LearningModePlan;
+  attachments?: MultimodalAttachment[];
+  contextChunksUsed: KnowledgeChunk[];
+  sources: GroundingSource[];
+}): VesperActivityMode {
+  if (params.learningPlan?.isLearningMode) return 'learning';
+  if (params.route === 'website_builder' || params.route === 'image_generator') return 'creating';
+  if (params.vesperIntent?.intent === 'coding') return 'coding';
+  if (
+    params.attachments?.some((a) => a.kind === 'document') ||
+    params.contextChunksUsed.some((c) => c.sourceType === 'knowledge_document')
+  ) {
+    return 'documents';
+  }
+  if (params.route === 'google_search' || params.sources.length > 0) return 'research';
+  return 'general';
 }
 
 function finalizeTurn(params: {
@@ -1647,15 +1777,75 @@ function finalizeTurn(params: {
   steps: PipelineStep[];
   artifact?: ChatMessage['artifact'];
   imageArtifact?: ImageArtifact;
+  fileArtifacts?: ExecutionFileArtifact[];
   reasoningMode?: ReasoningEffort;
   updatedProjectProfiles?: ProjectWebsiteProfile[];
   detectedLanguage?: DetectedLanguageResult;
   attachments?: MultimodalAttachment[];
   vesperIntent?: PipelineTrace['vesperIntent'];
+  reasoningPlan?: ReasoningPlan;
+  learningPlan?: LearningModePlan;
   taskPlan?: StructuredTaskPlan;
   tokenUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }): ExecutedChatTurn {
   const isAdmin = params.authUser.role === 'admin';
+  const mirror = evaluateWithIntelligenceMirror({
+    userText: params.userText,
+    draftReplyText: params.replyText,
+    verificationStatus: params.verificationStatus,
+    providerUsed: params.providerUsed,
+    sources: params.sources,
+    contextChunks: params.contextChunksUsed,
+    reasoningPlan: params.reasoningPlan,
+    hasArtifact: Boolean(params.artifact || params.imageArtifact),
+  });
+
+  const finalReplyText = mirror.repairedReplyText || params.replyText;
+  const activityMode = deriveActivityMode(params);
+
+  // Automatic Structured Export Engine when user requests Excel/Word/PPTX/PDF/CSV export
+  let generatedExports: ExecutionFileArtifact[] | undefined = params.fileArtifacts;
+  const requestedExportFmt = detectRequestedExportFormat(params.userText);
+  if (requestedExportFmt && !params.artifact && !params.imageArtifact) {
+    const previousAssistant = [...params.history]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.content.trim().length > 60);
+    const referencesPrevTurn = /\b(this|that|above|previous|last\s+(?:answer|response|table|list))\b/i.test(
+      params.userText,
+    );
+    const exportSourceContent =
+      referencesPrevTurn && previousAssistant && finalReplyText.length < 320
+        ? previousAssistant.content
+        : finalReplyText;
+    const exportTitle =
+      params.vesperIntent?.topic ||
+      params.userText
+        .replace(/^(?:export|download|convert|save|make this into|turn this into)\s+/i, '')
+        .slice(0, 50) ||
+      'Vesper Export';
+    const exportFile = generateStructuredExport({
+      title: exportTitle,
+      content: exportSourceContent,
+      format: requestedExportFmt,
+    });
+    const artifact = saveExportArtifact(params.authUser.id, exportFile);
+    generatedExports = [...(generatedExports ?? []), artifact];
+  }
+
+  const enrichedSteps: PipelineStep[] =
+    mirror.verificationChecks.length > 0 || mirror.repairsApplied.length > 0
+      ? [
+          ...params.steps,
+          {
+            label: 'Intelligence Mirror & Verification',
+            detail: `Tier ${mirror.confidenceTier} (${mirror.confidenceLabel}) · Score ${mirror.mirrorScore}/100 · ${mirror.verificationChecks.filter((c) => c.ran).length} check(s) run${
+              mirror.repairsApplied.length ? `, ${mirror.repairsApplied.length} self-repair(s)` : ''
+            }.`,
+            status: 'done',
+          },
+        ]
+      : params.steps;
+
   const trace: PipelineTrace | undefined = isAdmin
     ? {
         route: params.route,
@@ -1677,9 +1867,18 @@ function finalizeTurn(params: {
         modelUsed: params.modelUsed,
         retrievedFromInternet: params.retrievedFromInternet,
         sources: params.sources,
-        steps: params.steps,
+        steps: enrichedSteps,
         detectedLanguage: params.detectedLanguage,
         ...(params.vesperIntent ? { vesperIntent: params.vesperIntent } : {}),
+        mirror: {
+          confidenceTier: mirror.confidenceTier,
+          confidenceLabel: mirror.confidenceLabel,
+          mirrorScore: mirror.mirrorScore,
+          issuesFound: mirror.issuesFound,
+          repairsApplied: mirror.repairsApplied,
+          verificationChecks: mirror.verificationChecks,
+          knowledgeGaps: mirror.knowledgeGaps,
+        },
       }
     : undefined;
 
@@ -1699,10 +1898,21 @@ function finalizeTurn(params: {
   const assistantMessage: ChatMessage = {
     id: `msg-${crypto.randomUUID().slice(0, 8)}`,
     role: 'assistant',
-    content: params.replyText,
+    content: finalReplyText,
     createdAt: new Date(nowMs + 1).toISOString(),
     sources: params.sources,
     verificationStatus: params.verificationStatus,
+    confidenceTier: mirror.confidenceTier,
+    confidenceLabel: mirror.confidenceLabel,
+    mirrorScore: mirror.mirrorScore,
+    activityMode,
+    ...(params.learningPlan?.isLearningMode
+      ? {
+          learningTopic: params.learningPlan.topic,
+          learningLevel: params.learningPlan.level,
+        }
+      : {}),
+    ...(mirror.knowledgeGaps.hasGap ? { knowledgeGaps: mirror.knowledgeGaps } : {}),
     providerUsed: params.providerUsed,
     modelUsed: params.modelUsed,
     ...(params.reasoningMode ? { reasoningMode: params.reasoningMode } : {}),
@@ -1710,6 +1920,9 @@ function finalizeTurn(params: {
     trace,
     artifact: params.artifact,
     ...(params.imageArtifact ? { imageArtifact: params.imageArtifact } : {}),
+    ...(generatedExports && generatedExports.length > 0
+      ? { fileArtifacts: generatedExports }
+      : {}),
     ...(params.taskPlan ? { taskPlan: params.taskPlan } : {}),
   };
 

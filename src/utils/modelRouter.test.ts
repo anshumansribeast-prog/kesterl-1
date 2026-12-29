@@ -57,7 +57,7 @@ describe('modelRouter', () => {
     });
     assert.deepEqual(
       schedule.map((s) => s.model),
-      [FAST_LITE_MODEL, FAST_LITE_MODEL, FAST_LITE_MODEL],
+      [FAST_LITE_MODEL, FAST_LITE_MODEL],
     );
   });
 

@@ -79,6 +79,15 @@ export function clearModelCooldown(
   cooldownMap.delete(model);
 }
 
+export function isAllModelsCoolingDown(
+  cooldownMap: ReadonlyMap<string, number>,
+  models: readonly string[],
+  nowMs: number = Date.now(),
+): boolean {
+  if (models.length === 0) return false;
+  return models.every((m) => isModelCoolingDown(cooldownMap, m, nowMs));
+}
+
 export function pickModelOrder(options: {
   preferredModel: string;
   secondaryModel?: string;
@@ -116,13 +125,17 @@ export function buildRetrySchedule(options: {
     (m) => !isModelCoolingDown(options.cooldownMap, m, nowMs),
   );
 
+  if (healthy.length === 0) {
+    // Fast single recovery check when all known models are already cooling down
+    return [{ model: ordered[0] ?? FAST_LITE_MODEL, delayMs: 0 }];
+  }
+
   // If only one model is out of cooldown (e.g. primary hit daily quota), focus retries on the healthy one
   if (healthy.length === 1) {
     const active = healthy[0];
     return [
       { model: active, delayMs: 0 },
-      { model: active, delayMs: 500 },
-      { model: active, delayMs: 1100 },
+      { model: active, delayMs: 400 },
     ];
   }
 
@@ -131,7 +144,7 @@ export function buildRetrySchedule(options: {
   return [
     { model: first, delayMs: 0 },
     { model: second, delayMs: 0 },
-    { model: second === FAST_LITE_MODEL ? second : first, delayMs: 600 },
+    { model: second === FAST_LITE_MODEL ? second : first, delayMs: 450 },
   ];
 }
 

@@ -19,6 +19,7 @@ import {
   DEFAULT_COOLDOWN_MS,
   extractReadableError,
   FAST_LITE_MODEL,
+  isAllModelsCoolingDown,
   isDailyQuotaError,
   isModelCoolingDown,
   isQuotaError,
@@ -70,6 +71,46 @@ function getClient(): GoogleGenAI {
       },
     },
   });
+}
+
+/**
+ * Because @google/genai interactions.create retries 429/5xx internally and can hang
+ * up to 8-52s on quota-exhausted keys, probe once in <1.8s when a stall occurs so
+ * Vesper trips the circuit breaker immediately instead of hanging on every turn.
+ */
+async function probeQuotaExhaustedOnTimeout(model: string): Promise<'daily_quota' | 'quota' | 'ok' | 'unknown'> {
+  if (!hasGeminiApiKey()) return 'unknown';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1800);
+  try {
+    const ai = getClient();
+    await ai.models.generateContent({
+      model,
+      contents: 'ok',
+      config: {
+        maxOutputTokens: 2,
+        abortSignal: controller.signal,
+      },
+    });
+    return 'ok';
+  } catch (err) {
+    if (isDailyQuotaError(err)) return 'daily_quota';
+    if (isQuotaError(err)) return 'quota';
+    return 'unknown';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function recordQuotaAcrossKnownModels(kind: 'daily_quota' | 'quota'): void {
+  const ttl = kind === 'daily_quota' ? DAILY_QUOTA_COOLDOWN_MS : 10 * 60 * 1000;
+  const now = Date.now();
+  recordModelCooldown(modelCooldowns, PRIMARY_MODEL, now, ttl);
+  recordModelCooldown(modelCooldowns, FAST_LITE_MODEL, now, ttl);
+}
+
+export function isGeminiQuotaCoolingDown(): boolean {
+  return isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL]);
 }
 
 async function generateWithModelFallback(
@@ -468,10 +509,22 @@ export async function generateChatGptStyleReply(input: {
       )) ||
       (isCodingQuery && input.userText.length > 220));
 
-  const preferredChatModel =
-    requestedMode === 'fast' && !isCodingQuery
-      ? FAST_LITE_MODEL
-      : PRIMARY_MODEL;
+  const isComplexReasoningPrompt =
+    input.userText.length > 140 ||
+    /\b(compare|versus|vs\.?|difference|architecture|explain|analyze|synthesize|step[- ]by[- ]step|tutorial|lesson|refactor|debug|algorithm|design)\b/i.test(
+      input.userText,
+    ) ||
+    Boolean(input.attachments?.some((a) => a.kind === 'image'));
+
+  const isLightTask =
+    requestedMode === 'fast' ||
+    (!isCodingQuery && !isComplexReasoningPrompt && input.userText.length < 110 && requestedMode !== 'deep');
+
+  const preferredChatModel = isLightTask ? FAST_LITE_MODEL : PRIMARY_MODEL;
+
+  if (isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL])) {
+    throw new Error('Gemini quota cooldown active; falling back immediately to Vesper verified engine.');
+  }
 
   const codingDirective =
     isCodingQuery && !input.voiceMode
@@ -743,8 +796,12 @@ export async function generateChatGptStyleReply(input: {
           recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
           continue;
         }
-        if (isTimeout && step.model === PRIMARY_MODEL) {
-          // Promote healthy fallback for 10 min when primary model queue stalls
+        if (isTimeout) {
+          const probe = await probeQuotaExhaustedOnTimeout(step.model);
+          if (probe === 'daily_quota' || probe === 'quota') {
+            recordQuotaAcrossKnownModels(probe);
+            throw new Error(`Gemini ${probe} limit confirmed on ${step.model}; failing over quickly.`);
+          }
           recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
           continue;
         }
@@ -889,9 +946,13 @@ export async function generateWebsiteHtmlWithGemini(input: {
   const systemInstruction =
     'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow EVERY explicit user command faithfully: exact brand/app name, requested software type (e.g. CMMS with Work Orders, Assets, Preventive Maintenance, Spare Parts Inventory & Technicians; CRM; HRMS; School/Hospital/Inventory Management; Kanban; e-commerce; restaurant; etc.), colors, dark/light theme, niche items/products/menu/projects, requested sections, and tone. Never substitute unrelated SaaS pricing pages or shopping carts for management software! Build real, complete, interactive single-file HTML5 software/websites with working CRUD forms, search/filter, status toggles, inline SVG charts/illustrations, realistic clearly-labeled sample data, and sandbox-safe localStorage persistence. Ensure responsive CSS (@media mobile breakpoints, header brand/buttons white-space: nowrap & flex-shrink: 0), zero external CDN/script/image URLs, XSS-safe DOM updates, and zero JavaScript syntax errors. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> document).';
 
+  if (isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL])) {
+    throw new Error('Gemini quota cooldown active; using Vesper domain-native website engine immediately.');
+  }
+
   const ai = getClient();
   const candidates = Array.from(new Set([PRIMARY_MODEL, FAST_LITE_MODEL]));
-  const deadline = Date.now() + 52000;
+  const deadline = Date.now() + 26000;
   let lastError: unknown = new Error('No healthy website generation model available.');
   let raw = '';
   let modelUsed = '';
@@ -904,7 +965,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
     if (remainingMs < 4000) {
       break;
     }
-    const attemptTimeoutMs = Math.min(40000, remainingMs);
+    const attemptTimeoutMs = Math.min(18000, remainingMs);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
     try {
@@ -949,7 +1010,14 @@ export async function generateWebsiteHtmlWithGemini(input: {
       const msg = err instanceof Error ? err.message : String(err);
       if (isDailyQuotaError(err)) {
         recordModelCooldown(modelCooldowns, model, Date.now(), DAILY_QUOTA_COOLDOWN_MS);
-      } else if (isTransientOrQuotaError(err) || /timed out|abort/i.test(msg)) {
+      } else if (/timed out|abort/i.test(msg)) {
+        const probe = await probeQuotaExhaustedOnTimeout(model);
+        if (probe === 'daily_quota' || probe === 'quota') {
+          recordQuotaAcrossKnownModels(probe);
+          break;
+        }
+        recordModelCooldown(modelCooldowns, model, Date.now(), 10 * 60 * 1000);
+      } else if (isTransientOrQuotaError(err)) {
         recordModelCooldown(modelCooldowns, model, Date.now(), Math.max(DEFAULT_COOLDOWN_MS, 90_000));
       }
     } finally {

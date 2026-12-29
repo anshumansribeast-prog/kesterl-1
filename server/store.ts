@@ -43,6 +43,7 @@ import {
 } from './sqliteDb.ts';
 import { createDefaultProjectProfiles } from './websiteAuditor.ts';
 import { toVerifiedFactsFromMaxPack } from './maxKnowledgePack.ts';
+import { generateSemanticConversationTitle } from './core/titleGenerator.ts';
 
 export interface UserRecord {
   id: string;
@@ -683,7 +684,12 @@ export function upsertConversationMessage(
     ((conv.title === 'Admin System Overview' || conv.title === 'Admin Workspace') &&
       conv.messages.length <= 1)
   ) {
-    conv.title = userMessage.content.trim().slice(0, 48) || conv.title;
+    const generatedTitle = generateSemanticConversationTitle({
+      userText: userMessage.content,
+      intent: assistantMessage.trace?.vesperIntent?.intent,
+      artifactTitle: assistantMessage.artifact?.title,
+    });
+    conv.title = generatedTitle || conv.title;
   }
 
   conv.messages.push(userMessage, assistantMessage);

@@ -1,14 +1,28 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Brain,
   Check,
+  GitBranch,
   Pencil,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import type { MemoryCategory, MemoryNote } from '../types/assistant';
+import type {
+  KnowledgeGraphEdge,
+  KnowledgeGraphNode,
+  MemoryCategory,
+  MemoryNote,
+} from '../types/assistant';
+import { safeParseJsonResponse } from '../utils/kestrelApi';
+
+interface MemoryGraphPayload {
+  nodes: Array<KnowledgeGraphNode & { outdated?: boolean; supersededBy?: string }>;
+  edges: KnowledgeGraphEdge[];
+  activePreferences: Array<{ id: string; key: string; summary: string; updatedAt: string }>;
+  supersededMemories: Array<{ id: string; summary: string; supersededBy: string }>;
+}
 
 interface MemoryNotesViewProps {
   notes: MemoryNote[];
@@ -19,6 +33,7 @@ interface MemoryNotesViewProps {
     category: MemoryCategory,
   ) => Promise<void>;
   onDeleteNote: (id: string) => Promise<void>;
+  authFetch?: (input: string, init?: RequestInit) => Promise<Response>;
 }
 
 const CATEGORIES: { value: MemoryCategory; label: string }[] = [
@@ -47,7 +62,12 @@ export function MemoryNotesView({
   onCreateNote,
   onUpdateNote,
   onDeleteNote,
+  authFetch,
 }: MemoryNotesViewProps) {
+  const [viewMode, setViewMode] = useState<'notes' | 'graph'>('notes');
+  const [graphData, setGraphData] = useState<MemoryGraphPayload | null>(null);
+  const [graphLoading, setGraphLoading] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<'all' | MemoryCategory>(
     'all',
@@ -60,6 +80,48 @@ export function MemoryNotesView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editCategory, setEditCategory] = useState<MemoryCategory>('note');
+
+  const loadMemoryGraph = useCallback(async () => {
+    if (!authFetch) return;
+    setGraphLoading(true);
+    try {
+      const res = await authFetch('/api/memory-graph');
+      if (!res.ok) return;
+      const data = await safeParseJsonResponse<MemoryGraphPayload>(res);
+      setGraphData(data);
+    } catch {
+      // ignore transient error
+    } finally {
+      setGraphLoading(false);
+    }
+  }, [authFetch]);
+
+  useEffect(() => {
+    if (viewMode === 'graph') {
+      void loadMemoryGraph();
+    }
+  }, [viewMode, notes.length, loadMemoryGraph]);
+
+  const handleDeleteGraphNode = async (nodeId: string) => {
+    if (!authFetch) return;
+    try {
+      const res = await authFetch(`/api/memory-graph/nodes/${encodeURIComponent(nodeId)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) return;
+      const payload = await safeParseJsonResponse<{ graph?: MemoryGraphPayload }>(res);
+      if (payload.graph) {
+        setGraphData(payload.graph);
+      } else {
+        await loadMemoryGraph();
+      }
+      if (nodeId.startsWith('memnode-')) {
+        await onDeleteNote(nodeId.slice('memnode-'.length)).catch(() => undefined);
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -126,19 +188,163 @@ export function MemoryNotesView({
   return (
     <div className="h-full overflow-y-auto px-4 py-6 md:px-8">
       <div className="mx-auto max-w-4xl space-y-6 animate-vesper-in">
-        <div className="border-b border-zinc-200 pb-5 dark:border-zinc-800">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6]/12 text-[#8B5CF6]">
-              <Brain className="h-4 w-4" />
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-5 dark:border-zinc-800">
+          <div>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6]/12 text-[#8B5CF6]">
+                <Brain className="h-4 w-4" />
+              </div>
+              <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+                Memory &amp; Graph
+              </h1>
             </div>
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-              Memory Notes
-            </h1>
+            <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+              Facts, preferences, and project relationships Vesper remembers across chats—view, edit, or delete anytime.
+            </p>
           </div>
-          <p className="mt-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-            Facts Vesper remembers about you across chats—like your name, projects, preferences, and goals. Add, edit, or delete notes anytime.
-          </p>
+          {authFetch && (
+            <div
+              role="tablist"
+              aria-label="Memory workspace mode"
+              className="inline-flex rounded-xl border border-[#D8E0EE] bg-white p-1 dark:border-[#252D40] dark:bg-[#101525]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'notes'}
+                onClick={() => setViewMode('notes')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  viewMode === 'notes'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
+                }`}
+              >
+                Memory Notes ({notes.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewMode === 'graph'}
+                onClick={() => setViewMode('graph')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  viewMode === 'graph'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
+                }`}
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+                <span>Memory Graph</span>
+              </button>
+            </div>
+          )}
         </div>
+
+        {viewMode === 'graph' && authFetch ? (
+          <section aria-label="Connected Memory Graph" className="space-y-4">
+            {graphLoading && !graphData ? (
+              <div className="rounded-2xl border border-[#D8E0EE] bg-white p-6 text-xs text-zinc-500 dark:border-[#252D40] dark:bg-[#101525]">
+                Loading Memory Graph...
+              </div>
+            ) : (
+              <>
+                {graphData && graphData.activePreferences.length > 0 && (
+                  <div className="rounded-2xl border border-[#D8E0EE] bg-white p-4 dark:border-[#252D40] dark:bg-[#101525]">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Active Resolved Preferences ({graphData.activePreferences.length})
+                    </h2>
+                    <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                      {graphData.activePreferences.map((pref) => (
+                        <div
+                          key={pref.id}
+                          className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-xs text-[#0F172A] dark:text-[#F5F7FF]"
+                        >
+                          <div className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            {pref.key}
+                          </div>
+                          <div className="mt-0.5 text-zinc-700 dark:text-zinc-200">{pref.summary}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {graphData && graphData.supersededMemories.length > 0 && (
+                  <div className="rounded-2xl border border-amber-400/40 bg-amber-50/70 p-4 dark:border-amber-500/30 dark:bg-amber-950/30">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      Outdated / Superseded Memories ({graphData.supersededMemories.length})
+                    </h2>
+                    <ul className="mt-2 space-y-1.5 text-xs text-amber-900 dark:text-amber-100">
+                      {graphData.supersededMemories.map((sup) => (
+                        <li key={sup.id}>
+                          <span className="line-through opacity-75">{sup.summary}</span>{' '}
+                          <span className="font-medium">→ Replaced by: {sup.supersededBy}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="rounded-2xl border border-[#D8E0EE] bg-white p-4 dark:border-[#252D40] dark:bg-[#101525]">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    Connected Memory Nodes ({graphData?.nodes.length ?? 0}) &amp; Relationships ({graphData?.edges.length ?? 0})
+                  </h2>
+                  {(!graphData || graphData.nodes.length === 0) ? (
+                    <p className="mt-3 text-xs text-zinc-500">
+                      Save a memory note or project specification to populate your connected Memory Graph.
+                    </p>
+                  ) : (
+                    <ul className="mt-3 space-y-2">
+                      {graphData.nodes.map((node) => {
+                        const outgoing = graphData.edges.filter((e) => e.source === node.id);
+                        return (
+                          <li
+                            key={node.id}
+                            className="flex items-start justify-between gap-3 rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] p-3 text-xs dark:border-[#252D40] dark:bg-[#090B12]"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded-md border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-[#7C3AED] dark:text-[#B9A2FF]">
+                                  {node.nodeType}
+                                </span>
+                                <span className="font-medium text-[#0F172A] dark:text-[#F5F7FF]">
+                                  {node.label}
+                                </span>
+                                {node.outdated && (
+                                  <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                    Outdated
+                                  </span>
+                                )}
+                              </div>
+                              {node.summary && node.summary !== node.label && (
+                                <p className="text-zinc-600 dark:text-zinc-400">{node.summary}</p>
+                              )}
+                              {outgoing.length > 0 && (
+                                <div className="font-mono text-[11px] text-[#0891B2] dark:text-[#22D3EE]">
+                                  {outgoing.slice(0, 4).map((e) => e.relation).join(' · ')}
+                                </div>
+                              )}
+                            </div>
+                            {node.nodeType !== 'user' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteGraphNode(node.id)}
+                                aria-label={`Delete graph node: ${node.label}`}
+                                className="shrink-0 rounded-lg px-2 py-1 text-[11px] text-zinc-500 hover:bg-red-50 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </>
+            )}
+          </section>
+        ) : (
+          <>
 
         <form
           onSubmit={handleAdd}
@@ -344,6 +550,8 @@ export function MemoryNotesView({
               );
             })}
           </ul>
+        )}
+          </>
         )}
       </div>
     </div>

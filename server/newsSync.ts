@@ -23,30 +23,127 @@ export function cleanEvidenceSearchQuery(query: string): string {
   const unicodeClean = query
     .replace(/[^\p{L}\p{M}\p{N}\s&+/.-]/gu, ' ')
     .replace(/\s+/g, ' ')
+    .replace(/[?.!]+$/g, '')
     .trim();
 
-  let stripped = unicodeClean
-    .replace(
-      /^(?:can\s+you\s+(?:please\s+)?|could\s+you\s+(?:please\s+)?|please\s+|tell\s+me\s+(?:about\s+)?|give\s+me\s+(?:an?\s+)?(?:overview\s+of\s+)?|show\s+me\s+)/i,
-      '',
-    )
-    .replace(
-      /^(?:what(?:'s|\s+is|\s+are|\s+does|\s+do|\s+were|\s+was)|who(?:'s|\s+is|\s+are|\s+was|\s+were)|where(?:'s|\s+is|\s+are)|when\s+(?:did|was|were|is)|why\s+(?:do|does|did|is|are)|how\s+(?:do|does|did|is|are)|define|describe|explain|difference\s+between|overview\s+of|meaning\s+of)\s+/i,
-      '',
-    )
-    .replace(/^(?:the|a|an|my|our|your)\s+/i, '')
+  let stripped = unicodeClean;
+  for (let pass = 0; pass < 2; pass += 1) {
+    stripped = stripped
+      .replace(
+        /^(?:can\s+you\s+(?:please\s+)?|could\s+you\s+(?:please\s+)?|please\s+|tell\s+me\s+(?:about\s+)?|give\s+me\s+(?:an?\s+)?(?:overview\s+of\s+)?|show\s+me\s+)/i,
+        '',
+      )
+      .replace(
+        /^(?:what(?:'s|\s+is|\s+are|\s+does|\s+do|\s+were|\s+was)|who(?:'s|\s+is|\s+are|\s+was|\s+were)|where(?:'s|\s+is|\s+are)|when\s+(?:did|was|were|is)|why\s+(?:do|does|did|is|are)|how\s+(?:do|does|did|is|are)|define|describe|explain|compare|(?:the\s+)?(?:key\s+)?differences?\s+between|(?:the\s+)?comparison\s+(?:of|between)|overview\s+of|meaning\s+of)\s+/i,
+        '',
+      )
+      .replace(
+        /\s+(?:with\s+(?:a\s+)?(?:compact|short|brief|detailed|simple)?\s*(?:comparison\s+table|table|examples?|code|diagram|bullets?|bullet\s+points?|summary)|(?:in|as)\s+(?:a\s+)?(?:comparison\s+)?(?:table|bullet\s+points?|markdown|simple\s+terms|detail|plain\s+english)|step\s+by\s+step|like\s+i(?:'m|\s+am)\s+a\s+beginner)[.\s]*$/i,
+        '',
+      )
+      .replace(/^(?:the|a|an|my|our|your)\s+/i, '')
+      .trim();
+  }
+
+  stripped = stripped
     .replace(/\s+(?:mean|means|work|works|do|does|act|function|functions)$/i, '')
     .replace(
       /(?:क्या\s+है|क्या\s+हैं|कैसे\s+होता\s+है|कैसे\s+काम\s+करता\s+है|कैसे\s+काम\s+करते\s+हैं|के\s+बारे\s+में\s+बताओ|के\s+बारे\s+में\s+बताइए|समझाओ|बताओ|बताइए)/g,
       ' ',
     )
+    .replace(/^(?:the|a|an|my|our|your)\s+/i, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Strip trailing conversational fillers after initial pass (e.g. "in the human body" keeps key nouns intact)
-  stripped = stripped.replace(/^(?:the|a|an|my|our|your)\s+/i, '').trim();
-
   return (stripped.length >= 2 ? stripped : unicodeClean).slice(0, 140);
+}
+
+export function splitComparisonEntities(cleanQuery: string, originalQuery: string): string[] {
+  const isComparisonPrompt = /\b(difference|differences|compare|comparison|versus|vs\.?|trade-?offs?)\b/i.test(
+    originalQuery,
+  );
+  const vsSplit = cleanQuery
+    .split(/\s+(?:vs\.?|versus)\s+/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2);
+  if (vsSplit.length >= 2 && vsSplit.length <= 3) {
+    return vsSplit;
+  }
+
+  if (isComparisonPrompt) {
+    const andSplit = cleanQuery
+      .split(/\s+(?:and|or|,|&)\s+/i)
+      .map((s) => s.replace(/^(?:between|the)\s+/i, '').trim())
+      .filter((s) => s.length >= 2);
+    if (andSplit.length >= 2 && andSplit.length <= 3) {
+      return andSplit;
+    }
+  }
+
+  return [];
+}
+
+const RELEVANCE_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'between', 'from', 'that', 'this', 'what', 'which',
+  'explain', 'compare', 'difference', 'differences', 'table', 'compact', 'overview',
+  'meaning', 'guide', 'about', 'into', 'how', 'why', 'when', 'where', 'uses', 'used',
+]);
+
+export function extractTopicFocusTokens(query: string): string[] {
+  const clean = cleanEvidenceSearchQuery(query).toLowerCase();
+  const raw = clean
+    .split(/[^a-z0-9\u0900-\u097f_+#.-]+/i)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !RELEVANCE_STOP_WORDS.has(t));
+  return Array.from(new Set(raw));
+}
+
+export function isEvidenceRelevantToQuery(input: {
+  title: string;
+  bodyText: string;
+  focusTokens: string[];
+  entityQueries?: string[];
+}): boolean {
+  if (input.focusTokens.length === 0) return true;
+  const titleLower = input.title.toLowerCase();
+  const hay = `${titleLower} ${input.bodyText.slice(0, 800).toLowerCase()}`;
+
+  // Strong check for short acronyms / explicit entities like TCP, UDP, DNS, SQL, CMMS
+  const entities = (input.entityQueries ?? []).map((e) => e.toLowerCase().trim()).filter(Boolean);
+  for (const ent of entities) {
+    const aliasTitle = TECHNICAL_WIKI_ALIASES[ent]?.toLowerCase();
+    if (
+      titleLower === ent ||
+      titleLower.includes(ent) ||
+      (aliasTitle && (titleLower === aliasTitle || titleLower.includes(aliasTitle)))
+    ) {
+      return true;
+    }
+  }
+  for (const tok of input.focusTokens) {
+    const aliasTitle = TECHNICAL_WIKI_ALIASES[tok]?.toLowerCase();
+    if (aliasTitle && (titleLower === aliasTitle || titleLower.includes(aliasTitle))) {
+      return true;
+    }
+  }
+
+  const matched = input.focusTokens.filter((tok) => {
+    if (tok.length <= 3) {
+      return new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(hay);
+    }
+    return hay.includes(tok);
+  });
+
+  if (input.focusTokens.length === 1 || entities.length >= 2) {
+    return matched.length >= 1;
+  }
+  // Require at least 1 strong token in title OR >= 2 focus tokens across title+opening extract
+  const titleMatch = input.focusTokens.some((tok) =>
+    tok.length <= 3
+      ? new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(titleLower)
+      : titleLower.includes(tok),
+  );
+  return titleMatch || matched.length >= Math.min(2, input.focusTokens.length);
 }
 
 export function extractEnglishAndTechnicalSearchTerms(query: string): string {
@@ -250,6 +347,27 @@ interface WikiSearchItem {
   snippet?: string;
 }
 
+const TECHNICAL_WIKI_ALIASES: Record<string, string> = {
+  tcp: 'Transmission Control Protocol',
+  udp: 'User Datagram Protocol',
+  http: 'Hypertext Transfer Protocol',
+  https: 'HTTPS',
+  dns: 'Domain Name System',
+  sql: 'SQL',
+  nosql: 'NoSQL',
+  api: 'API',
+  rest: 'Representational state transfer',
+  grpc: 'gRPC',
+  cmms: 'Computerized maintenance management system',
+  erp: 'Enterprise resource planning',
+  crm: 'Customer relationship management',
+  cpu: 'Central processing unit',
+  gpu: 'Graphics processing unit',
+  ram: 'Random-access memory',
+  jwt: 'JSON Web Token',
+  oauth: 'OAuth',
+};
+
 async function fetchWikipediaSummaryNotes(input: {
   wikiHost: 'en.wikipedia.org' | 'hi.wikipedia.org' | 'simple.wikipedia.org';
   searchQuery: string;
@@ -257,11 +375,18 @@ async function fetchWikipediaSummaryNotes(input: {
   maxResults?: number;
 }): Promise<{ title: string; uri: string; extract: string }[]> {
   if (!input.searchQuery || input.searchQuery.trim().length < 2) return [];
+  const rawTrimmed = input.searchQuery.trim();
+  const normalizedAlias =
+    input.wikiHost === 'en.wikipedia.org'
+      ? TECHNICAL_WIKI_ALIASES[rawTrimmed.toLowerCase()]
+      : undefined;
+  const effectiveSearchQuery = normalizedAlias || rawTrimmed;
   try {
+    const fetchLimit = Math.max(input.maxResults ?? 2, 4);
     const searchRes = await fetch(
       `https://${input.wikiHost}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-        input.searchQuery.trim(),
-      )}&format=json&srlimit=${input.maxResults ?? 2}`,
+        effectiveSearchQuery,
+      )}&format=json&srlimit=${fetchLimit}`,
       {
         signal: input.signal,
         headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
@@ -275,7 +400,7 @@ async function fetchWikipediaSummaryNotes(input: {
     let hits = wikiJson?.query?.search ?? [];
 
     if (hits.length === 0) {
-      const shortPhrase = input.searchQuery
+      const shortPhrase = effectiveSearchQuery
         .split(/[,:;()]|\band\b|\bvs\b|और|या/i)[0]
         ?.trim()
         .split(/\s+/)
@@ -284,12 +409,12 @@ async function fetchWikipediaSummaryNotes(input: {
       if (
         shortPhrase &&
         shortPhrase.length >= 3 &&
-        shortPhrase.toLowerCase() !== input.searchQuery.toLowerCase()
+        shortPhrase.toLowerCase() !== effectiveSearchQuery.toLowerCase()
       ) {
         const fallbackRes = await fetch(
           `https://${input.wikiHost}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
             shortPhrase,
-          )}&format=json&srlimit=2`,
+          )}&format=json&srlimit=3`,
           {
             signal: input.signal,
             headers: { 'User-Agent': 'KestrelPersonalAI/1.0 (+research-verification)' },
@@ -304,10 +429,18 @@ async function fetchWikipediaSummaryNotes(input: {
       }
     }
 
-    const topTitles = hits
+    const qLower = effectiveSearchQuery.toLowerCase();
+    const rankedTitles = hits
       .map((h) => h.title?.trim())
       .filter((t): t is string => Boolean(t))
-      .slice(0, input.maxResults ?? 2);
+      .sort((a, b) => {
+        const aExact = a.toLowerCase() === qLower ? -3 : a.toLowerCase().startsWith(qLower) ? -1 : 0;
+        const bExact = b.toLowerCase() === qLower ? -3 : b.toLowerCase().startsWith(qLower) ? -1 : 0;
+        if (aExact !== bExact) return aExact - bExact;
+        return a.length - b.length;
+      });
+
+    const topTitles = rankedTitles.slice(0, input.maxResults ?? 2);
 
     if (topTitles.length === 0) return [];
 
@@ -556,26 +689,33 @@ async function fetchStackOverflowEvidence(
 
 export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   contextText: string;
-  sources: { title: string; uri: string }[];
+  sources: { title: string; uri: string; publishedAt?: string; fetchedAt?: string }[];
+  fetchedAt?: string;
 }> {
   const plan = buildBilingualSearchQueries(query);
   const cleanQuery = plan.primaryCleanQuery;
+  const fetchedAt = new Date().toISOString();
   if (!cleanQuery) {
-    return { contextText: '', sources: [] };
+    return { contextText: '', sources: [], fetchedAt };
   }
 
-  const sources: { title: string; uri: string }[] = [];
+  const sources: { title: string; uri: string; publishedAt?: string; fetchedAt?: string }[] = [];
   const seenUris = new Set<string>();
   const notes: string[] = [];
 
-  const addSource = (title: string, uri: string) => {
+  const addSource = (title: string, uri: string, publishedAt?: string) => {
     try {
       const parsed = new URL(uri);
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
       const cleanUri = parsed.toString();
       if (seenUris.has(cleanUri)) return;
       seenUris.add(cleanUri);
-      sources.push({ title: title.trim().slice(0, 140) || parsed.hostname, uri: cleanUri });
+      sources.push({
+        title: title.trim().slice(0, 140) || parsed.hostname,
+        uri: cleanUri,
+        ...(publishedAt ? { publishedAt } : {}),
+        fetchedAt,
+      });
     } catch {
       // Ignore malformed URI
     }
@@ -593,14 +733,21 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   );
   const { primaryTokens, bridgeTokens } = expandBilingualTokens(rawKeywords);
   const filterKeywords = Array.from(new Set([...primaryTokens, ...bridgeTokens]));
+  const focusTokens = extractTopicFocusTokens(query);
+  const comparisonEntities = splitComparisonEntities(cleanQuery, query);
 
   const ddgQuery = plan.englishTechnicalQuery || cleanQuery;
   const codingSearchQuery = plan.englishTechnicalQuery || cleanQuery;
 
   try {
+    const enWikiQueries =
+      comparisonEntities.length >= 2
+        ? comparisonEntities
+        : [plan.hasHindiScript ? plan.englishTechnicalQuery || '' : cleanQuery];
+
     const [
       hiWikiResults,
-      enWikiResults,
+      enWikiGroups,
       ddgResult,
       mdnResults,
       soResults,
@@ -614,14 +761,18 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
             maxResults: 2,
           })
         : Promise.resolve([]),
-      fetchWikipediaSummaryNotes({
-        wikiHost: 'en.wikipedia.org',
-        searchQuery: plan.hasHindiScript
-          ? plan.englishTechnicalQuery || ''
-          : cleanQuery,
-        signal: controller.signal,
-        maxResults: 3,
-      }),
+      Promise.all(
+        enWikiQueries
+          .filter(Boolean)
+          .map((qItem) =>
+            fetchWikipediaSummaryNotes({
+              wikiHost: 'en.wikipedia.org',
+              searchQuery: qItem,
+              signal: controller.signal,
+              maxResults: comparisonEntities.length >= 2 ? 1 : 3,
+            }),
+          ),
+      ),
       fetchDuckDuckGoInstantAnswer(ddgQuery, controller.signal),
       plan.isCodingQuery
         ? fetchMdnDocsEvidence(codingSearchQuery, controller.signal)
@@ -634,34 +785,62 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
         : Promise.resolve([] as ParsedNewsItem[]),
     ]);
 
-    const combinedWiki = [...hiWikiResults, ...enWikiResults];
+    const enWikiResults = enWikiGroups.flat();
+    const combinedWiki = [...hiWikiResults, ...enWikiResults].filter((item) =>
+      isEvidenceRelevantToQuery({
+        title: item.title,
+        bodyText: item.extract,
+        focusTokens,
+        entityQueries: comparisonEntities,
+      }),
+    );
+
     if (combinedWiki.length === 0 && ddgQuery.length >= 2) {
       const simpleWikiFallback = await fetchWikipediaSummaryNotes({
         wikiHost: 'simple.wikipedia.org',
-        searchQuery: ddgQuery,
+        searchQuery: comparisonEntities[0] || ddgQuery,
         signal: controller.signal,
         maxResults: 2,
       });
-      combinedWiki.push(...simpleWikiFallback);
+      for (const item of simpleWikiFallback) {
+        if (
+          isEvidenceRelevantToQuery({
+            title: item.title,
+            bodyText: item.extract,
+            focusTokens,
+            entityQueries: comparisonEntities,
+          })
+        ) {
+          combinedWiki.push(item);
+        }
+      }
     }
 
     for (const s of combinedWiki) {
-      addSource(`Wikipedia — ${s.title}`, s.uri);
-      notes.push(`Wikipedia (${s.title}): ${s.extract}`);
+      addSource(`Wikipedia — ${s.title}`, s.uri, fetchedAt);
+      notes.push(`Wikipedia (${s.title}, retrieved ${fetchedAt.slice(0, 10)}): ${s.extract}`);
     }
 
-    if (ddgResult) {
-      addSource(ddgResult.title, ddgResult.uri);
-      notes.push(`${ddgResult.title}: ${ddgResult.text}`);
+    if (
+      ddgResult &&
+      isEvidenceRelevantToQuery({
+        title: ddgResult.title,
+        bodyText: ddgResult.text,
+        focusTokens,
+        entityQueries: comparisonEntities,
+      })
+    ) {
+      addSource(ddgResult.title, ddgResult.uri, fetchedAt);
+      notes.push(`${ddgResult.title} (retrieved ${fetchedAt.slice(0, 10)}): ${ddgResult.text}`);
     }
 
     for (const m of mdnResults) {
-      addSource(m.title, m.uri);
+      addSource(m.title, m.uri, fetchedAt);
       notes.push(`${m.title}: ${m.summary}`);
     }
 
     for (const so of soResults) {
-      addSource(so.title, so.uri);
+      addSource(so.title, so.uri, fetchedAt);
       notes.push(`${so.title}: ${so.summary}`);
     }
 
@@ -673,7 +852,7 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
 
     const effectiveNews = newsItems.length > 0 ? newsItems : rawNewsItems.slice(0, 2);
     for (const item of effectiveNews.slice(0, 3)) {
-      addSource(`${item.publisher}: ${item.title}`, item.link);
+      addSource(`${item.publisher}: ${item.title}`, item.link, item.pubDate || fetchedAt);
       notes.push(
         `Live News (${item.publisher}, ${item.pubDate}): ${stripHtmlAndDecodeEntities(item.title)} — ${stripHtmlAndDecodeEntities(item.snippet)}`,
       );
@@ -685,5 +864,6 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   return {
     contextText: notes.join('\n\n'),
     sources: sources.slice(0, 8),
+    fetchedAt,
   };
 }

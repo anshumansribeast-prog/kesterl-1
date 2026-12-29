@@ -18,8 +18,17 @@ import { encryptSecret, isVaultSecretConfigured, maskSecret } from './server/cry
 import { logger } from './server/logger.ts';
 import { createRateLimiter } from './server/rateLimiter.ts';
 import {
+  deleteGraphNodeForOwner,
+  extractProjectContinuityFromRecord,
+  generateStructuredExport,
+  getExportArtifactForOwner,
   getVesperArchitectureSnapshot,
+  listLearningProgress,
   observability,
+  saveExportArtifact,
+  syncMemoryGraphForOwner,
+  upsertProjectContinuityState,
+  type ExportFormat,
 } from './server/core/index.ts';
 import { splitTextPreservingSurrogates } from './src/utils/sseStream.ts';
 import {
@@ -761,6 +770,89 @@ async function createApp() {
     }
   });
 
+  // Dynamic Structured Output Engine (.xlsx, .docx, .pptx, .pdf, .csv, .json, .md, .txt)
+  app.post('/api/exports/generate', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const { title, content, format } = req.body ?? {};
+    const validFormats: ExportFormat[] = ['xlsx', 'docx', 'pptx', 'pdf', 'csv', 'json', 'md', 'txt'];
+    if (
+      typeof content !== 'string' ||
+      !content.trim() ||
+      typeof format !== 'string' ||
+      !validFormats.includes(format as ExportFormat)
+    ) {
+      res.status(400).json({
+        error: 'Valid content and format (xlsx, docx, pptx, pdf, csv, json, md, txt) are required.',
+      });
+      return;
+    }
+
+    const file = generateStructuredExport({
+      title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : 'Vesper Export',
+      content: content.slice(0, 120_000),
+      format: format as ExportFormat,
+    });
+    const artifact = saveExportArtifact(authUser.id, file);
+    res.status(201).json({ artifact });
+  });
+
+  app.get('/api/exports/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const file = getExportArtifactForOwner(req.authUser!.id, String(req.params.id));
+    if (!file) {
+      res.status(404).json({ error: 'Export file not found or expired.' });
+      return;
+    }
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.filename.replace(/"/g, '')}"`,
+    );
+    res.send(file.buffer);
+  });
+
+  // Vesper Memory Graph & Learning Progress APIs (owner-isolated)
+  app.get('/api/memory-graph', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const memoryNotes = listMemoryNotesForOwner(authUser.id);
+    const graph = syncMemoryGraphForOwner({
+      ownerId: authUser.id,
+      userName: authUser.name,
+      memoryNotes,
+    });
+    res.json(graph);
+  });
+
+  app.delete('/api/memory-graph/nodes/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+    const authUser = req.authUser!;
+    const nodeId = String(req.params.id);
+    if (nodeId.startsWith('memnode-')) {
+      const noteId = nodeId.slice('memnode-'.length);
+      deleteMemoryNote(authUser.id, noteId);
+    }
+    const deleted = deleteGraphNodeForOwner(authUser.id, nodeId);
+    if (!deleted && !nodeId.startsWith('memnode-')) {
+      res.status(404).json({ error: 'Memory graph node not found.' });
+      return;
+    }
+    const memoryNotes = listMemoryNotesForOwner(authUser.id);
+    const graph = syncMemoryGraphForOwner({
+      ownerId: authUser.id,
+      userName: authUser.name,
+      memoryNotes,
+    });
+    res.json({
+      deleted: true,
+      graph,
+      snapshot: getSnapshotForUser(authUser),
+    });
+  });
+
+  app.get('/api/learning/progress', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.json({
+      progress: listLearningProgress(req.authUser!.id),
+    });
+  });
+
   app.get('/api/admin/architecture', requireAdmin, async (_req, res) => {
     try {
       const snapshot = await getVesperArchitectureSnapshot();
@@ -821,6 +913,7 @@ async function createApp() {
           mimeType: saved.mimeType,
           sizeBytes: saved.sizeBytes,
           hasExtractedText: saved.extractedText.length > 0,
+          extractedTextPreview: saved.extractedText.slice(0, 6000),
           createdAt:
             saved.createdAt instanceof Date ? saved.createdAt.toISOString() : saved.createdAt,
         },
@@ -2979,13 +3072,15 @@ async function createApp() {
     },
   );
 
-  // --- Project Centre ---
+  // --- Project Centre & Project Continuity Engine ---
   app.get(
     '/api/projects/overview',
     requireAuth,
     (req: AuthenticatedRequest, res) => {
+      const sqlProjects = listSqlProjects(req.authUser!.id);
       res.json({
-        sqlProjects: listSqlProjects(req.authUser!.id),
+        sqlProjects,
+        projectContinuity: sqlProjects.map(extractProjectContinuityFromRecord),
         projectMemories: listCategorizedMemories(req.authUser!.id, 'project', 60),
       });
     },
@@ -3013,9 +3108,60 @@ async function createApp() {
             ? architectureDecisions.trim()
             : '',
       });
+      const sqlProjects = listSqlProjects(req.authUser!.id);
       res.status(201).json({
         project: saved,
-        sqlProjects: listSqlProjects(req.authUser!.id),
+        sqlProjects,
+        projectContinuity: sqlProjects.map(extractProjectContinuityFromRecord),
+      });
+    },
+  );
+
+  app.post(
+    '/api/projects/continuity',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const {
+        projectId,
+        projectName,
+        objective,
+        architecture,
+        stack,
+        components,
+        knownBugs,
+        completedTasks,
+        pendingTasks,
+        decisions,
+      } = req.body ?? {};
+      if (typeof projectName !== 'string' || projectName.trim().length < 2) {
+        res.status(400).json({ error: 'projectName is required.' });
+        return;
+      }
+      const asList = (v: unknown) =>
+        Array.isArray(v)
+          ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
+          : typeof v === 'string'
+            ? v.split(/,|\n/).map((s) => s.trim()).filter(Boolean)
+            : [];
+
+      const continuity = upsertProjectContinuityState(req.authUser!.id, {
+        projectId: typeof projectId === 'string' ? projectId : undefined,
+        projectName: projectName.trim(),
+        objective: typeof objective === 'string' ? objective.trim() : '',
+        architecture: typeof architecture === 'string' ? architecture.trim() : '',
+        stack: asList(stack),
+        components: asList(components),
+        knownBugs: asList(knownBugs),
+        completedTasks: asList(completedTasks),
+        pendingTasks: asList(pendingTasks),
+        decisions: asList(decisions),
+      });
+
+      const sqlProjects = listSqlProjects(req.authUser!.id);
+      res.status(201).json({
+        continuity,
+        sqlProjects,
+        projectContinuity: sqlProjects.map(extractProjectContinuityFromRecord),
       });
     },
   );

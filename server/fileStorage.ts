@@ -8,6 +8,10 @@ import {
   pgSaveUploadedFile,
 } from '../src/db/postgresRepo.ts';
 
+import { extractStructuredDocumentText } from './core/documentParser.ts';
+import { chunkDocumentWithHeadings } from './knowledgeIngestion.ts';
+import { saveKnowledgeDocumentWithChunks } from './sqliteDb.ts';
+
 export const UPLOADS_ROOT = path.resolve(process.cwd(), 'data', 'uploads');
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -19,6 +23,10 @@ const ALLOWED_MIME_PREFIXES = [
   'application/javascript',
   'application/typescript',
   'application/csv',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel',
   'image/png',
   'image/jpeg',
   'image/webp',
@@ -48,19 +56,16 @@ function sanitizeOriginalFilename(name: string): string {
   return base.replace(/[^\w.\- ]+/g, '_').slice(0, 160) || 'upload.txt';
 }
 
-function extractTextFromBuffer(buffer: Buffer, mimeType: string): string {
-  const lower = mimeType.toLowerCase();
-  if (
-    lower.startsWith('text/') ||
-    lower === 'application/json' ||
-    lower === 'application/xml' ||
-    lower === 'application/javascript' ||
-    lower === 'application/typescript' ||
-    lower === 'application/csv'
-  ) {
-    return buffer.toString('utf8').slice(0, 40_000);
+function extractTextFromBuffer(
+  buffer: Buffer,
+  mimeType: string,
+  originalName?: string,
+): string {
+  try {
+    return extractStructuredDocumentText({ buffer, mimeType, originalName }).text;
+  } catch {
+    return '';
   }
-  return '';
 }
 
 export async function saveUserUploadedFile(input: {
@@ -94,7 +99,40 @@ export async function saveUserUploadedFile(input: {
   const fullPath = resolveSafeUploadPath(storedName);
 
   fs.writeFileSync(fullPath, buffer, { mode: 0o600 });
-  const extractedText = extractTextFromBuffer(buffer, input.mimeType);
+  const extractedText = extractTextFromBuffer(buffer, input.mimeType, safeOriginal);
+
+  // Index extracted document text into private owner-scoped SQLite RAG store
+  if (extractedText.trim().length >= 20) {
+    try {
+      const contentHash = crypto.createHash('sha256').update(extractedText).digest('hex');
+      const chunks = chunkDocumentWithHeadings(extractedText, fileId, 520, 75);
+      saveKnowledgeDocumentWithChunks({
+        id: fileId,
+        ownerId: input.ownerId,
+        projectId: input.projectId ?? null,
+        title: safeOriginal,
+        sourceType: 'uploaded_file',
+        version: '1.0.0',
+        licenseStatus: 'user_owned',
+        accessScope: 'private_user',
+        reviewStatus: 'approved',
+        ingestionStatus: 'indexed',
+        qualityWarnings: [],
+        injectionDetected: false,
+        contentHash,
+        rawText: extractedText,
+        chunks: chunks.map((c) => ({
+          id: c.id,
+          chunkIndex: c.chunkIndex,
+          heading: c.heading,
+          content: c.content,
+          tokenCount: c.tokenCount,
+        })),
+      });
+    } catch {
+      // Do not fail file upload if secondary RAG chunking hits a transient SQLite lock
+    }
+  }
 
   const record = await pgSaveUploadedFile({
     id: fileId,

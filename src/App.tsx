@@ -1841,6 +1841,7 @@ export default function App() {
       onCreateNote={handleCreateMemoryNote}
       onUpdateNote={handleUpdateMemoryNote}
       onDeleteNote={handleDeleteMemoryNote}
+      authFetch={authFetch}
     />
   );
 

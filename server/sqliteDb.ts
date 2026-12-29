@@ -454,6 +454,23 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_kcuration_status ON knowledge_curation_reviews(status, updated_at DESC);
     `,
   },
+  {
+    version: 10,
+    name: 'vesper_learning_progress_tracking',
+    sql: `
+      CREATE TABLE IF NOT EXISTS learning_progress (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        level TEXT NOT NULL DEFAULT 'intermediate',
+        concepts_json TEXT NOT NULL DEFAULT '[]',
+        check_questions_answered INTEGER NOT NULL DEFAULT 0,
+        mastery_pct INTEGER NOT NULL DEFAULT 25,
+        last_studied_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_learning_progress_owner ON learning_progress(owner_id, last_studied_at DESC);
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {

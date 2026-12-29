@@ -101,13 +101,20 @@ export function extractLastingFactsFromMessage(
     }
   }
 
-  // 2. Role / profession / location
+  // 2. Role / profession / location (skip analogy phrasing such as "explain X like I'm a beginner")
   const roleMatch = text.match(
     /\bi(?:'m| am) (?:a|an)\s+([a-zA-Z0-9 ,/'-]{3,60}?)(?:\s*(?:\.|,|and i|who|$))/i,
   );
   if (roleMatch && roleMatch[1]) {
+    const matchIndex = roleMatch.index ?? 0;
+    const prefixBefore = text.slice(Math.max(0, matchIndex - 16), matchIndex).toLowerCase();
+    const isAnalogyClause = /\b(like|as if|pretend|assume|suppose)\s*$/i.test(prefixBefore);
     const role = cleanValue(roleMatch[1]);
-    if (role && !/^(bit|little|lot)\b/i.test(role)) {
+    if (
+      role &&
+      !isAnalogyClause &&
+      !/^(bit|little|lot|beginner|kid|child|five|5|dummy|novice)\b/i.test(role)
+    ) {
       pushCandidate({
         content: `User is a ${role}`,
         category: 'identity',

@@ -578,12 +578,46 @@ export interface GroundingSource {
   uri: string;
   documentId?: string;
   sourceType?: 'web' | 'knowledge_document' | 'verified_fact';
+  publishedAt?: string;
+  fetchedAt?: string;
 }
 
 export interface PipelineStep {
   label: string;
   detail: string;
   status: 'done' | 'skipped';
+}
+
+export type VesperActivityMode =
+  | 'coding'
+  | 'research'
+  | 'documents'
+  | 'learning'
+  | 'creating'
+  | 'general';
+
+export type KnowledgeConfidenceTier = 'A' | 'B' | 'C' | 'D';
+
+export interface IntelligenceMirrorTrace {
+  confidenceTier: KnowledgeConfidenceTier;
+  confidenceLabel: string;
+  mirrorScore: number;
+  issuesFound: string[];
+  repairsApplied: string[];
+  verificationChecks: Array<{
+    kind: string;
+    label: string;
+    ran: boolean;
+    passed: boolean;
+    detail: string;
+  }>;
+  knowledgeGaps: {
+    hasGap: boolean;
+    missingTopics: string[];
+    needsExternalResearch: boolean;
+    verifiedClaimsSummary: string[];
+    assumptionsOrUnverified: string[];
+  };
 }
 
 export interface PipelineTrace {
@@ -610,6 +644,7 @@ export interface PipelineTrace {
     websiteComponents?: string[];
     websiteIdeas?: string[];
   };
+  mirror?: IntelligenceMirrorTrace;
 }
 
 export interface WebsiteArtifact {
@@ -705,6 +740,13 @@ export interface ChatMessage {
   createdAt: string;
   sources?: GroundingSource[];
   verificationStatus?: VerificationStatus;
+  confidenceTier?: KnowledgeConfidenceTier;
+  confidenceLabel?: string;
+  mirrorScore?: number;
+  activityMode?: VesperActivityMode;
+  learningTopic?: string;
+  learningLevel?: 'beginner' | 'intermediate' | 'advanced';
+  knowledgeGaps?: IntelligenceMirrorTrace['knowledgeGaps'];
   providerUsed?: ChatProviderUsed;
   modelUsed?: string;
   reasoningMode?: ReasoningEffort;
@@ -719,6 +761,20 @@ export interface ChatMessage {
   taskPlan?: StructuredTaskPlan;
   pinned?: boolean;
   pinnedAt?: string;
+}
+
+export interface ProjectContinuityState {
+  projectId: string;
+  projectName: string;
+  objective: string;
+  architecture: string;
+  stack: string[];
+  components: string[];
+  knownBugs: string[];
+  completedTasks: string[];
+  pendingTasks: string[];
+  decisions: string[];
+  updatedAt: string;
 }
 
 export type UserRole = 'user' | 'admin';
