@@ -983,7 +983,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
                       {project.topicDossier?.category || project.category || 'Topic Research Dossier'}
                     </span>
                     <span className="rounded-sm bg-[#8B5CF6]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#7C3AED] dark:text-[#B9A2FF]">
-                      VERIFIED FACT BASE
+                      TOPIC BRIEF &amp; OUTLINE
                     </span>
                   </div>
                   <h2 className="font-display text-base font-bold text-zinc-950 dark:text-zinc-50">
@@ -1026,7 +1026,7 @@ export function VideoStudioView({ authFetch }: VideoStudioViewProps) {
               {project.topicDossier?.verifiedMetrics && project.topicDossier.verifiedMetrics.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                    Verified Numerical Metrics &amp; Benchmarks
+                    Key Highlights &amp; Planning Targets
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {project.topicDossier.verifiedMetrics.map((metric, mi) => (

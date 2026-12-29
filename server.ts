@@ -228,6 +228,7 @@ import {
   validatePasswordInput,
   validateRegistrationInput,
 } from './src/utils/authValidation.ts';
+import { apiV1Router } from './server/v1/apiRouter.ts';
 
 dotenv.config();
 
@@ -573,6 +574,7 @@ async function createApp() {
   const chatLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60, keyPrefix: 'chat' });
   const uploadLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'upload' });
   const modelTestLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'model-test' });
+  const apiV1Limiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60, keyPrefix: 'api-v1' });
   app.use('/api/auth/login', authLimiter);
   app.use('/api/auth/register', authLimiter);
   app.use('/api/auth/admin-login', authLimiter);
@@ -1030,6 +1032,9 @@ async function createApp() {
     }
   });
 
+  // Vesper Public Developer API Gateway (v1)
+  app.use('/api/v1', apiV1Limiter, apiV1Router);
+
   // Genuine Health Monitoring Endpoints (detailed internals restricted to /api/admin/metrics)
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -1416,8 +1421,20 @@ async function createApp() {
     res.json({ plans: KESTREL_SUBSCRIPTION_PLANS });
   });
 
-  app.get('/api/auth/status', (_req, res) => {
-    res.json(getAdminAuthStatus());
+  app.get('/api/auth/status', async (req, res) => {
+    const token = getBearerToken(req);
+    let authenticated = false;
+    if (token) {
+      try {
+        authenticated = Boolean(await verifySessionTokenPersistent(token));
+      } catch {
+        authenticated = false;
+      }
+    }
+    res.json({
+      ...getAdminAuthStatus(),
+      authenticated,
+    });
   });
 
   app.post('/api/studio/storyboard', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -3645,7 +3662,7 @@ async function createApp() {
       res.json({
         preferences: getUserPreferences(req.authUser!.id),
         languages: SUPPORTED_LANGUAGES,
-        database: getDatabaseDiagnostics(),
+        ...(req.authUser!.role === 'admin' ? { database: getDatabaseDiagnostics() } : {}),
         evaluation: getEvaluationSummary(),
         proposals: listImprovementProposals(),
         subscription,
@@ -3905,6 +3922,10 @@ export class ErrorOverlay extends HTMLElement {}
   const httpServer = http.createServer(app);
   attachWebSocketServer(httpServer);
 
+  httpServer.on('error', (err) => {
+    logger.error('server', `HTTP server error: ${err instanceof Error ? err.message : String(err)}`);
+  });
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     if (isProduction && !process.env.SESSION_SECRET?.trim()) {
       logger.warn('security', 'SESSION_SECRET is not set; using ephemeral in-memory signing secret.');
@@ -3922,6 +3943,13 @@ export class ErrorOverlay extends HTMLElement {}
   };
   process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    logger.warn('server', `Unhandled promise rejection suppressed: ${message}`);
+  });
 }
 
-createApp();
+createApp().catch((err) => {
+  logger.error('server', `Failed to start Vesper server: ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

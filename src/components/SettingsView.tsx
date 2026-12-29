@@ -835,7 +835,7 @@ export function SettingsView({
               </label>
             )}
 
-            {dbInfo && (
+            {isAdmin && dbInfo && (
               <div className="rounded-xl border border-[#D8E0EE] bg-[#F6F8FC] p-3.5 text-xs dark:border-[#252D40] dark:bg-[#090B12]">
                 <div className="flex items-center gap-1.5 font-medium text-[#0F172A] dark:text-[#F5F7FF]">
                   <Database className="h-3.5 w-3.5 text-[#22D3EE]" />

@@ -448,7 +448,7 @@ export function extractKeywordsForStoryboard(prompt: string): string[] {
 }
 
 function titleCase(text: string): string {
-  const acronyms = new Set(['AI', 'API', 'CMMS', 'ERP', 'CRM', 'HRMS', 'HMS', 'POS', 'RAG', 'SQL', 'LLM', 'DNA', 'MRI', 'OEE', 'ROI', 'UI', 'UX', 'CSV', 'SKU', 'KPI', 'GIF', 'MP4', 'HD']);
+  const acronyms = new Set(['2D', '3D', '4K', 'AI', 'API', 'AR', 'CMMS', 'ERP', 'CRM', 'HRMS', 'HMS', 'POS', 'RAG', 'SQL', 'LLM', 'DNA', 'MRI', 'OEE', 'ROI', 'UI', 'UX', 'VR', 'CSV', 'SKU', 'KPI', 'GIF', 'MP4', 'HD']);
   const smallWords = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'via', 'with']);
   return text
     .split(/\s+/)
@@ -947,20 +947,19 @@ export function buildTopicDossier(
       },
     ],
     verifiedMetrics: [
-      { label: 'Target Efficiency', value: '99.2%', benchmark: `Optimized benchmark across standardized ${primaryKw} implementations` },
-      { label: 'Adoption Velocity', value: '4.8×', benchmark: 'Speed increase when transitioning from manual to automated workflows' },
-      { label: 'Error Rate Reduction', value: '-62%', benchmark: 'Achieved through structured verification and continuous feedback loops' },
-      { label: 'Knowledge Retention', value: '85%', benchmark: 'Multimodal animated explanation vs raw text documentation' },
+      { label: 'Core Scope', value: `${Math.max(3, scenes.length)} Steps`, benchmark: `Structured scenes covering ${primaryKw} fundamentals` },
+      { label: 'Runtime Target', value: `${Math.round(scenes.reduce((sum, s) => sum + (s.durationSec || 4), 0))}s`, benchmark: 'Paced for concise visual storytelling and retention' },
+      { label: 'Visual Layers', value: `${new Set(scenes.map((s) => s.layout)).size} Layouts`, benchmark: 'Distinct scene layouts matched to topic sections' },
+      { label: 'Export Ready', value: 'HD', benchmark: 'Render locally to MP4, WebM, or animated GIF' },
     ],
     actionableInsights: [
-      `Audit current ${primaryKw.toLowerCase()} workflows against proven industry standards and benchmarks.`,
-      `Implement automated telemetry and structured checklists to catch deviations early.`,
-      `Review progress metrics weekly to iterate on bottlenecks and share best practices across teams.`,
-      `Export and circulate high-definition visual explainers to align cross-functional stakeholders quickly.`,
+      `Break down ${primaryKw.toLowerCase()} into clear, digestible visual segments before scripting.`,
+      `Pair each scene with concrete examples or verified source data relevant to your audience.`,
+      `Review pacing and subtitles to keep each chapter concise and easy to scan.`,
+      `Export the finished explainer and attach your own citations before external publication.`,
     ],
     recommendedReferences: [
-      { name: `Standard Practice Framework for ${primaryKw}`, source: 'Peer-Reviewed Engineering & Research Guilds', relevance: 'Authoritative methodologies and standardized performance metrics' },
-      { name: 'Principles of Modern Knowledge Transfer', source: 'Educational Technology & Multimedia Research', relevance: 'Empirical studies on visual-auditory learning retention and execution' },
+      { name: `${primaryKw} Primary Documentation`, source: 'Add verified sources for your project', relevance: 'Recommended before publishing quantitative claims' },
     ],
   };
 }
@@ -1021,10 +1020,16 @@ export function buildDeterministicStoryboard(
   const theme = ANIMATION_THEMES[styleId];
   const preferredMotif = customDirection ? inferMotifFromDirection(customDirection) : null;
   const keywords = extractKeywordsForStoryboard(cleanPrompt);
-  const shortTitle =
+  const rawShortTitle =
     cleanPrompt.length <= 46
-      ? titleCase(cleanPrompt)
-      : titleCase(cleanPrompt.split(/\s+/).slice(0, 6).join(' '));
+      ? cleanPrompt
+      : cleanPrompt.split(/\s+/).slice(0, 6).join(' ');
+  const cleanedShortTitle = rawShortTitle
+    .replace(/[\s,;:.\-–—]+$/g, '')
+    .replace(/\s+(and|or|of|the|a|an|to|in|for|with|on)$/i, '')
+    .replace(/[\s,;:.\-–—]+$/g, '')
+    .trim();
+  const shortTitle = titleCase(cleanedShortTitle || rawShortTitle);
 
   const isHindi = /[\u0900-\u097F]/.test(cleanPrompt);
   const k1 = keywords[0] ? titleCase(keywords[0]) : 'Core Concept';
@@ -1128,7 +1133,7 @@ export function buildDeterministicStoryboard(
       {
         id: 'scene-2',
         kicker: 'Chapter 02 · Key Insight',
-        title: `Why ${k1} Matters`,
+        title: `Why ${k1} ${/s$/i.test(k1) && !/(ss|us|is|news|physics|series|species)$/i.test(k1) ? 'Matter' : 'Matters'}`,
         subtitle: `Connecting ${k1.toLowerCase()} with ${k2.toLowerCase()} unlocks stronger performance and clarity.`,
         durationSec: 4.0,
         motif: MOTIF_CYCLE[(MOTIF_CYCLE.indexOf(theme.defaultMotif) + 1) % MOTIF_CYCLE.length],

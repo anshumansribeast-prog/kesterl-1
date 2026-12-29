@@ -147,7 +147,7 @@ const CORE_BENEFITS = [
     num: '02.',
     title: 'Deep Think Reasoning',
     description:
-      'Switch between Fast, Balanced, and Deep Think effort levels with up to 32 turns of persistent context for architecture and code reviews.',
+      'Switch between Fast, Balanced, and Deep Think effort levels with up to 24 turns of persistent context on Pro for architecture and code reviews.',
     icon: Brain,
   },
   {
@@ -397,7 +397,7 @@ export function AuthView({
                   websites cleanly.
                 </p>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#526079] dark:text-[#929AAF]">
-                  <span>01. Free daily starter tier ($0)</span>
+                  <span>01. Free 5-hour starter tier ($0)</span>
                   <span aria-hidden="true">·</span>
                   <span>02. Inline Image Studio (/imagine)</span>
                   <span aria-hidden="true">·</span>
@@ -1061,7 +1061,7 @@ export function AuthView({
                           ? 'Recommended'
                           : plan.maxDailyMessages === null
                             ? 'Unlimited quota'
-                            : `${plan.maxDailyMessages} msgs/day`}
+                            : `${plan.maxDailyMessages} msgs / 5h`}
                       </span>
                     </div>
 

@@ -319,7 +319,10 @@ export async function callProviderCompletion(input: {
   provider: ModelProviderId;
   modelId?: string;
   systemInstruction: string;
+  history?: Array<{ role: string; content: string }>;
   userText: string;
+  temperature?: number;
+  maxTokens?: number;
   ownerId?: string;
   taskType?: ModelTaskType;
 }): Promise<ProviderCompletionResult> {
@@ -355,9 +358,17 @@ export async function callProviderCompletion(input: {
       if (!creds.apiKey) {
         throw new Error('Gemini API key is not configured.');
       }
+      const geminiHistory = (input.history ?? [])
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m, idx) => ({
+          id: `v1-hist-${idx}`,
+          role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+          content: String(m.content || ''),
+          createdAt: new Date().toISOString(),
+        }));
       const reply = await generateChatGptStyleReply({
         systemInstruction: input.systemInstruction,
-        history: [],
+        history: geminiHistory,
         userText: input.userText,
         enableGoogleSearch: false,
         needsWebEvidence: false,
@@ -393,17 +404,28 @@ export async function callProviderCompletion(input: {
         headers['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000';
         headers['X-Title'] = 'Kestrel AI Platform';
       }
+      const priorMessages = (input.history ?? [])
+        .filter((m) => m.role === 'user' || m.role === 'assistant' || m.role === 'system')
+        .map((m) => ({ role: m.role, content: String(m.content || '') }));
+      const payload: Record<string, unknown> = {
+        model: modelId,
+        messages: [
+          ...(input.systemInstruction ? [{ role: 'system', content: input.systemInstruction }] : []),
+          ...priorMessages,
+          { role: 'user', content: input.userText },
+        ],
+      };
+      if (typeof input.temperature === 'number' && Number.isFinite(input.temperature)) {
+        payload.temperature = Math.max(0, Math.min(2, input.temperature));
+      }
+      if (typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens)) {
+        payload.max_tokens = Math.max(1, Math.min(8192, Math.floor(input.maxTokens)));
+      }
       const res = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
         headers,
-        body: JSON.stringify({
-          model: modelId,
-          messages: [
-            { role: 'system', content: input.systemInstruction },
-            { role: 'user', content: input.userText },
-          ],
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(creds.timeoutMs),
       });
       if (!res.ok) {
@@ -439,6 +461,24 @@ export async function callProviderCompletion(input: {
         throw new Error('Unsafe base URL rejected for Anthropic.');
       }
       await assertPublicDnsResolution(new URL(endpoint).hostname);
+      const anthropicHistory = (input.history ?? [])
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          content: String(m.content || ''),
+        }));
+      const anthropicBody: Record<string, unknown> = {
+        model: modelId,
+        max_tokens:
+          typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens)
+            ? Math.max(1, Math.min(8192, Math.floor(input.maxTokens)))
+            : 1500,
+        system: input.systemInstruction,
+        messages: [...anthropicHistory, { role: 'user', content: input.userText }],
+      };
+      if (typeof input.temperature === 'number' && Number.isFinite(input.temperature)) {
+        anthropicBody.temperature = Math.max(0, Math.min(1, input.temperature));
+      }
       const res = await fetch(endpoint, {
         method: 'POST',
         redirect: 'error',
@@ -447,12 +487,7 @@ export async function callProviderCompletion(input: {
           'x-api-key': creds.apiKey,
           'anthropic-version': '2023-06-01',
         },
-        body: JSON.stringify({
-          model: modelId,
-          max_tokens: 1500,
-          system: input.systemInstruction,
-          messages: [{ role: 'user', content: input.userText }],
-        }),
+        body: JSON.stringify(anthropicBody),
         signal: AbortSignal.timeout(creds.timeoutMs),
       });
       if (!res.ok) {
@@ -496,14 +531,26 @@ export async function callProviderCompletion(input: {
       ) {
         throw new Error('Unsafe OLLAMA_BASE_URL metadata host rejected.');
       }
+      const transcript = (input.history ?? [])
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${String(m.content || '')}`)
+        .join('\n\n');
+      const ollamaOptions: Record<string, number> = {};
+      if (typeof input.temperature === 'number' && Number.isFinite(input.temperature)) {
+        ollamaOptions.temperature = Math.max(0, Math.min(2, input.temperature));
+      }
+      if (typeof input.maxTokens === 'number' && Number.isFinite(input.maxTokens)) {
+        ollamaOptions.num_predict = Math.max(1, Math.min(8192, Math.floor(input.maxTokens)));
+      }
       const res = await fetch(parsed.toString(), {
         method: 'POST',
         redirect: 'error',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: modelId,
-          prompt: `${input.systemInstruction}\n\nUser: ${input.userText}`,
+          prompt: [input.systemInstruction, transcript, `User: ${input.userText}`].filter(Boolean).join('\n\n'),
           stream: false,
+          ...(Object.keys(ollamaOptions).length > 0 ? { options: ollamaOptions } : {}),
         }),
         signal: AbortSignal.timeout(creds.timeoutMs),
       });
@@ -657,3 +704,174 @@ export function logModelRouterExecution(input: {
     errorText: input.errorText,
   });
 }
+
+export interface ModelCapabilitySpec {
+  modelId: string;
+  provider: ModelProviderId;
+  displayName: string;
+  contextWindow: number;
+  maxOutputTokens: number;
+  supportsStreaming: boolean;
+  supportsToolCalling: boolean;
+  supportsVision: boolean;
+  supportsStructuredOutput: boolean;
+  costPer1mPromptTokensUsd: number;
+  costPer1mCompletionTokensUsd: number;
+}
+
+export const MODEL_CAPABILITIES: Record<string, ModelCapabilitySpec> = {
+  [PRIMARY_MODEL]: {
+    modelId: PRIMARY_MODEL,
+    provider: 'gemini',
+    displayName: 'Google Gemini 2.5 Pro / Flash',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 8192,
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    supportsVision: true,
+    supportsStructuredOutput: true,
+    costPer1mPromptTokensUsd: 0.075,
+    costPer1mCompletionTokensUsd: 0.30,
+  },
+  [FAST_LITE_MODEL]: {
+    modelId: FAST_LITE_MODEL,
+    provider: 'gemini',
+    displayName: 'Google Gemini Flash-Lite',
+    contextWindow: 1_048_576,
+    maxOutputTokens: 8192,
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    supportsVision: true,
+    supportsStructuredOutput: true,
+    costPer1mPromptTokensUsd: 0.0375,
+    costPer1mCompletionTokensUsd: 0.15,
+  },
+  'gpt-4o-mini': {
+    modelId: 'gpt-4o-mini',
+    provider: 'openai',
+    displayName: 'OpenAI GPT-4o Mini',
+    contextWindow: 128_000,
+    maxOutputTokens: 16_384,
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    supportsVision: true,
+    supportsStructuredOutput: true,
+    costPer1mPromptTokensUsd: 0.15,
+    costPer1mCompletionTokensUsd: 0.60,
+  },
+  'claude-3-5-sonnet-latest': {
+    modelId: 'claude-3-5-sonnet-latest',
+    provider: 'anthropic',
+    displayName: 'Anthropic Claude 3.5 Sonnet',
+    contextWindow: 200_000,
+    maxOutputTokens: 8192,
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    supportsVision: true,
+    supportsStructuredOutput: true,
+    costPer1mPromptTokensUsd: 3.00,
+    costPer1mCompletionTokensUsd: 15.00,
+  },
+  'llama-3.3-70b-versatile': {
+    modelId: 'llama-3.3-70b-versatile',
+    provider: 'groq',
+    displayName: 'Groq Llama 3.3 70B Versatile',
+    contextWindow: 131_072,
+    maxOutputTokens: 8192,
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    supportsVision: false,
+    supportsStructuredOutput: true,
+    costPer1mPromptTokensUsd: 0.59,
+    costPer1mCompletionTokensUsd: 0.79,
+  },
+  'kestrel-autonomous-v2': {
+    modelId: 'kestrel-autonomous-v2',
+    provider: 'kestrel-native',
+    displayName: 'Kestrel Autonomous Native Engine',
+    contextWindow: 32_768,
+    maxOutputTokens: 4096,
+    supportsStreaming: true,
+    supportsToolCalling: true,
+    supportsVision: false,
+    supportsStructuredOutput: false,
+    costPer1mPromptTokensUsd: 0.00,
+    costPer1mCompletionTokensUsd: 0.00,
+  },
+};
+
+export function getModelCapabilities(
+  provider: ModelProviderId,
+  modelId: string,
+): ModelCapabilitySpec {
+  if (MODEL_CAPABILITIES[modelId]) {
+    return MODEL_CAPABILITIES[modelId];
+  }
+  return {
+    modelId,
+    provider,
+    displayName: modelId,
+    contextWindow: 32_768,
+    maxOutputTokens: 4096,
+    supportsStreaming: true,
+    supportsToolCalling: false,
+    supportsVision: false,
+    supportsStructuredOutput: false,
+    costPer1mPromptTokensUsd: 0.10,
+    costPer1mCompletionTokensUsd: 0.40,
+  };
+}
+
+export function computeEstimatedCostUsd(
+  provider: string,
+  modelId: string,
+  promptTokens: number,
+  completionTokens: number,
+): number {
+  const caps = getModelCapabilities(provider as ModelProviderId, modelId);
+  const promptCost = (promptTokens / 1_000_000) * caps.costPer1mPromptTokensUsd;
+  const completionCost = (completionTokens / 1_000_000) * caps.costPer1mCompletionTokensUsd;
+  return Number((promptCost + completionCost).toFixed(6));
+}
+
+export async function completeWithFallback(input: {
+  preferredProvider?: ModelProviderId;
+  preferredModelId?: string;
+  systemInstruction: string;
+  userText: string;
+  ownerId?: string;
+  taskType?: ModelTaskType;
+}): Promise<ProviderCompletionResult> {
+  const primaryRoute = selectOptimalModelRoute({
+    text: input.userText,
+    preferredProvider: input.preferredProvider,
+    preferredModelId: input.preferredModelId,
+  });
+
+  const providersToTry: ModelProviderId[] = [primaryRoute.provider];
+  if (primaryRoute.provider !== 'gemini' && hasGeminiApiKey()) {
+    providersToTry.push('gemini');
+  }
+  if (!providersToTry.includes('kestrel-native')) {
+    providersToTry.push('kestrel-native');
+  }
+
+  let lastError: unknown = null;
+  for (const provider of providersToTry) {
+    try {
+      return await callProviderCompletion({
+        provider,
+        modelId: provider === primaryRoute.provider ? primaryRoute.modelId : undefined,
+        systemInstruction: input.systemInstruction,
+        userText: input.userText,
+        ownerId: input.ownerId,
+        taskType: input.taskType,
+      });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('All model providers failed.');
+}
+

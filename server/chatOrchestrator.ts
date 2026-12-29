@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type {
   AuthUser,
   ChatMessage,
+  ChatProviderUsed,
   Conversation,
   DetectedLanguageResult,
   ExecutionFileArtifact,
@@ -1051,6 +1052,12 @@ export async function executeKestrelChatTurn(input: {
       input.deps?.generateWebsiteHtml ?? generateWebsiteHtmlWithGemini;
 
     try {
+      const isSpecializedCmmsRequest =
+        /\[Selected template:\s*CMMS Maintenance Hub/i.test(trimmed) ||
+        (/\b(cmms|computerized maintenance)\b/i.test(trimmed) && publicReferences.length === 0);
+      if (isSpecializedCmmsRequest && !input.deps?.generateWebsiteHtml) {
+        throw new Error('Built via specialized interconnected CMMS software template engine');
+      }
       if (!geminiAvailable && !input.deps?.generateWebsiteHtml) {
         throw new Error('Built via Kestrel universal domain-native website architecture');
       }
@@ -1822,7 +1829,7 @@ function finalizeTurn(params: {
   replyText: string;
   route: RouteDecision;
   verificationStatus: VerificationStatus;
-  providerUsed: 'gemini' | 'kestrel-native';
+  providerUsed: ChatProviderUsed;
   modelUsed: string;
   retrievedFromInternet: boolean;
   sources: GroundingSource[];

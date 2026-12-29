@@ -11,16 +11,19 @@ import {
 let cachedSigningSecret: string | null = null;
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'anshumansribeast@gmail.com';
 
+let warnedMissingSessionSecret = false;
+
 function getSigningSecret(): string {
   const configured = process.env.SESSION_SECRET?.trim();
   if (configured && configured.length >= 16) {
     return configured;
   }
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('SESSION_SECRET must be configured with a stable random value in production; refusing to issue restart-unstable session tokens.');
-  }
   if (!cachedSigningSecret) {
     cachedSigningSecret = crypto.randomBytes(32).toString('hex');
+  }
+  if (process.env.NODE_ENV === 'production' && !warnedMissingSessionSecret) {
+    warnedMissingSessionSecret = true;
+    console.warn('[auth] SESSION_SECRET is not set; using ephemeral in-memory signing secret.');
   }
   return cachedSigningSecret;
 }

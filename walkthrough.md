@@ -44,3 +44,69 @@ Following the report of an exposed API key on GitHub and a full-stack security a
   - Executed `npx --yes bun audit` confirming removal of `xlsx` high-severity advisories, alongside TypeScript type checking (`tsc --noEmit`) and production bundle build (`npm run build`).
 - **Live Browser End-to-End Verification (`playwright-cli` on `http://localhost:3000`)**:
   - Verified live guest workspace launch, verified `window.localStorage` holds zero `kestrel_auth_token` or signed HMAC session tokens, verified page reload persists the session cleanly via the `HttpOnly` `vesper_session` cookie, and verified chat + sandboxed website preview generation render cleanly with zero browser console or CSP errors.
+
+---
+
+# Enterprise-Grade AI Backend Architecture & Operations Guide
+
+## Architectural Components
+
+1. **Multi-Model AI Infrastructure (`server/modelRouterService.ts`)**:
+   - Provider adapters for Google Gemini, OpenAI, Anthropic Claude, Groq, OpenRouter, Ollama, and Kestrel-Native.
+   - Intelligent task-aware model routing based on complexity (coding, architecture, research, evaluation, simple chat).
+   - Real-time token usage and cost estimation per model based on published rates.
+   - Model capability matrix (`contextWindow`, `maxOutputTokens`, `supportsStreaming`, `supportsToolCalling`, `supportsVision`, `supportsStructuredOutput`).
+   - Automated provider fallback cascade on transient errors, rate limits, or timeouts.
+
+2. **Enterprise Caching Layer (`server/cache/cacheService.ts`)**:
+   - Multi-tier cache supporting Redis via `REDIS_URL` or `REDIS_HOST` with in-memory TTL/LRU fallback.
+   - Strict tenant isolation using namespaced keys (`u:<userId>:<key>`).
+   - Atomic `getOrSet` pattern preventing thundering herd cache misses.
+   - Periodic background expired key eviction and circuit breaker fault tolerance.
+
+3. **Background Job Queue (`server/queue/jobQueue.ts`)**:
+   - Asynchronous priority dispatching (`critical`, `high`, `normal`, `low`).
+   - Exponential retry backoff with dead-letter queue tracking.
+   - Idempotent job deduplication by key.
+   - Non-blocking execution for long-running document chunking and vector indexing.
+
+4. **Document Ingestion & Semantic RAG Pipeline (`server/knowledge/documentPipeline.ts`)**:
+   - Text extraction, sanitization, and heading-aware semantic chunking for markdown, text, CSV, and JSON documents.
+   - Vector embedding generation using Gemini `text-embedding-004`.
+   - Hybrid semantic cosine similarity and lexical keyword retrieval.
+   - Strict user ownership filtering and source attribution citations.
+
+5. **Public Developer API Gateway v1 (`server/v1/apiRouter.ts`)**:
+   - Mounted at `/api/v1/`.
+   - `POST /api/v1/chat/completions`: OpenAI-compatible request/response and Server-Sent Events (SSE) streaming.
+   - `GET /api/v1/models`: Model discovery and capability metadata.
+   - `POST /api/v1/embeddings`: Vector embeddings endpoint.
+   - `POST /api/v1/files`: Document upload and RAG indexing.
+   - `GET /api/v1/conversations`: Conversation management and history.
+   - `GET /api/v1/usage`: Detailed quota and token analytics.
+   - `GET /api/v1/health`: Production readiness and liveness health checks.
+   - `GET /api/v1/account`: User profile and subscription tier status.
+   - `GET /api/v1/openapi.json`: Complete OpenAPI 3.0.3 specification.
+
+## Implementation & Acceptance Status
+
+| Component | Status | Verification Evidence |
+| :--- | :--- | :--- |
+| Multi-Model AI Routing | **TESTED** | `server/enterpriseBackend.test.ts` (routing, cost calculation, capability verification) |
+| Multi-Tier Caching | **TESTED** | `server/enterpriseBackend.test.ts` (TTL, getOrSet, tenant isolation) |
+| Background Job Queue | **TESTED** | `server/enterpriseBackend.test.ts` (priority dispatch, retry backoff, dead-letter) |
+| Document RAG Pipeline | **TESTED** | `server/enterpriseBackend.test.ts` (cleaning, chunking, retrieval scoring) |
+| Public Developer API | **TESTED** | `server/enterpriseBackend.test.ts` (v1 routes, OpenAPI 3.0.3 schema, health) |
+| PostgreSQL Durability | **PRODUCTION-CONFIGURED** | `pingPostgres()` connection pool with TCP keepAlive and idle disconnect protection |
+| Firebase Authentication | **PRODUCTION-CONFIGURED** | Client-side Google auth with secure server-side session token issuance |
+| Stripe Billing Engine | **TESTED** | Webhook verification, token usage ledger, and checkout session routing |
+
+## Deployment & Rollback Procedures
+
+- **Deployment**:
+  1. Set environment variables in Cloud Run / container environment per `.env.example`.
+  2. Verify database connectivity: `GET /api/v1/health`.
+  3. Start the application with `npm start` (which executes `tsx server.ts`).
+- **Rollback**:
+  1. The database uses additive migrations; schema downgrades do not drop user tables.
+  2. In the event of a deployment failure, revert to the previous container image tag. SQLite local caches and persistent PostgreSQL records remain intact.

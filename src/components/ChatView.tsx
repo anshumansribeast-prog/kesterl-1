@@ -57,7 +57,13 @@ import type {
 } from '../types/assistant';
 import { sanitizeAccountDisplayName } from '../utils/greetingsCatalog';
 import { safeParseJsonResponse } from '../utils/kestrelApi';
-import { WEBSITE_TEMPLATES } from '../utils/websiteTemplates';
+import {
+  buildPromptWithTemplate,
+  getWebsiteTemplateById,
+  type WebsiteTemplatePreset,
+} from '../utils/websiteTemplates';
+import { buildCmmsSoftwareHtml } from '../utils/cmmsTemplateBuilder';
+import { WebsiteTemplateSelector } from './WebsiteTemplateSelector';
 import { TaskPlanCard } from './TaskPlanCard';
 import {
   classifyWebsiteRequestIntent,
@@ -670,7 +676,12 @@ export function ChatView({
   const [draft, setDraft] = useState('');
   const [forceRoute, setForceRoute] = useState<ForceRouteMode>('auto');
   const [layoutOverride, setLayoutOverride] = useState<'auto' | WebsiteIntentCategoryId>('auto');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [reasoningMode, setReasoningMode] = useState<ReasoningEffort>('balanced');
+  const selectedWebsiteTemplate = useMemo(
+    () => getWebsiteTemplateById(selectedTemplateId),
+    [selectedTemplateId],
+  );
   const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>('1:1');
   const [attachments, setAttachments] = useState<MultimodalAttachment[]>([]);
   const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
@@ -751,6 +762,7 @@ export function ChatView({
       );
     } else if (
       activeArtifact &&
+      !activeArtifact.id.startsWith('preview-') &&
       !messages.some((m) => m.artifact?.id === activeArtifact.id)
     ) {
       setActiveArtifact(null);
@@ -999,11 +1011,17 @@ export function ChatView({
   ) => {
     const raw = (textOverride ?? draft).trim();
     const pendingFiles = textOverride ? [] : attachments;
+    const activeTemplate =
+      forceRoute === 'website_builder' && !textOverride
+        ? selectedWebsiteTemplate
+        : null;
     const text =
       raw ||
       (pendingFiles.length > 0
         ? `Please analyze the attached file(s): ${pendingFiles.map((f) => f.name).join(', ')}`
-        : '');
+        : activeTemplate
+          ? activeTemplate.prompt
+          : '');
     if (!text || isSending) {
       return;
     }
@@ -1022,10 +1040,14 @@ export function ChatView({
 
     const isWebsitePromptDraft =
       routeToUse === 'website_builder' || detectWebsiteIntent(text);
-    const finalPrompt =
-      isWebsitePromptDraft && layoutOverride !== 'auto' && !textOverride
-        ? `${text}\n\n[Preferred layout: ${layoutOverride.replace(/_/g, ' ')}]`
+    const mergedWithTemplate =
+      routeToUse === 'website_builder' && activeTemplate
+        ? buildPromptWithTemplate(activeTemplate, raw || '')
         : text;
+    const finalPrompt =
+      isWebsitePromptDraft && layoutOverride !== 'auto' && !textOverride && !activeTemplate
+        ? `${mergedWithTemplate}\n\n[Preferred layout: ${layoutOverride.replace(/_/g, ' ')}]`
+        : mergedWithTemplate;
 
     await onSendMessage(
       finalPrompt,
@@ -2369,26 +2391,39 @@ export function ChatView({
             )}
 
             {forceRoute === 'website_builder' && (
-              <div className="mb-2 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-xl border border-[#22D3EE]/30 bg-[#22D3EE]/8 px-2.5 py-1.5 text-xs">
-                <span className="flex shrink-0 items-center gap-1 font-semibold text-[#0891B2] dark:text-[#22D3EE]">
-                  <Layout className="h-3.5 w-3.5" />
-                  <span>Starters:</span>
-                </span>
-                {WEBSITE_TEMPLATES.map((tmpl) => (
-                  <button
-                    key={tmpl.id}
-                    type="button"
-                    onClick={() => {
-                      setDraft(tmpl.prompt);
-                      void handleSubmit(tmpl.prompt, { forceRouteOverride: 'website_builder' });
-                    }}
-                    className="shrink-0 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#22D3EE] hover:text-[#0891B2] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] dark:hover:text-[#22D3EE]"
-                    title={tmpl.description}
-                  >
-                    {tmpl.name}
-                  </button>
-                ))}
-              </div>
+              <WebsiteTemplateSelector
+                selectedTemplateId={selectedTemplateId}
+                onSelectTemplate={(tmpl: WebsiteTemplatePreset | null) => {
+                  setSelectedTemplateId(tmpl?.id ?? null);
+                  setLayoutOverride(tmpl ? tmpl.layoutCategoryId : 'auto');
+                }}
+                onBuildTemplateNow={(tmpl: WebsiteTemplatePreset) => {
+                  setSelectedTemplateId(tmpl.id);
+                  setLayoutOverride(tmpl.layoutCategoryId);
+                  const merged = buildPromptWithTemplate(tmpl, draft);
+                  if (draft.trim()) setDraft('');
+                  void handleSubmit(merged, { forceRouteOverride: 'website_builder' });
+                }}
+                onPreviewTemplate={(tmpl: WebsiteTemplatePreset) => {
+                  if (tmpl.id === 'cmms-ops') {
+                    const html = buildCmmsSoftwareHtml({
+                      title: 'PlantPulse CMMS',
+                      themeMode: 'light',
+                      accent: tmpl.palette.accent,
+                      secondary: tmpl.palette.secondary,
+                    });
+                    setActiveArtifact({
+                      id: `preview-${tmpl.id}-${Date.now()}`,
+                      title: 'PlantPulse CMMS — Interactive Suite',
+                      html,
+                      createdAt: new Date().toISOString(),
+                      websiteCategory: tmpl.category,
+                      websiteLayout: tmpl.layoutLabel,
+                      websiteComponents: [...tmpl.sections],
+                    });
+                  }
+                }}
+              />
             )}
 
             {proHint && (
@@ -2477,7 +2512,11 @@ export function ChatView({
                     ? 'Listening — speak now...'
                     : forceRoute === 'image'
                       ? 'Describe the artwork to create...'
-                      : 'Ask Vesper anything...'
+                      : forceRoute === 'website_builder' && selectedWebsiteTemplate
+                        ? `Describe your site using ${selectedWebsiteTemplate.name} (or press Send for starter)...`
+                        : forceRoute === 'website_builder'
+                          ? 'Describe your website or pick a template above...'
+                          : 'Ask Vesper anything...'
                 }
                 className="max-h-40 min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-sm leading-5 text-[#0F172A] placeholder:truncate placeholder:text-[#6B7A96] focus:outline-none dark:text-[#F5F7FF] dark:placeholder:text-[#929AAF]/70"
               />
@@ -2521,7 +2560,12 @@ export function ChatView({
               ) : (
                 <button
                   type="submit"
-                  disabled={isSending || (!draft.trim() && attachments.length === 0)}
+                  disabled={
+                    isSending ||
+                    (!draft.trim() &&
+                      attachments.length === 0 &&
+                      !(forceRoute === 'website_builder' && selectedWebsiteTemplate))
+                  }
                   aria-label="Send message"
                   className="vesper-gradient-btn rounded-xl p-2.5 text-white transition-all disabled:cursor-not-allowed disabled:opacity-35"
                 >

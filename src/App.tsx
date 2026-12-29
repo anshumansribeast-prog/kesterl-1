@@ -23,6 +23,7 @@ import { SettingsView } from './components/SettingsView';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { VideoStudioView } from './components/VideoStudioView';
+import { BackendConsoleView } from './components/BackendConsoleView';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
 import {
   isNavigatorOffline,
@@ -305,18 +306,24 @@ export default function App() {
   const fetchAuthStatus = useCallback(async () => {
     try {
       const res = await kestrelFetch('/api/auth/status');
+      let shouldCheckState = true;
       if (res.ok) {
         const data = await safeParseJsonResponse<AuthStatusResponse>(res);
         setAuthStatus(data);
+        if (data.authenticated === false) {
+          shouldCheckState = false;
+        }
       }
 
-      const stateRes = await kestrelFetch('/api/state');
-      if (stateRes.ok) {
-        const restoredSnapshot =
-          await safeParseJsonResponse<AssistantStateSnapshot>(stateRes);
-        applyAuthenticatedSnapshot(COOKIE_SESSION_MARKER, restoredSnapshot);
-        setLoadError(null);
-        return;
+      if (shouldCheckState) {
+        const stateRes = await kestrelFetch('/api/state');
+        if (stateRes.ok) {
+          const restoredSnapshot =
+            await safeParseJsonResponse<AssistantStateSnapshot>(stateRes);
+          applyAuthenticatedSnapshot(COOKIE_SESSION_MARKER, restoredSnapshot);
+          setLoadError(null);
+          return;
+        }
       }
 
       const renewed = await renewFirebaseSession();
@@ -1974,6 +1981,26 @@ export default function App() {
               path="/greetings"
               element={
                 isAdmin ? greetingsViewElement : <Navigate to={chatPath} replace />
+              }
+            />
+            <Route
+              path="/backend"
+              element={
+                isAdmin ? (
+                  <BackendConsoleView authFetch={authFetch} />
+                ) : (
+                  <Navigate to={chatPath} replace />
+                )
+              }
+            />
+            <Route
+              path="/api"
+              element={
+                isAdmin ? (
+                  <Navigate to="/backend" replace />
+                ) : (
+                  <Navigate to={chatPath} replace />
+                )
               }
             />
             <Route path="*" element={<Navigate to={chatPath} replace />} />

@@ -9,6 +9,8 @@
  * localStorage persistence.
  */
 
+import { buildCmmsSoftwareHtml } from './cmmsTemplateBuilder.ts';
+
 export type EnterpriseAppKind =
   | 'cmms'
   | 'crm'
@@ -621,6 +623,12 @@ export function buildEnterpriseSoftwareHtml(params: {
   themeMode?: 'dark' | 'light';
 }): string {
   const kind = detectEnterpriseAppKind(params.prompt);
+  if (kind === 'cmms') {
+    return buildCmmsSoftwareHtml({
+      title: params.title || 'PlantPulse CMMS',
+      themeMode: params.themeMode || 'light',
+    });
+  }
   const blueprint = getBlueprint(kind, params.title);
   const appTitle = esc(blueprint.defaultTitle);
   const safeJson = JSON.stringify(blueprint).replace(/</g, '\\u003c');

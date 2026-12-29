@@ -16,6 +16,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Terminal,
   Trash2,
   User,
   Users,
@@ -257,6 +258,7 @@ export function Sidebar({
       ? [
           { id: 'greetings' as WorkspaceView, label: 'Training & Facts', icon: Sparkles },
           { id: 'audits' as WorkspaceView, label: 'Website Audits', icon: Globe },
+          { id: 'backend' as WorkspaceView, label: 'Backend Console', icon: Terminal, meta: 'v1' },
         ]
       : []),
     { id: 'settings', label: 'Settings', icon: Settings },

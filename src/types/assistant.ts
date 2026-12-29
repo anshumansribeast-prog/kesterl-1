@@ -5,7 +5,8 @@ export type WorkspaceView =
   | 'audits'
   | 'greetings'
   | 'studio'
-  | 'settings';
+  | 'settings'
+  | 'backend';
 
 export type ChatProviderUsed =
   | 'gemini'
@@ -837,6 +838,7 @@ export interface AdminAccessOverview {
 }
 
 export interface AuthStatusResponse {
+  authenticated?: boolean;
   adminConfiguredViaEnv: boolean;
   adminClaimed: boolean;
   firebaseEnabled?: boolean;

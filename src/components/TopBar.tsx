@@ -36,9 +36,10 @@ export function TopBar({
     greetings: 'Training & Facts',
     studio: 'Video Studio',
     settings: 'Settings',
+    backend: 'Backend & Developer API Console',
   };
 
-  const adminOnly = activeView === 'audits' || activeView === 'greetings';
+  const adminOnly = activeView === 'audits' || activeView === 'greetings' || activeView === 'backend';
   const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'chat' : activeView;
 
   return (

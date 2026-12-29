@@ -15,6 +15,7 @@
  */
 
 import type {
+  ChatProviderUsed,
   GroundingSource,
   VerificationStatus,
 } from '../../src/types/assistant.ts';
@@ -298,7 +299,7 @@ export function evaluateWithIntelligenceMirror(input: {
   userText: string;
   draftReplyText: string;
   verificationStatus: VerificationStatus;
-  providerUsed: 'gemini' | 'kestrel-native';
+  providerUsed: ChatProviderUsed;
   sources: GroundingSource[];
   contextChunks: KnowledgeChunk[];
   reasoningPlan?: ReasoningPlan;
@@ -412,7 +413,7 @@ export function evaluateWithIntelligenceMirror(input: {
       input.verificationStatus === 'executed_tool' ||
       (input.sources.length > 0 && topScore >= 0.45) ||
       Boolean(input.reasoningPlan?.verifiedMathResult) ||
-      Boolean(jsCheck?.passed && input.providerUsed === 'gemini') ||
+      Boolean(jsCheck?.passed && input.providerUsed !== 'kestrel-native') ||
       Boolean(input.hasArtifact))
   ) {
     confidenceTier = 'A';
@@ -420,7 +421,7 @@ export function evaluateWithIntelligenceMirror(input: {
     !hasFailedVerification &&
     (topScore >= 0.34 ||
       input.sources.length > 0 ||
-      input.providerUsed === 'gemini' ||
+      input.providerUsed !== 'kestrel-native' ||
       input.verificationStatus === 'conversational')
   ) {
     confidenceTier = 'B';
