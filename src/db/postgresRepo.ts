@@ -246,7 +246,7 @@ export async function pgUpsertConversationAndMessages(input: {
     if (input.ownerUser) {
       await pgUpsertUser(input.ownerUser);
     }
-    await db
+    const conversationRows = await db
       .insert(schema.conversations)
       .values({
         id: input.conversationId,
@@ -262,7 +262,15 @@ export async function pgUpsertConversationAndMessages(input: {
           title: input.title.slice(0, 140),
           updatedAt: new Date(),
         },
-      });
+        // The ID alone is not authorization. Prevent an upsert collision from
+        // mutating a different tenant's conversation.
+        setWhere: eq(schema.conversations.ownerId, input.ownerId),
+      })
+      .returning({ id: schema.conversations.id });
+
+    if (conversationRows.length === 0) {
+      throw new Error('Conversation belongs to a different account.');
+    }
 
     for (const msg of input.messages) {
       await db
