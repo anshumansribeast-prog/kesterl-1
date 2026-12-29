@@ -314,8 +314,6 @@ export async function generateChatCompletion(input: ProviderChatInput): Promise<
       return completion;
     } catch (error) {
       lastError = error;
-      const status = error instanceof ProviderRequestError ? error.status : undefined;
-      if (status === 400 || status === 401 || status === 403) throw error;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('All configured AI providers failed.');
@@ -402,8 +400,6 @@ export async function streamChatCompletion(
     } catch (error) {
       lastError = error;
       if (emitted) throw error;
-      const status = error instanceof ProviderRequestError ? error.status : undefined;
-      if (status === 400 || status === 401 || status === 403) throw error;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('All configured AI providers failed.');
