@@ -288,6 +288,20 @@ export async function pgUpsertConversationAndMessages(input: {
   }
 }
 
+export async function pgGetConversationOwnerId(conversationId: string): Promise<string | null> {
+  if (!isPostgresConfigured()) return null;
+  try {
+    const rows = await db
+      .select({ ownerId: schema.conversations.ownerId })
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversationId))
+      .limit(1);
+    return rows[0]?.ownerId ?? null;
+  } catch (err) {
+    throw wrapDbError('get conversation owner', err);
+  }
+}
+
 export async function pgListConversationsForOwner(ownerId: string, limit = 50) {
   if (!isPostgresConfigured()) return [];
   try {

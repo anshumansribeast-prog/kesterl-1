@@ -17,6 +17,8 @@ import {
 import { encryptSecret, isVaultSecretConfigured, maskSecret } from './server/cryptoVault.ts';
 import { logger } from './server/logger.ts';
 import { createRateLimiter } from './server/rateLimiter.ts';
+import { API_KEY_SCOPES, createApiKeyForOwner, listApiKeysForOwner, revokeApiKeyForOwner, verifyApiKey } from './server/apiKeys.ts';
+import { estimateTokens, generateChatCompletion, getConfiguredProviderModels, getProviderHealthSnapshot, streamChatCompletion, type ProviderId, type ProviderChatMessage } from './server/providerGateway.ts';
 import {
   deleteGraphNodeForOwner,
   extractProjectContinuityFromRecord,
@@ -53,7 +55,11 @@ import {
   pgGetSystemAdminMetrics,
   pgListModelProviderConfigs,
   pgListRecentSystemLogs,
+  pgRecordModelUsage,
+  pgListConversationsForOwner,
+  pgGetConversationOwnerId,
   pgSeedAgentDefinitions,
+  pgUpsertUser,
   pgUpsertConversationAndMessages,
   pgUpsertModelProviderConfig,
   pingPostgres,
@@ -235,6 +241,8 @@ const isProduction =
 interface AuthenticatedRequest extends Request {
   authUser?: AuthUser;
   authToken?: string;
+  apiKeyScopes?: string[];
+  apiKeyId?: string;
 }
 
 const SESSION_COOKIE_NAME = 'vesper_session';
@@ -577,7 +585,450 @@ async function createApp() {
   app.use('/api/files/upload', uploadLimiter);
   app.use('/api/models/test', modelTestLimiter);
   app.use('/api/stripe/create-checkout-session', modelTestLimiter);
+
   app.use('/api/evaluations/benchmarks/run', modelTestLimiter);
+  app.use('/api/v1/api-keys', authLimiter);
+  app.use('/api/v1/files', uploadLimiter);
+  app.use('/api/v1/embeddings', modelTestLimiter);
+
+  // Versioned public developer API. Browser sessions retain their existing auth;
+  // vsk_live_* credentials are hashed and verified against PostgreSQL.
+  const requireV1Scope = (requiredScope: string) =>
+    async (req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> => {
+      const authHeader = req.headers.authorization || '';
+      const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (bearer.startsWith('vsk_live_')) {
+        try {
+          const verified = await verifyApiKey(bearer);
+          if (!verified) {
+            res.status(401).json({ error: 'Invalid, expired, or revoked API key.', code: 'invalid_api_key' });
+            return;
+          }
+          if (!verified.scopes.includes(requiredScope as (typeof API_KEY_SCOPES)[number])) {
+            res.status(403).json({ error: `API key is missing the ${requiredScope} scope.`, code: 'insufficient_scope' });
+            return;
+          }
+          req.authUser = verified.user;
+          req.apiKeyId = verified.apiKeyId;
+          req.apiKeyScopes = verified.scopes;
+          next();
+          return;
+        } catch (error) {
+          logger.error('api-v1-auth', 'API key verification failed.');
+          res.status(503).json({ error: 'Developer API authentication is temporarily unavailable.' });
+          return;
+        }
+      }
+
+      requireAuth(req, res, () => {
+        req.apiKeyScopes = [...API_KEY_SCOPES];
+        next();
+      });
+    };
+
+  const v1ChatLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 30,
+    keyPrefix: 'v1-chat',
+    keyFn: (req) => (req as AuthenticatedRequest).authUser?.id || req.ip || 'unknown',
+  });
+  app.use('/api/v1/chat/completions', v1ChatLimiter);
+
+  app.get('/api/v1/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      apiVersion: 'v1',
+      timestamp: new Date().toISOString(),
+      uptimeSeconds: Math.floor(process.uptime()),
+    });
+  });
+
+  app.get('/api/v1/models', (_req, res) => {
+    const models = getConfiguredProviderModels().map((model) => ({
+      id: model.id,
+      object: 'model',
+      provider: model.provider,
+      owned_by: model.provider,
+      display_name: model.displayName,
+    }));
+    res.json({ object: 'list', data: models });
+  });
+
+  // API key lifecycle endpoints require a normal signed-in Vesper session.
+  // The raw token is returned exactly once; only its SHA-256 hash is stored.
+  app.get('/api/v1/api-keys', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      res.json({ data: await listApiKeysForOwner(req.authUser!.id) });
+    } catch {
+      res.status(503).json({ error: 'Developer API keys require a configured PostgreSQL database and the API-key migration.' });
+    }
+  });
+
+  app.post('/api/v1/api-keys', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const { name, scopes, expiresAt } = req.body ?? {};
+    if (typeof name !== 'string' || name.trim().length < 2) {
+      res.status(400).json({ error: 'A name of at least 2 characters is required.' });
+      return;
+    }
+    try {
+      await pgUpsertUser(req.authUser!);
+      const created = await createApiKeyForOwner({
+        ownerId: req.authUser!.id,
+        name,
+        scopes,
+        expiresAt: typeof expiresAt === 'string' ? expiresAt : null,
+      });
+      res.status(201).json({
+        ...created,
+        warning: 'Copy this API key now. It cannot be retrieved again.',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to create API key.';
+      res.status(503).json({ error: message });
+    }
+  });
+
+  app.delete('/api/v1/api-keys/:id', requireAuth, async (req: AuthenticatedRequest, res) => {
+    try {
+      const revoked = await revokeApiKeyForOwner(req.authUser!.id, String(req.params.id));
+      res.status(revoked ? 200 : 404).json({ revoked });
+    } catch {
+      res.status(503).json({ error: 'Unable to revoke API key. Check PostgreSQL configuration.' });
+    }
+  });
+
+  app.get('/api/v1/account', requireV1Scope('account:read'), (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
+    res.json({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      isGuest: Boolean(user.isGuest),
+    });
+  });
+
+  app.get('/api/v1/usage', requireV1Scope('usage:read'), (req: AuthenticatedRequest, res) => {
+    const user = req.authUser!;
+    const subscription = getUserSubscription(user.id);
+    const usage = getDailyUsage(user.id, subscription.planId, user.role === 'admin');
+    res.json({ usage, subscription: { planId: subscription.planId } });
+  });
+
+  app.get('/api/v1/conversations', requireV1Scope('chat:read'), async (req: AuthenticatedRequest, res) => {
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
+    try {
+      const persisted = await pgListConversationsForOwner(req.authUser!.id, limit);
+      const merged = new Map<string, {
+        id: string;
+        title: string;
+        language?: string;
+        createdAt?: Date | string;
+        updatedAt: Date | string;
+      }>();
+      for (const item of persisted) {
+        merged.set(item.id, {
+          id: item.id, title: item.title, language: item.language,
+          createdAt: item.createdAt, updatedAt: item.updatedAt,
+        });
+      }
+      for (const item of getStore().conversations.filter((entry) => entry.ownerId === req.authUser!.id)) {
+        if (!merged.has(item.id)) merged.set(item.id, { id: item.id, title: item.title, updatedAt: item.updatedAt });
+      }
+      const data = Array.from(merged.values())
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .slice(0, limit);
+      res.json({ data });
+    } catch {
+      res.status(503).json({ error: 'Conversation storage is temporarily unavailable.' });
+    }
+  });
+
+  app.post('/api/v1/embeddings', requireV1Scope('embeddings:write'), async (req: AuthenticatedRequest, res) => {
+    const rawInput = req.body?.input;
+    const values = typeof rawInput === 'string' ? [rawInput] : rawInput;
+    if (!Array.isArray(values) || values.length < 1 || values.length > 8 ||
+        values.some((value) => typeof value !== 'string' || !value.trim() || value.length > 6000)) {
+      res.status(400).json({ error: 'input must be a non-empty string or an array of up to 8 strings (each up to 6,000 characters).' });
+      return;
+    }
+    if (!hasGeminiApiKey()) {
+      res.status(503).json({ error: 'The Gemini embedding provider is not configured on this server.' });
+      return;
+    }
+    try {
+      const embeddings = await Promise.all(values.map((value) => embedText(value as string)));
+      if (embeddings.some((embedding) => !embedding?.length)) {
+        res.status(502).json({ error: 'The embedding provider did not return a usable vector.' });
+        return;
+      }
+      res.json({
+        object: 'list',
+        data: embeddings.map((embedding, index) => ({
+          object: 'embedding',
+          index,
+          embedding,
+        })),
+        model: 'gemini-embedding-2',
+      });
+    } catch {
+      res.status(502).json({ error: 'Embedding generation failed at the configured provider.' });
+    }
+  });
+
+  app.post('/api/v1/files', requireV1Scope('files:write'), async (req: AuthenticatedRequest, res) => {
+    const { name, mimeType, base64Data, projectId } = req.body ?? {};
+    if (typeof name !== 'string' || typeof mimeType !== 'string' || typeof base64Data !== 'string') {
+      res.status(400).json({ error: 'name, mimeType, and base64Data are required.' });
+      return;
+    }
+    if (base64Data.length > 14_000_000) {
+      res.status(413).json({ error: 'Encoded file payload exceeds the API upload limit.' });
+      return;
+    }
+    try {
+      const file = await saveUserUploadedFile({
+        ownerId: req.authUser!.id,
+        originalName: name,
+        mimeType,
+        base64Data,
+        projectId: typeof projectId === 'string' ? projectId : null,
+      });
+      res.status(201).json({
+        id: file.id,
+        name: file.originalName,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+        indexedText: Boolean(file.extractedText?.trim()),
+        createdAt: file.createdAt,
+      });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'File upload failed.' });
+    }
+  });
+
+  app.post('/api/v1/chat/completions', requireV1Scope('chat:write'), async (req: AuthenticatedRequest, res) => {
+    const body = req.body ?? {};
+    if (!Array.isArray(body.messages) || body.messages.length === 0) {
+      res.status(400).json({ error: 'messages must be a non-empty array.' });
+      return;
+    }
+    const supportedProviders = new Set<ProviderId>(['gemini', 'openai', 'anthropic', 'groq', 'openrouter', 'ollama']);
+    if (body.provider !== undefined && !supportedProviders.has(body.provider)) {
+      res.status(400).json({ error: 'Unsupported provider value.' });
+      return;
+    }
+    if (body.model !== undefined && (typeof body.model !== 'string' || body.model.length > 160)) {
+      res.status(400).json({ error: 'model must be a string of at most 160 characters.' });
+      return;
+    }
+    const messages = body.messages as ProviderChatMessage[];
+    if (messages.some((item) => !item || !['system', 'user', 'assistant'].includes(item.role) || typeof item.content !== 'string' || !item.content.trim())) {
+      res.status(400).json({ error: 'Each message must have a valid role (system, user, assistant) and non-empty string content.' });
+      return;
+    }
+    const promptText = messages
+      .filter((item) => item.role === 'user' && typeof item.content === 'string')
+      .map((item) => item.content)
+      .join('\n')
+      .slice(0, 100_000);
+    if (!promptText.trim()) {
+      res.status(400).json({ error: 'At least one non-empty user message is required.' });
+      return;
+    }
+
+    const user = req.authUser!;
+    const subscription = getUserSubscription(user.id);
+    const quota = consumeDailyQuota(user.id, subscription.planId, user.role === 'admin', 'message');
+    if (!quota.allowed) {
+      res.status(429).json({ error: 'Vesper usage limit reached.', code: 'USAGE_LIMIT_REACHED', usage: quota.usage });
+      return;
+    }
+
+    const requestedProvider = body.provider as ProviderId | undefined;
+    const model = typeof body.model === 'string' ? body.model : undefined;
+    const availableModels = getConfiguredProviderModels();
+    if (availableModels.length === 0) {
+      res.status(503).json({ error: 'No AI provider is configured for the developer API.' });
+      return;
+    }
+    if (model && !availableModels.some((entry) => entry.id === model)) {
+      res.status(400).json({ error: 'The requested model is not configured on this server.' });
+      return;
+    }
+    if (model && requestedProvider && !availableModels.some((entry) => entry.id === model && entry.provider === requestedProvider)) {
+      res.status(400).json({ error: 'The requested model does not belong to the selected provider.' });
+      return;
+    }
+    if (requestedProvider && !availableModels.some((entry) => entry.provider === requestedProvider)) {
+      res.status(503).json({ error: 'The requested provider is not configured on this server.' });
+      return;
+    }
+    const maxTokens = typeof body.max_tokens === 'number' ? body.max_tokens : undefined;
+    const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
+    const requestIdHeader = req.headers['x-request-id'];
+    const requestId = typeof requestIdHeader === 'string' && /^[A-Za-z0-9._:-]{1,120}$/.test(requestIdHeader)
+      ? requestIdHeader
+      : crypto.randomUUID();
+    res.setHeader('X-Request-Id', requestId);
+
+    const conversationId = typeof body.conversation_id === 'string' && /^[A-Za-z0-9._:-]{1,120}$/.test(body.conversation_id)
+      ? body.conversation_id
+      : `api-${crypto.randomUUID()}`;
+    let databaseConversationOwner: string | null = null;
+    try {
+      databaseConversationOwner = await pgGetConversationOwnerId(conversationId);
+    } catch {
+      res.status(503).json({ error: 'Conversation ownership could not be verified.' });
+      return;
+    }
+    const existing = getStore().conversations.find((item) => item.id === conversationId);
+    if ((existing && existing.ownerId !== user.id) || (databaseConversationOwner && databaseConversationOwner !== user.id)) {
+      res.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+
+    const saveCompletion = (assistantText: string, usedModel: string, usedProvider: ProviderId) => {
+      const now = new Date().toISOString();
+      const store = getStore();
+      let conversation = store.conversations.find((item) => item.id === conversationId && item.ownerId === user.id);
+      if (!conversation) {
+        conversation = { id: conversationId, ownerId: user.id, title: promptText.slice(0, 90) || 'API Conversation', updatedAt: now, messages: [] };
+        store.conversations.push(conversation);
+      }
+      conversation.messages.push(
+        { id: `msg-${crypto.randomUUID()}`, role: 'user', content: promptText.slice(0, 100_000), createdAt: now },
+        { id: `msg-${crypto.randomUUID()}`, role: 'assistant', content: assistantText.slice(0, 100_000), createdAt: now, modelUsed: usedModel, providerUsed: usedProvider },
+      );
+      if (conversation.messages.length > 120) conversation.messages.splice(0, conversation.messages.length - 120);
+      conversation.updatedAt = now;
+      persistStore();
+      void pgUpsertConversationAndMessages({
+        ownerId: user.id,
+        ownerUser: user,
+        conversationId,
+        title: conversation.title,
+        messages: conversation.messages.slice(-20).map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+          modelUsed: message.modelUsed,
+          providerUsed: message.providerUsed,
+          createdAt: message.createdAt,
+        })),
+      }).catch(() => observability.recordDbError('Versioned API conversation persistence failed.'));
+    };
+
+    try {
+      if (body.stream === true) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders();
+
+        const abortController = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) abortController.abort(); });
+        let accumulated = '';
+        const result = await streamChatCompletion({
+          messages,
+          provider: requestedProvider,
+          model,
+          maxTokens,
+          temperature,
+          signal: abortController.signal,
+        }, (delta) => {
+          accumulated += delta;
+          if (!res.writableEnded && !res.destroyed) {
+            res.write(`data: ${JSON.stringify({
+              id: requestId,
+              object: 'chat.completion.chunk',
+              created: Math.floor(Date.now() / 1000),
+              choices: [{ index: 0, delta: { content: delta }, finish_reason: null }],
+            })}\n\n`);
+          }
+        });
+        if (accumulated.trim()) saveCompletion(accumulated, result.model, result.provider);
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(`data: ${JSON.stringify({ id: requestId, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], provider: result.provider, model: result.model, usage: { completion_tokens: result.estimatedTokens, estimated: true } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+        }
+        const promptTokens = estimateTokens(messages.map((item) => item.content).join('\n'));
+        observability.recordModelCall({
+          provider: result.provider,
+          success: true,
+          promptTokens,
+          completionTokens: result.estimatedTokens,
+          totalTokens: promptTokens + result.estimatedTokens,
+        });
+        void pgRecordModelUsage({
+          ownerId: user.id,
+          provider: result.provider,
+          modelId: result.model,
+          taskType: 'developer_api_chat',
+          latencyMs: result.latencyMs,
+          promptTokens,
+          completionTokens: result.estimatedTokens,
+          totalTokens: promptTokens + result.estimatedTokens,
+          success: true,
+        });
+        return;
+      }
+
+      const completion = await generateChatCompletion({
+        messages,
+        provider: requestedProvider,
+        model,
+        maxTokens,
+        temperature,
+      });
+      const assistantText = completion.choices[0].message.content;
+      saveCompletion(assistantText, completion.model, completion.provider);
+      observability.recordModelCall({
+        provider: completion.provider,
+        success: true,
+        promptTokens: completion.usage.prompt_tokens,
+        completionTokens: completion.usage.completion_tokens,
+        totalTokens: completion.usage.total_tokens,
+      });
+      void pgRecordModelUsage({
+        ownerId: user.id,
+        provider: completion.provider,
+        modelId: completion.model,
+        taskType: 'developer_api_chat',
+        latencyMs: completion.latencyMs,
+        promptTokens: completion.usage.prompt_tokens,
+        completionTokens: completion.usage.completion_tokens,
+        totalTokens: completion.usage.total_tokens,
+        success: true,
+      });
+      res.json({ ...completion, conversation_id: conversationId, request_id: requestId });
+    } catch (error) {
+      observability.recordModelCall({
+        provider: requestedProvider || 'auto',
+        success: false,
+        errorMessage: error instanceof Error ? error.message : 'provider request failed',
+      });
+      logger.error('api-v1-chat', 'Chat completion request failed.', { requestId, userId: user.id });
+      if (res.headersSent) {
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(`data: ${JSON.stringify({ error: { message: 'The configured AI provider could not complete this request.' } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+        }
+        return;
+      }
+      res.status(502).json({
+        error: {
+          message: 'The configured AI provider could not complete this request.',
+          type: 'provider_error',
+          code: 'upstream_unavailable',
+          request_id: requestId,
+        },
+      });
+    }
+  });
 
   // Genuine Health Monitoring Endpoints (detailed internals restricted to /api/admin/metrics)
   app.get('/api/health', (_req, res) => {
@@ -657,7 +1108,8 @@ async function createApp() {
           poolStats: metrics.database.poolStats,
         },
         models: {
-          configuredCount: hasGeminiApiKey() ? 1 : 0,
+          configuredCount: Object.values(getProviderHealthSnapshot()).filter((provider) => provider.configured).length,
+          providers: getProviderHealthSnapshot(),
           usage: metrics.modelUsage,
         },
         agents: metrics.agents,

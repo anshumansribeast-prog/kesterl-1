@@ -1573,7 +1573,7 @@ export async function executeKestrelChatTurn(input: {
       replyText: geminiReply.text,
       route,
       verificationStatus,
-      providerUsed: 'gemini',
+      providerUsed: geminiReply.providerUsed ?? 'gemini',
       modelUsed: geminiReply.modelUsed,
       retrievedFromInternet: hasInternetGrounding,
       sources: mergedSources,
