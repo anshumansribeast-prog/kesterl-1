@@ -135,7 +135,8 @@ function getRequestedProviders(input: ProviderChatInput): ProviderConfig[] {
   if (input.model) {
     const requested = configs.find((item) => item.id === input.model);
     if (!requested) throw new ProviderRequestError('The requested model is not configured or available.', 'gemini', 400);
-    return [requested, ...configs.filter((item) => item.provider !== requested.provider)];
+    // An explicit model request is strict: never substitute another model silently.
+    return [requested];
   }
   const now = Date.now();
   const healthy = configs.filter((item) => (cooldownUntil.get(item.provider) || 0) <= now);
