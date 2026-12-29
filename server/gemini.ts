@@ -7,6 +7,7 @@ import {
 } from '@google/genai';
 import type {
   ChatMessage,
+  ChatProviderUsed,
   GroundingSource,
   MultimodalAttachment,
   ReasoningEffort,
@@ -43,6 +44,7 @@ import {
   type PublicSiteBlueprint,
 } from '../src/utils/websiteReplication.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
+import { estimateTokens, generateChatCompletion, getConfiguredProviderModels, streamChatCompletion, type ProviderChatMessage } from './providerGateway.ts';
 import {
   detectCodingQueryIntent,
   extractUrlsFromText,
@@ -279,6 +281,7 @@ export interface ChatGptStyleReplyResult {
   text: string;
   sources: GroundingSource[];
   modelUsed: string;
+  providerUsed?: ChatProviderUsed;
   groundedFromGoogle: boolean;
   toolsExecuted?: string[];
   usage?: {
@@ -570,6 +573,84 @@ export async function generateChatGptStyleReply(input: {
             ),
           ])
         : Promise.resolve({ contextText: '', sources: [] });
+
+  const geminiUnavailable = !hasGeminiApiKey() ||
+    isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL]);
+
+  // If Gemini is not available, route ordinary text-only turns through the configured
+  // provider gateway. Image/document multimodal turns and tool-execution turns remain
+  // on the existing orchestrator/native fallback path rather than pretending support.
+  if (geminiUnavailable && !input.attachments?.length && !offerFunctionTools) {
+    const otherProviders = getConfiguredProviderModels().filter((model) => model.provider !== 'gemini');
+    if (otherProviders.length === 0) {
+      throw new Error('Gemini is unavailable and no alternate AI provider is configured on this server.');
+    }
+
+    const evidence = await evidencePromise;
+    const fallbackSystemInstruction = evidence.contextText
+      ? `${baseSystemInstruction}\n\nLIVE WEB & REFERENCE EVIDENCE:\n${evidence.contextText}\n\nUse the supplied evidence carefully and identify uncertainty.`
+      : baseSystemInstruction;
+    const providerMessages: ProviderChatMessage[] = [
+      { role: 'system', content: fallbackSystemInstruction },
+      ...recentHistory.map((message) => ({
+        role: message.role === 'model' ? 'assistant' as const : 'user' as const,
+        content: message.text,
+      })),
+      { role: 'user', content: input.userText },
+    ];
+    const promptTokenEstimate = estimateTokens(providerMessages.map((message) => message.content).join('\n'));
+
+    if (input.onDelta) {
+      let accumulated = '';
+      const streamed = await streamChatCompletion({
+        messages: providerMessages,
+        timeoutMs: 16_000,
+        excludeProviders: ['gemini'],
+        signal: input.abortSignal,
+      }, (delta) => {
+        accumulated += delta;
+        input.onDelta?.(delta);
+      });
+      if (!accumulated.trim()) throw new Error('Alternate AI provider returned an empty streaming response.');
+      return {
+        text: formatMarkdownCodeBlocks(accumulated.trim()),
+        sources: evidence.sources,
+        modelUsed: streamed.model,
+        providerUsed: streamed.provider,
+        groundedFromGoogle: evidence.sources.length > 0,
+        usage: {
+          promptTokens: promptTokenEstimate,
+          completionTokens: streamed.estimatedTokens,
+          totalTokens: promptTokenEstimate + streamed.estimatedTokens,
+        },
+      };
+    }
+
+    const completion = await generateChatCompletion({
+      messages: providerMessages,
+      timeoutMs: 16_000,
+      excludeProviders: ['gemini'],
+      signal: input.abortSignal,
+    });
+    const answer = completion.choices[0]?.message?.content?.trim() || '';
+    if (!answer) throw new Error('Alternate AI provider returned an empty response.');
+    return {
+      text: formatMarkdownCodeBlocks(answer),
+      sources: evidence.sources,
+      modelUsed: completion.model,
+      providerUsed: completion.provider,
+      groundedFromGoogle: evidence.sources.length > 0,
+      usage: {
+        promptTokens: completion.usage.prompt_tokens,
+        completionTokens: completion.usage.completion_tokens,
+        totalTokens: completion.usage.total_tokens,
+      },
+    };
+  }
+
+  if (geminiUnavailable) {
+    throw new Error('Gemini is unavailable for this multimodal or tool-execution request; using the existing safe fallback path.');
+  }
 
   const ai = getClient();
   const interactionHistoryInput = buildInteractionsHistoryInput(
