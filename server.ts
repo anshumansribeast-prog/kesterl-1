@@ -18,7 +18,7 @@ import { encryptSecret, isVaultSecretConfigured, maskSecret } from './server/cry
 import { logger } from './server/logger.ts';
 import { createRateLimiter } from './server/rateLimiter.ts';
 import { API_KEY_SCOPES, createApiKeyForOwner, listApiKeysForOwner, revokeApiKeyForOwner, verifyApiKey } from './server/apiKeys.ts';
-import { generateChatCompletion, getConfiguredProviderModels, getProviderHealthSnapshot, streamChatCompletion, type ProviderId, type ProviderChatMessage } from './server/providerGateway.ts';
+import { estimateTokens, generateChatCompletion, getConfiguredProviderModels, getProviderHealthSnapshot, streamChatCompletion, type ProviderId, type ProviderChatMessage } from './server/providerGateway.ts';
 import {
   deleteGraphNodeForOwner,
   extractProjectContinuityFromRecord,
@@ -55,6 +55,7 @@ import {
   pgGetSystemAdminMetrics,
   pgListModelProviderConfigs,
   pgListRecentSystemLogs,
+  pgRecordModelUsage,
   pgListConversationsForOwner,
   pgGetConversationOwnerId,
   pgSeedAgentDefinitions,
@@ -953,7 +954,25 @@ async function createApp() {
           res.write('data: [DONE]\n\n');
           res.end();
         }
-        observability.recordModelCall({ provider: result.provider, success: true, completionTokens: result.estimatedTokens });
+        const promptTokens = estimateTokens(messages.map((item) => item.content).join('\n'));
+        observability.recordModelCall({
+          provider: result.provider,
+          success: true,
+          promptTokens,
+          completionTokens: result.estimatedTokens,
+          totalTokens: promptTokens + result.estimatedTokens,
+        });
+        void pgRecordModelUsage({
+          ownerId: user.id,
+          provider: result.provider,
+          modelId: result.model,
+          taskType: 'developer_api_chat',
+          latencyMs: result.latencyMs,
+          promptTokens,
+          completionTokens: result.estimatedTokens,
+          totalTokens: promptTokens + result.estimatedTokens,
+          success: true,
+        });
         return;
       }
 
@@ -972,6 +991,17 @@ async function createApp() {
         promptTokens: completion.usage.prompt_tokens,
         completionTokens: completion.usage.completion_tokens,
         totalTokens: completion.usage.total_tokens,
+      });
+      void pgRecordModelUsage({
+        ownerId: user.id,
+        provider: completion.provider,
+        modelId: completion.model,
+        taskType: 'developer_api_chat',
+        latencyMs: completion.latencyMs,
+        promptTokens: completion.usage.prompt_tokens,
+        completionTokens: completion.usage.completion_tokens,
+        totalTokens: completion.usage.total_tokens,
+        success: true,
       });
       res.json({ ...completion, conversation_id: conversationId, request_id: requestId });
     } catch (error) {
