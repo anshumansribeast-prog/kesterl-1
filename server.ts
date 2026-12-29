@@ -829,10 +829,8 @@ async function createApp() {
     }
     const promptText = messages
       .filter((item) => item.role === 'user' && typeof item.content === 'string')
-      .map((item) => item.content)
-      .join('\n')
-      .slice(0, 100_000);
-    if (!promptText.trim()) {
+      .at(-1)?.content.trim().slice(0, 100_000) || '';
+    if (!promptText) {
       res.status(400).json({ error: 'At least one non-empty user message is required.' });
       return;
     }
