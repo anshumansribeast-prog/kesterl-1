@@ -1048,7 +1048,7 @@ async function createApp() {
       sqliteReady = false;
     }
     const pgHealth = await pingPostgres();
-    const ready = sqliteReady;
+    const ready = sqliteReady && (!pgHealth.configured || pgHealth.connected);
     res.status(ready ? 200 : 503).json({
       status: ready ? 'ready' : 'not_ready',
       timestamp: new Date().toISOString(),
