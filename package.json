@@ -11,7 +11,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "tsx --test server/*.test.ts server/core/*.test.ts src/offline/*.test.ts src/utils/*.test.ts",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "db:migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
