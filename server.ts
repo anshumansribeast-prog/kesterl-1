@@ -887,7 +887,7 @@ async function createApp() {
       return;
     }
 
-    const saveCompletion = (assistantText: string, usedModel: string, usedProvider: string) => {
+    const saveCompletion = (assistantText: string, usedModel: string, usedProvider: ProviderId) => {
       const now = new Date().toISOString();
       const store = getStore();
       let conversation = store.conversations.find((item) => item.id === conversationId && item.ownerId === user.id);
