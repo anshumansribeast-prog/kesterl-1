@@ -103,7 +103,7 @@ test('createWebsiteProjectZipBytes packages index.html, styles.css, and script.j
   const entries = parseZipArchiveEntries(zipBytes);
   assert.deepEqual(
     entries.map((e) => e.name),
-    ['index.html', 'styles.css', 'script.js'],
+    ['index.html', 'styles.css', 'script.js', 'sitemap.xml', 'sitemap.json'],
   );
   assert.match(entries[0].content, /styles\.css/);
   assert.match(entries[0].content, /script\.js/);

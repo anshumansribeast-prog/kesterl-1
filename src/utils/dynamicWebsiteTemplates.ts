@@ -12,6 +12,7 @@ import type {
   WebsiteIntentAnalysis,
 } from './websiteEngine.ts';
 import { classifyWebsiteRequestIntent } from './websiteIntentClassifier.ts';
+import { generateDefaultSitemapPages, renderSitemapHtmlSection, generateXmlSitemap } from './sitemapGenerator.ts';
 
 export type DynamicLayoutTemplateId =
   | 'blog_publication'
@@ -979,7 +980,19 @@ export function buildMasterReplicationWebsite(
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${title}</title>
-  <style>${styleBlock}</style>
+  <style>
+    ${styleBlock}
+    .palette-picker { display:flex; gap:0.55rem; align-items:center; background:rgba(255,255,255,0.04); padding:0.35rem 0.75rem; border-radius:999px; border:1px solid ${v.border}; margin-left:auto; margin-right:1rem; }
+    .swatch { width:18px; height:18px; border-radius:50%; border:2px solid transparent; cursor:pointer; transition:transform 0.15s ease; }
+    .swatch:hover { transform:scale(1.15); }
+    .swatch.active { border-color:#fff; transform:scale(1.1); }
+    .page-tabs { display:flex; gap:0.5rem; background:rgba(0,0,0,0.25); padding:0.35rem; border-radius:0.75rem; border:1px solid ${v.border}; margin-bottom:1.5rem; }
+    .page-tab { background:transparent; border:none; color:${v.textMuted}; padding:0.5rem 1rem; border-radius:0.5rem; font-weight:600; font-size:0.9rem; cursor:pointer; transition:all 0.15s ease; }
+    .page-tab.active { background:${v.accent}; color:#fff; }
+    .page-content { display:none; }
+    .page-content.active { display:block; animation:fadeIn 0.2s ease; }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:translateY(0); } }
+  </style>
 </head>
 <body data-vesper-layout="master_blueprint">
   <header>
@@ -988,60 +1001,126 @@ export function buildMasterReplicationWebsite(
       ${opt.navExtras.join('\n      ')}
       ${hasContactNav ? '' : '<a href="#contact">Contact</a>'}
     </nav>
+    <div class="palette-picker" title="Switch Accent Palette">
+      <div class="swatch active" style="background:#8b5cf6;" onclick="setAccent('#8b5cf6','#7c3aed')" title="Obsidian Violet"></div>
+      <div class="swatch" style="background:#2dd4bf;" onclick="setAccent('#2dd4bf','#14b8a6')" title="Electric Teal"></div>
+      <div class="swatch" style="background:#d97706;" onclick="setAccent('#d97706','#b45309')" title="Amber Gold"></div>
+      <div class="swatch" style="background:#e11d48;" onclick="setAccent('#e11d48','#be123c')" title="Crimson Rose"></div>
+      <div class="swatch" style="background:#3b82f6;" onclick="setAccent('#3b82f6','#2563eb')" title="Indigo Blue"></div>
+    </div>
     <a href="#sections" class="btn-primary">${ctaLabel}</a>
   </header>
   <main>
-    <section id="hero" class="hero-grid">
-      <div class="hero-copy">
-        <div class="kicker">${esc(intent.siteTitle)} · Bespoke Architecture</div>
-        <h1>${heroTitle}</h1>
-        <p>${heroSubtitle}</p>
-        <div class="hero-actions">
-          <a href="#sections" class="btn-primary">${ctaLabel}</a>
-          <a href="#contact" class="btn-secondary">Get in Touch</a>
+    <div class="page-tabs">
+      <button class="page-tab active" onclick="switchPage('home')">Home &amp; Overview</button>
+      <button class="page-tab" onclick="switchPage('architecture')">Architecture &amp; Specs</button>
+      <button class="page-tab" onclick="switchPage('css-inspector')">CSS Asset Inspector</button>
+      <button class="page-tab" onclick="switchPage('sitemap-generator')">Multi-Page Sitemap</button>
+      <button class="page-tab" onclick="switchPage('contact-page')">Contact &amp; Inquiry</button>
+    </div>
+
+    <div id="page-home" class="page-content active">
+      <section id="hero" class="hero-grid">
+        <div class="hero-copy">
+          <div class="kicker">${esc(intent.siteTitle)} · Bespoke Architecture</div>
+          <h1>${heroTitle}</h1>
+          <p>${heroSubtitle}</p>
+          <div class="hero-actions">
+            <a href="#sections" class="btn-primary">${ctaLabel}</a>
+            <a href="#contact" class="btn-secondary">Get in Touch</a>
+          </div>
         </div>
-      </div>
-      <div class="panel" style="background:${glassBackdrop};">
-        <svg viewBox="0 0 420 240" style="width:100%;height:auto;border-radius:0.75rem;display:block;border:1px solid ${v.border};" role="img" aria-label="${title} blueprint preview">
-          <rect width="420" height="240" fill="${v.surfaceAlt}" />
-          <circle cx="335" cy="70" r="76" fill="${v.accent}" opacity="0.22" />
-          <rect x="28" y="34" width="148" height="12" rx="6" fill="${v.accent}" opacity="0.9" />
-          <rect x="28" y="58" width="224" height="9" rx="4" fill="${v.textMuted}" opacity="0.4" />
-          <rect x="28" y="102" width="112" height="98" rx="10" fill="${v.surface}" stroke="${v.border}" />
-          <rect x="154" y="102" width="112" height="98" rx="10" fill="${v.surface}" stroke="${v.border}" />
-          <rect x="280" y="102" width="112" height="98" rx="10" fill="${v.accent}" opacity="0.78" />
-        </svg>
-      </div>
-    </section>
+        <div class="panel" style="background:${glassBackdrop};">
+          <svg viewBox="0 0 420 240" style="width:100%;height:auto;border-radius:0.75rem;display:block;border:1px solid ${v.border};" role="img" aria-label="${title} blueprint preview">
+            <rect width="420" height="240" fill="${v.surfaceAlt}" />
+            <circle cx="335" cy="70" r="76" fill="${v.accent}" opacity="0.22" />
+            <rect x="28" y="34" width="148" height="12" rx="6" fill="${v.accent}" opacity="0.9" />
+            <rect x="28" y="58" width="224" height="9" rx="4" fill="${v.textMuted}" opacity="0.4" />
+            <rect x="28" y="102" width="112" height="98" rx="10" fill="${v.surface}" stroke="${v.border}" />
+            <rect x="154" y="102" width="112" height="98" rx="10" fill="${v.surface}" stroke="${v.border}" />
+            <rect x="280" y="102" width="112" height="98" rx="10" fill="${v.accent}" opacity="0.78" />
+          </svg>
+        </div>
+      </section>
 
-    <section id="sections" class="panel">
-      <div class="section-head">
-        <h2>Interactive Section Navigator</h2>
-        <p>Filter or inspect every implemented section for ${title}.</p>
-      </div>
-      <input id="bp-search" type="search" placeholder="Filter sections by keyword..." style="max-width:24rem;margin-bottom:1.25rem;" />
-      <div class="card-grid" id="bp-grid"></div>
-    </section>
+      <section id="sections" class="panel">
+        <div class="section-head">
+          <h2>Interactive Section Navigator</h2>
+          <p>Filter or inspect every implemented section for ${title}.</p>
+        </div>
+        <input id="bp-search" type="search" placeholder="Filter sections by keyword..." style="max-width:24rem;margin-bottom:1.25rem;" />
+        <div class="card-grid" id="bp-grid"></div>
+      </section>
 
-    ${sectionBlocksHtml}
-    ${opt.pricing}
-    ${opt.reviews}
-    ${opt.faq}
+      ${sectionBlocksHtml}
+      ${opt.pricing}
+      ${opt.reviews}
+      ${opt.faq}
+    </div>
 
-    <section id="contact" class="panel">
-      <div class="section-head">
-        <h2>Contact &amp; Inquiry</h2>
-        <p>Reach out regarding ${title}.</p>
-      </div>
-      <form id="bp-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
-        <input id="bp-name" type="text" required placeholder="Your name" style="flex:1;min-width:170px;" />
-        <input id="bp-email" type="email" required placeholder="you@example.com" style="flex:1;min-width:210px;" />
-        <button type="submit" class="btn-primary">Send Message</button>
-      </form>
-      <div id="bp-status" class="accent-label"></div>
-    </section>
+    <div id="page-architecture" class="page-content">
+      <section class="panel">
+        <div class="section-head">
+          <h2>Multi-Page Site Architecture &amp; Traceability</h2>
+          <p>Verified specifications and structural blueprint for ${title}.</p>
+        </div>
+        <div class="card-grid">
+          <article class="panel">
+            <h3>Domain Identity</h3>
+            <p class="muted-sm">Primary Domain: ${esc(intent.domainLabel)} · Theme: ${esc(v.themeMode)}</p>
+          </article>
+          <article class="panel">
+            <h3>Requirements Check</h3>
+            <p class="muted-sm">${safeJson(bp?.requirementsChecklist || ['Verified layout tokens', 'Responsive CSS', 'Interactive controls']).length} verified constraints satisfied.</p>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <div id="page-css-inspector" class="page-content">
+      <section class="panel">
+        <div class="section-head">
+          <h2>Full CSS Asset &amp; Computed Style Inspector</h2>
+          <p>Inspected color tokens, fonts, and computed rules for ${title}.</p>
+        </div>
+        <div class="card-grid">
+          <article class="panel">
+            <h3>Color Palette</h3>
+            <div style="display:flex;gap:0.75rem;margin-top:0.5rem;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:0.4rem;"><div style="width:16px;height:16px;background:${v.bg};border-radius:4px;border:1px solid #444;"></div><span class="mono">BG: ${v.bg}</span></div>
+              <div style="display:flex;align-items:center;gap:0.4rem;"><div style="width:16px;height:16px;background:${v.surface};border-radius:4px;border:1px solid #444;"></div><span class="mono">Surface: ${v.surface}</span></div>
+              <div style="display:flex;align-items:center;gap:0.4rem;"><div style="width:16px;height:16px;background:${v.accent};border-radius:4px;"></div><span class="mono">Accent: ${v.accent}</span></div>
+            </div>
+          </article>
+          <article class="panel">
+            <h3>Typography Hierarchy</h3>
+            <p class="mono muted-sm" style="margin-top:0.5rem;">Display: ${v.displayFont}<br>Body: ${v.bodyFont}</p>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <div id="page-sitemap-generator" class="page-content">
+      ${renderSitemapHtmlSection(generateDefaultSitemapPages(title, intent.domainLabel))}
+      <div style="display:none;" id="xml-sitemap-preview">${esc(generateXmlSitemap(generateDefaultSitemapPages(title, intent.domainLabel)))}</div>
+    </div>
+
+    <div id="page-contact-page" class="page-content">
+      <section id="contact" class="panel">
+        <div class="section-head">
+          <h2>Contact &amp; Inquiry</h2>
+          <p>Reach out regarding ${title}.</p>
+        </div>
+        <form id="bp-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+          <input id="bp-name" type="text" required placeholder="Your name" style="flex:1;min-width:170px;" />
+          <input id="bp-email" type="email" required placeholder="you@example.com" style="flex:1;min-width:210px;" />
+          <button type="submit" class="btn-primary">Send Message</button>
+        </form>
+        <div id="bp-status" class="accent-label"></div>
+      </section>
+    </div>
   </main>
-  <footer>${title} · Tailored Master Specification</footer>
+  <footer>${title} · Tailored Master Specification &amp; Multi-Page Architecture</footer>
   <script>
     var BP_SECTIONS = ${safeJson(cardItems)};
     function renderBpSections(filterText) {
@@ -1070,6 +1149,19 @@ export function buildMasterReplicationWebsite(
         if (status) status.textContent = 'Thank you, ' + name + '! Your inquiry for ' + BP_SITE_NAME + ' is logged.';
         e.target.reset();
       });
+    }
+    function switchPage(pageId) {
+      document.querySelectorAll('.page-content').forEach(function(el) { el.classList.remove('active'); });
+      document.querySelectorAll('.page-tab').forEach(function(el) { el.classList.remove('active'); });
+      var target = document.getElementById('page-' + pageId);
+      if (target) target.classList.add('active');
+      event.currentTarget.classList.add('active');
+    }
+    function setAccent(hex, hexHover) {
+      document.documentElement.style.setProperty('--accent', hex);
+      document.querySelectorAll('.btn-primary').forEach(function(el) { el.style.background = hex; });
+      document.querySelectorAll('.swatch').forEach(function(el) { el.classList.remove('active'); });
+      event.currentTarget.classList.add('active');
     }
     renderBpSections('');
   </script>

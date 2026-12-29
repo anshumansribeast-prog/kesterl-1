@@ -162,6 +162,7 @@ export function classifyVesperIntent(
     !isAudit &&
     !isWebsiteRefine &&
     (hasBuildOrCopy ||
+      /\b(cmms|computerized maintenance|preventive maintenance|maintenance management|maintenance software|work orders?|spare parts|erp|enterprise resource|crm|customer relationship|hrms|human resource|payroll system|employee management|school management|hospital management|inventory management|helpdesk|kanban|pos system|billing system)\b/i.test(lower) ||
       ((/\b(build|create|make|design|generate|develop|banao|banaye|banakar|tayar\s*karo)\b/i.test(lower) ||
         /(?:बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/.test(q)) &&
         (/\b(website|web site|webpage|web page|landing page|portfolio site|portfolio|online store|e-?commerce site|e-?commerce|ecommerce|web app|homepage|cafe site|restaurant site|saas page|playable game|browser game|chat website|chat app|cmms|dashboard|portal|blog(?!\s+post\b))\b/i.test(

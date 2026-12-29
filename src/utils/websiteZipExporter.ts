@@ -3,12 +3,20 @@
  * for exporting generated websites from the live Website Builder.
  */
 
+import {
+  generateDefaultSitemapPages,
+  generateXmlSitemap,
+  generateJsonSitemap,
+} from './sitemapGenerator.ts';
+
 export interface SplitWebsiteFiles {
   slug: string;
   indexHtml: string;
   stylesCss: string;
   scriptJs: string;
   hasModuleScript: boolean;
+  sitemapXml: string;
+  sitemapJson: string;
 }
 
 export interface ZipEntryInput {
@@ -155,6 +163,10 @@ export function splitHtmlProjectFiles(rawHtml: string, title?: string): SplitWeb
   const hasDocType = /<!doctype\s+html/i.test(html);
   const hasHtmlTag = /<html\b/i.test(html);
 
+  const sitemapPages = generateDefaultSitemapPages(title || 'Vesper Website', 'Advanced Web Project');
+  const sitemapXml = generateXmlSitemap(sitemapPages);
+  const sitemapJson = generateJsonSitemap(sitemapPages, title || 'Vesper Website', 'Advanced Web Project');
+
   if (!hasHtmlTag) {
     const safeTitle = escapeHtmlAttr(title?.trim() || 'Vesper Website');
     const indexHtml = [
@@ -173,7 +185,7 @@ export function splitHtmlProjectFiles(rawHtml: string, title?: string): SplitWeb
       '</html>',
       '',
     ].join('\n');
-    return { slug, indexHtml, stylesCss, scriptJs, hasModuleScript };
+    return { slug, indexHtml, stylesCss, scriptJs, hasModuleScript, sitemapXml, sitemapJson };
   }
 
   let finalHtml = hasDocType ? html : `<!DOCTYPE html>\n${html}`;
@@ -203,7 +215,7 @@ export function splitHtmlProjectFiles(rawHtml: string, title?: string): SplitWeb
 
   if (!finalHtml.endsWith('\n')) finalHtml += '\n';
 
-  return { slug, indexHtml: finalHtml, stylesCss, scriptJs, hasModuleScript };
+  return { slug, indexHtml: finalHtml, stylesCss, scriptJs, hasModuleScript, sitemapXml, sitemapJson };
 }
 
 function toDosDateTime(date: Date): { dosTime: number; dosDate: number } {
@@ -401,6 +413,8 @@ export function createWebsiteProjectZipBytes(html: string, title?: string): {
     { name: 'index.html', content: files.indexHtml },
     { name: 'styles.css', content: files.stylesCss },
     { name: 'script.js', content: files.scriptJs },
+    { name: 'sitemap.xml', content: files.sitemapXml },
+    { name: 'sitemap.json', content: files.sitemapJson },
   ]);
   return {
     filename: `${files.slug}.zip`,
