@@ -666,9 +666,27 @@ async function createApp() {
 
   app.post('/api/v1/api-keys', requireAuth, async (req: AuthenticatedRequest, res) => {
     const { name, scopes, expiresAt } = req.body ?? {};
-    if (typeof name !== 'string' || name.trim().length < 2) {
-      res.status(400).json({ error: 'A name of at least 2 characters is required.' });
+    if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) {
+      res.status(400).json({ error: 'A name between 2 and 80 characters is required.' });
       return;
+    }
+    if (scopes !== undefined &&
+        (!Array.isArray(scopes) || scopes.length === 0 ||
+          scopes.some((scope: unknown) => typeof scope !== 'string' ||
+            !API_KEY_SCOPES.includes(scope as (typeof API_KEY_SCOPES)[number])))) {
+      res.status(400).json({ error: 'scopes must be a non-empty array of supported API key scopes.' });
+      return;
+    }
+    if (expiresAt !== undefined && expiresAt !== null) {
+      if (typeof expiresAt !== 'string') {
+        res.status(400).json({ error: 'expiresAt must be a valid future date.' });
+        return;
+      }
+      const expiry = new Date(expiresAt).getTime();
+      if (!Number.isFinite(expiry) || expiry <= Date.now() || expiry > Date.now() + 365 * 24 * 60 * 60 * 1000) {
+        res.status(400).json({ error: 'expiresAt must be within the next 365 days.' });
+        return;
+      }
     }
     try {
       await pgUpsertUser(req.authUser!);
