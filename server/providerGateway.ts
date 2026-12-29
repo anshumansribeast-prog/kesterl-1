@@ -1,4 +1,5 @@
-import { PRIMARY_MODEL } from '../../src/utils/modelRouter.ts';
+import crypto from 'node:crypto';
+import { PRIMARY_MODEL } from '../src/utils/modelRouter.ts';
 
 export type ProviderId = 'gemini' | 'openai' | 'anthropic' | 'groq' | 'openrouter' | 'ollama';
 export type ChatRole = 'system' | 'user' | 'assistant';
@@ -259,16 +260,14 @@ function extractUsage(config: ProviderConfig, data: Record<string, any>, prompt:
 
 async function callProvider(config: ProviderConfig, input: ProviderChatInput, stream: boolean): Promise<Response> {
   const request = requestBody(config, input, stream);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.max(1000, Math.min(90_000, Number(process.env.VESPER_PROVIDER_TIMEOUT_MS || 35_000))));
-  const abort = () => controller.abort();
-  input.signal?.addEventListener('abort', abort, { once: true });
+  const timeoutSignal = AbortSignal.timeout(Math.max(1000, Math.min(90_000, Number(process.env.VESPER_PROVIDER_TIMEOUT_MS || 35_000))));
+  const signal = input.signal ? AbortSignal.any([input.signal, timeoutSignal]) : timeoutSignal;
   try {
     const response = await fetch(request.url, {
       method: 'POST',
       headers: request.headers,
       body: JSON.stringify(request.body),
-      signal: controller.signal,
+      signal,
     });
     if (!response.ok) {
       const status = response.status;
@@ -277,14 +276,11 @@ async function callProvider(config: ProviderConfig, input: ProviderChatInput, st
     }
     return response;
   } catch (error) {
-    if (controller.signal.aborted) {
+    if (signal.aborted) {
       throw new ProviderRequestError('Provider request timed out or was cancelled.', config.provider, 408);
     }
     if (error instanceof ProviderRequestError) throw error;
     throw new ProviderRequestError('Network error while contacting the AI provider.', config.provider);
-  } finally {
-    clearTimeout(timeout);
-    input.signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -305,7 +301,7 @@ export async function generateChatCompletion(input: ProviderChatInput): Promise<
       cooldownUntil.delete(config.provider);
       const usage = extractUsage(config, data, prompt, content);
       const completion: ProviderCompletion = {
-        id: `vresp-${cryptoId()}`,
+        id: `vresp-${crypto.randomUUID()}`,
         object: 'chat.completion',
         created: Math.floor(Date.now() / 1000),
         model: config.id,
@@ -323,10 +319,6 @@ export async function generateChatCompletion(input: ProviderChatInput): Promise<
     }
   }
   throw lastError instanceof Error ? lastError : new Error('All configured AI providers failed.');
-}
-
-function cryptoId(): string {
-  return Math.random().toString(36).slice(2, 14);
 }
 
 function deltaFromSse(config: ProviderConfig, data: Record<string, any>): string {
