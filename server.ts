@@ -718,10 +718,19 @@ async function createApp() {
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
     try {
       const persisted = await pgListConversationsForOwner(req.authUser!.id, limit);
-      const merged = new Map(persisted.map((item) => [item.id, {
-        id: item.id, title: item.title, language: item.language,
-        createdAt: item.createdAt, updatedAt: item.updatedAt,
-      }]));
+      const merged = new Map<string, {
+        id: string;
+        title: string;
+        language?: string;
+        createdAt?: Date | string;
+        updatedAt: Date | string;
+      }>();
+      for (const item of persisted) {
+        merged.set(item.id, {
+          id: item.id, title: item.title, language: item.language,
+          createdAt: item.createdAt, updatedAt: item.updatedAt,
+        });
+      }
       for (const item of getStore().conversations.filter((entry) => entry.ownerId === req.authUser!.id)) {
         if (!merged.has(item.id)) merged.set(item.id, { id: item.id, title: item.title, updatedAt: item.updatedAt });
       }
@@ -844,6 +853,10 @@ async function createApp() {
     }
     if (model && !availableModels.some((entry) => entry.id === model)) {
       res.status(400).json({ error: 'The requested model is not configured on this server.' });
+      return;
+    }
+    if (model && requestedProvider && !availableModels.some((entry) => entry.id === model && entry.provider === requestedProvider)) {
+      res.status(400).json({ error: 'The requested model does not belong to the selected provider.' });
       return;
     }
     if (requestedProvider && !availableModels.some((entry) => entry.provider === requestedProvider)) {
