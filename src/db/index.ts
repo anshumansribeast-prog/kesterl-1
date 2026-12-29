@@ -27,7 +27,7 @@ const pool = new Pool({
 });
 
 pool.on('error', (err) => {
-  console.error('[postgres] Unexpected idle client error:', err.message);
+  console.warn('[postgres] Non-fatal idle client connection error (automatically reconnected by pool):', err.message);
 });
 
 export const pgPool = pool;

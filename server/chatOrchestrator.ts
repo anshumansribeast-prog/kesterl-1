@@ -41,6 +41,13 @@ import {
   filterDomainIsolatedHistory,
   runUniversalWebsitePipeline,
 } from '../src/utils/websiteEngine.ts';
+import {
+  extractMasterWebsiteBlueprint,
+  extractReferenceUrlsFromPrompt,
+  formatMasterBlueprintPromptBlock,
+  hasWebsiteBuildOrCopySignal,
+  type PublicSiteBlueprint,
+} from '../src/utils/websiteReplication.ts';
 import { detectLanguageFromText } from '../src/utils/multilingualEngine.ts';
 import { buildSystemInstructionWithContext } from '../src/utils/promptBuilder.ts';
 import { logChatTurnToFile } from './chatLogger.ts';
@@ -140,6 +147,7 @@ import {
 import {
   detectFeedProjectDataIntent,
   detectWebsiteAuditIntent,
+  inspectPublicWebsiteForBlueprint,
   runLiveWebsiteAudit,
 } from './websiteAuditor.ts';
 
@@ -164,6 +172,7 @@ export interface ChatOrchestratorDeps {
   generateWebsiteHtml?: typeof generateWebsiteHtmlWithGemini;
   generateReply?: typeof generateChatGptStyleReply;
   fetchEvidence?: typeof fetchWikipediaAndGoogleEvidence;
+  inspectPublicWebsite?: (rawUrl: string) => Promise<PublicSiteBlueprint | null>;
 }
 
 function trimAtSentenceOrWordBoundary(text: string, maxLen: number): string {
@@ -583,9 +592,22 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
+  const hasWebsiteArtifactInHistory = history.some((m) => Boolean(m.artifact));
+  const isWebsiteFollowUpEdit =
+    hasWebsiteArtifactInHistory &&
+    !detectWebsiteAuditIntent(trimmed, activeProjects).isAudit &&
+    /\b(change|update|modify|edit|make it|darker|lighter|accent|color|hero|navbar|header|footer|section|button|font|layout|card|grid)\b/i.test(
+      trimmed,
+    );
+  const wantsWebsiteBuilderEarly =
+    input.forceRoute === 'website_builder' ||
+    detectWebsiteIntent(trimmed) ||
+    hasWebsiteBuildOrCopySignal(trimmed) ||
+    isWebsiteFollowUpEdit;
   const allConfiguredProjects = listProjectProfiles();
   const mentionsRestrictedProjectDomain =
     !isAdmin &&
+    !wantsWebsiteBuilderEarly &&
     allConfiguredProjects.some((p) =>
       trimmed.toLowerCase().includes(p.domain.toLowerCase()),
     );
@@ -595,6 +617,7 @@ export async function executeKestrelChatTurn(input: {
     Boolean(preFetchedAudits && preFetchedAudits.length > 0) ||
     fedProjectConfirmations.length > 0 ||
     (!isAdmin &&
+      !wantsWebsiteBuilderEarly &&
       (detectWebsiteAuditIntent(trimmed, activeProjects).isAudit ||
         mentionsRestrictedProjectDomain)) ||
     isPureGreeting ||
@@ -606,18 +629,19 @@ export async function executeKestrelChatTurn(input: {
     ? input.deps.hasGeminiKey()
     : hasGeminiApiKey();
 
-  // Use native engine if specialized local handler OR Gemini key isn't configured
-  if (isSpecialLocalHandled || !geminiAvailable) {
-    const docMatches = !isSpecialLocalHandled
-      ? retrieveContextChunks({
-          query: trimmed,
-          verifiedFacts: [],
-          knowledgeChunks: authorizedDocChunks,
-          scopedDocumentIds: input.scopedDocumentIds,
-          topK: 4,
-          minScore: 0.3,
-        })
-      : [];
+  // Use native engine if specialized local handler OR (offline chat non-website request)
+  if (isSpecialLocalHandled || (!geminiAvailable && !wantsWebsiteBuilderEarly)) {
+    const docMatches =
+      !isSpecialLocalHandled && !wantsWebsiteBuilderEarly
+        ? retrieveContextChunks({
+            query: trimmed,
+            verifiedFacts: [],
+            knowledgeChunks: authorizedDocChunks,
+            scopedDocumentIds: input.scopedDocumentIds,
+            topK: 4,
+            minScore: 0.3,
+          })
+        : [];
     const docSources: GroundingSource[] = docMatches.map((c) => ({
       title: `${c.title}${c.version ? ` (v${c.version})` : ''}`,
       uri: c.sourceUrl || `kestrel://knowledge/${c.sourceId}`,
@@ -625,7 +649,7 @@ export async function executeKestrelChatTurn(input: {
       sourceType: 'knowledge_document',
     }));
 
-    if (docMatches.length > 0 && docMatches[0].score >= 0.45) {
+    if (!wantsWebsiteBuilderEarly && docMatches.length > 0 && docMatches[0].score >= 0.45) {
       const bullets = docMatches
         .slice(0, 3)
         .map(
@@ -954,11 +978,34 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
-  // 4. Route Website Builder through Universal Domain-Aware Website Engine + Isolated Context
-  const wantsWebsiteBuilder =
-    input.forceRoute === 'website_builder' || detectWebsiteIntent(trimmed);
+  // 4. Route Website Builder through Universal Domain-Aware Website Engine + Master Prompt Replication
+  const wantsWebsiteBuilder = wantsWebsiteBuilderEarly;
   if (wantsWebsiteBuilder) {
-    const intentPreview = analyzeWebsiteIntentAndDomain(trimmed);
+    const referenceUrls = extractReferenceUrlsFromPrompt(trimmed);
+    const inspectPublicFn =
+      input.deps?.inspectPublicWebsite ?? inspectPublicWebsiteForBlueprint;
+    let publicReferences: PublicSiteBlueprint[] = [];
+    if (
+      (internetLookupEnabled || Boolean(input.deps?.inspectPublicWebsite)) &&
+      referenceUrls.length > 0
+    ) {
+      try {
+        const fetchedRefs = await Promise.race([
+          Promise.all(
+            referenceUrls.slice(0, 2).map((u) => inspectPublicFn(u).catch(() => null)),
+          ),
+          new Promise<(PublicSiteBlueprint | null)[]>((resolve) =>
+            setTimeout(() => resolve([]), 3000),
+          ),
+        ]);
+        publicReferences = fetchedRefs.filter((r): r is PublicSiteBlueprint => Boolean(r));
+      } catch {
+        publicReferences = [];
+      }
+    }
+    const masterBlueprint = extractMasterWebsiteBlueprint(trimmed, publicReferences);
+    const masterBriefBlock = formatMasterBlueprintPromptBlock(masterBlueprint, publicReferences);
+    const intentPreview = analyzeWebsiteIntentAndDomain(trimmed, undefined, publicReferences);
     if (intentPreview.isClarificationNeeded && intentPreview.clarificationQuestion) {
       return finalizeTurn({
         startedAt,
@@ -1004,16 +1051,23 @@ export async function executeKestrelChatTurn(input: {
       input.deps?.generateWebsiteHtml ?? generateWebsiteHtmlWithGemini;
 
     try {
+      if (!geminiAvailable && !input.deps?.generateWebsiteHtml) {
+        throw new Error('Built via Kestrel universal domain-native website architecture');
+      }
       const site = await generateSite({
         prompt: trimmed,
         recentContext: recentSummary,
-        websiteConceptBrief: websiteIdeas.briefPromptBlock,
+        websiteConceptBrief: [websiteIdeas.briefPromptBlock, masterBriefBlock]
+          .filter(Boolean)
+          .join('\n\n'),
+        publicReferences,
       });
 
       const verifiedSite = runUniversalWebsitePipeline({
         prompt: trimmed,
         externalCandidateHtml: site.html,
         externalCandidateTitle: site.title,
+        publicReferences,
       });
 
       const baseReply =
@@ -1095,6 +1149,7 @@ export async function executeKestrelChatTurn(input: {
       console.warn('[website_builder] falling back to domain-native engine:', reason);
       const pipelineResult = runUniversalWebsitePipeline({
         prompt: trimmed,
+        publicReferences,
       });
 
       const executedTaskPlan = taskPlanEval.activePlan

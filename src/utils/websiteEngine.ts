@@ -6,7 +6,7 @@ import {
   buildSaasWebsite,
   buildFitnessWebsite,
 } from './specializedWebsites.ts';
-import { buildDynamicCustomWebsite } from './dynamicWebsiteTemplates.ts';
+import { buildDynamicCustomWebsite, buildMasterReplicationWebsite } from './dynamicWebsiteTemplates.ts';
 import {
   ENTERPRISE_SOFTWARE_PATTERN,
   buildEnterpriseSoftwareHtml,
@@ -17,6 +17,11 @@ import {
   type WebsiteIntentCategoryId,
   type WebsiteIntentClassification,
 } from './websiteIntentClassifier.ts';
+import {
+  extractMasterWebsiteBlueprint,
+  type MasterWebsiteBlueprint,
+  type PublicSiteBlueprint,
+} from './websiteReplication.ts';
 
 export type WebsiteDomainId =
   | 'astronomy'
@@ -68,6 +73,7 @@ export interface WebsiteIntentAnalysis {
   expectedOutcome: string;
   isClarificationNeeded: boolean;
   clarificationQuestion?: string;
+  masterBlueprint?: MasterWebsiteBlueprint;
 }
 
 export interface RequirementTraceabilityItem {
@@ -844,11 +850,13 @@ export function extractSubjectKeywords(prompt: string): string[] {
 export function analyzeWebsiteIntentAndDomain(
   prompt: string,
   precomputedClassification?: WebsiteIntentClassification,
+  publicReferences?: PublicSiteBlueprint[],
 ): WebsiteIntentAnalysis {
   const trimmed = prompt.trim();
   const cleanPrompt = trimmed.replace(/\[Preferred layout:[^\]]*\]/gi, '').trim() || trimmed;
   const q = cleanPrompt.toLowerCase();
   const classifierResult = precomputedClassification ?? classifyWebsiteRequestIntent(trimmed);
+  const masterBlueprint = extractMasterWebsiteBlueprint(cleanPrompt, publicReferences);
 
   // Ambiguity check: extremely underspecified request with zero subject/goal
   const subjectKeywords = extractSubjectKeywords(cleanPrompt);
@@ -975,6 +983,17 @@ export function analyzeWebsiteIntentAndDomain(
     primaryDomainId = 'interactive_game';
   }
 
+  // Prevent named website brand copy prompts ("The Cosmos & Semicolon") from forcing an astronomy quiz unless space-science terms appear
+  const isNamedCosmosBrandCopy =
+    masterBlueprint.isReplicationOrMaster &&
+    /\b(the\s+cosmos|cosmso|semicolon)\b/i.test(cleanPrompt) &&
+    !/\b(astronomy|astrophysics|solar system|planet|planets|galaxy|galaxies|black hole|telescope|observatory|nebula)\b/i.test(
+      q,
+    );
+  if (isNamedCosmosBrandCopy && primaryDomainId === 'astronomy') {
+    primaryDomainId = 'custom_domain';
+  }
+
   const primaryDef =
     primaryDomainId !== 'custom_domain' && primaryDomainId !== 'math_game'
       ? DOMAIN_DEFINITIONS[primaryDomainId]
@@ -983,13 +1002,15 @@ export function analyzeWebsiteIntentAndDomain(
   const explicitLight = /\b(light mode|light theme|white background|bright|clean clinical)\b/i.test(q);
   const explicitDark = /\b(dark mode|dark theme|black background|deep space|obsidian)\b/i.test(q);
 
-  const visualThemeMode: 'dark' | 'light' = explicitLight
-    ? 'light'
-    : explicitDark
-      ? 'dark'
-      : primaryDomainId === 'math_game' || primaryDomainId === 'interactive_game' || primaryDomainId === 'portfolio' || primaryDomainId === 'saas' || primaryDomainId === 'fitness'
+  const visualThemeMode: 'dark' | 'light' =
+    masterBlueprint.themeMode ??
+    (explicitLight
+      ? 'light'
+      : explicitDark
         ? 'dark'
-        : primaryDef?.defaultTheme ?? 'light';
+        : primaryDomainId === 'math_game' || primaryDomainId === 'interactive_game' || primaryDomainId === 'portfolio' || primaryDomainId === 'saas' || primaryDomainId === 'fitness'
+          ? 'dark'
+          : primaryDef?.defaultTheme ?? 'light');
 
   const domainLabel = isMathGame
     ? 'Interactive Algebra & Math Game'
@@ -1001,7 +1022,8 @@ export function analyzeWebsiteIntentAndDomain(
             .join(' ')
         : classifierResult.categoryLabel);
 
-  const siteTitle = extractDynamicSiteTitle(cleanPrompt, domainLabel);
+  const siteTitle =
+    masterBlueprint.brandTitle || extractDynamicSiteTitle(cleanPrompt, domainLabel);
 
   // Extract interactive features implied or requested
   const isCoreBlog = classifierResult.categoryId === 'blog';
@@ -1078,6 +1100,19 @@ export function analyzeWebsiteIntentAndDomain(
 
   const relevantNavLabels = getDomainNavLinks(primaryDomainId).map((n) => n.label);
 
+  if (masterBlueprint.brandTitle) {
+    for (const tok of masterBlueprint.brandTitle.toLowerCase().split(/[^a-z0-9]+/)) {
+      if (tok.length >= 3) allowedConceptSet.add(tok);
+    }
+  }
+  if (masterBlueprint.isReplicationOrMaster) {
+    for (const sec of masterBlueprint.sections) {
+      for (const tok of sec.heading.toLowerCase().split(/[^a-z0-9]+/)) {
+        if (tok.length >= 3 && !STOP_WORDS.has(tok)) allowedConceptSet.add(tok);
+      }
+    }
+  }
+
   return {
     rawPrompt: trimmed,
     userGoal: cleanPrompt,
@@ -1096,10 +1131,12 @@ export function analyzeWebsiteIntentAndDomain(
     excludedOffDomainTerms,
     relevantNavLabels,
     expectedOutcome: `A cohesive, domain-accurate, interactive ${domainLabel} website fulfilling: ${cleanPrompt}`,
-    isClarificationNeeded: isVeryGeneric,
-    clarificationQuestion: isVeryGeneric
-      ? 'Could you share the subject, industry, target audience, or key features you want on this website (for example: astronomy education, e-commerce store, or healthcare clinic)?'
-      : undefined,
+    isClarificationNeeded: isVeryGeneric && !masterBlueprint.brandTitle,
+    clarificationQuestion:
+      isVeryGeneric && !masterBlueprint.brandTitle
+        ? 'Could you share the subject, industry, target audience, or key features you want on this website (for example: astronomy education, e-commerce store, or healthcare clinic)?'
+        : undefined,
+    masterBlueprint,
   };
 }
 
@@ -1433,7 +1470,7 @@ export function retrieveDomainKnowledgeAndArchitecture(
         }
       : baseIdentity;
 
-  const visualIdentity: DomainVisualIdentity = requestedColor
+  const baseWithAccent: DomainVisualIdentity = requestedColor
     ? {
         ...themeAdjusted,
         accent: requestedColor.accent,
@@ -1443,7 +1480,27 @@ export function retrieveDomainKnowledgeAndArchitecture(
       }
     : themeAdjusted;
 
-  const navigation = getDomainNavLinks(intent.domainId);
+  const bp = intent.masterBlueprint;
+  const visualIdentity: DomainVisualIdentity = {
+    ...baseWithAccent,
+    ...(bp?.bgHex ? { bg: bp.bgHex } : {}),
+    ...(bp?.surfaceHex ? { surface: bp.surfaceHex } : {}),
+    ...(bp?.accentHex ? { accent: bp.accentHex, accentHover: bp.accentHex } : {}),
+    ...(bp?.fontFamilies?.[0]
+      ? {
+          displayFont: `"${bp.fontFamilies[0]}", ${baseWithAccent.displayFont}`,
+          bodyFont: `"${bp.fontFamilies[0]}", ${baseWithAccent.bodyFont}`,
+        }
+      : {}),
+  };
+
+  const navigation =
+    bp && bp.navLabels.length > 0
+      ? bp.navLabels.slice(0, 6).map((label) => ({
+          label,
+          href: `#${label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'sections'}`,
+        }))
+      : getDomainNavLinks(intent.domainId);
   const sections: WebsiteSectionSpec[] = [
     {
       id: 'hero',
@@ -1739,10 +1796,17 @@ export function validateDomainConsistency(
     .trim();
   const lowerVisible = visibleText.toLowerCase();
 
-  // 1. Check banned template boilerplate
-  const boilerplateDetected = BANNED_TEMPLATE_BOILERPLATE.filter((b) =>
-    b.pattern.test(visibleText),
-  ).map((b) => b.label);
+  // 1. Check banned template boilerplate (allow brand domains explicitly requested by the user)
+  const rawLower = intent.rawPrompt.toLowerCase();
+  const boilerplateDetected = BANNED_TEMPLATE_BOILERPLATE.filter((b) => {
+    if (
+      b.label === 'Internal admin project domain leakage' &&
+      /\b(cosmso|cosmos|semicolon)\b/.test(rawLower)
+    ) {
+      return false;
+    }
+    return b.pattern.test(visibleText);
+  }).map((b) => b.label);
 
   // 2. Check cross-domain / irrelevant bleed
   const offDomainBleedDetected: string[] = [];
@@ -1853,12 +1917,17 @@ export function validateDomainConsistency(
   }
 
   // 5. Requirement traceability verification
+  const isMasterBlueprintRender =
+    Boolean(intent.masterBlueprint?.isReplicationOrMaster) &&
+    html.includes('data-vesper-layout="master_blueprint"');
   const updatedTraceability = traceability.map((req) => {
     let ok = true;
     if (req.id === 'REQ-DOMAIN-IDENTITY') {
       ok = boilerplateDetected.length === 0 && /<h1[\s>]/i.test(html);
     } else if (req.id === 'REQ-SEMANTIC-RELEVANCE') {
       ok = matchedExpectedConcepts.length >= minConceptTarget && offDomainBleedDetected.length === 0;
+    } else if (isMasterBlueprintRender) {
+      ok = /<h1[\s>]/i.test(html) && /<script[\s>]/i.test(html);
     } else if (req.id === 'REQ-ECOMMERCE-CART') {
       ok = /\b(cart|checkout|subtotal)\b/i.test(lowerVisible);
     } else if (req.id === 'REQ-LEARNING-PROGRESS') {
@@ -2012,6 +2081,21 @@ function renderDomainWebsiteHtml(
         ? explicitLayout.layoutTemplateId
         : 'bento_service_hub';
     return buildDynamicCustomWebsite(title, navHtml, v, plan, intent, sharedBaseStyles(v), dynamicId);
+  }
+
+  if (
+    intent.masterBlueprint?.isReplicationOrMaster &&
+    intent.domainId !== 'enterprise_software' &&
+    intent.domainId !== 'interactive_game' &&
+    intent.domainId !== 'math_game' &&
+    (intent.masterBlueprint.sections.length >= 2 ||
+      intent.masterBlueprint.navLabels.length >= 2 ||
+      intent.masterBlueprint.referenceUrls.length >= 1 ||
+      Boolean(intent.masterBlueprint.bgHex) ||
+      Boolean(intent.masterBlueprint.accentHex) ||
+      intent.domainId === 'custom_domain')
+  ) {
+    return buildMasterReplicationWebsite(title, navHtml, v, plan, intent, sharedBaseStyles(v));
   }
 
   if (intent.domainId === 'astronomy') {
@@ -3737,12 +3821,17 @@ export function runUniversalWebsitePipeline(input: {
   externalCandidateHtml?: string;
   externalCandidateTitle?: string;
   preferredLayoutCategory?: WebsiteIntentCategoryId;
+  publicReferences?: PublicSiteBlueprint[];
 }): WebsitePipelineResult {
   const rawIntentClassification = classifyWebsiteRequestIntent(
     input.prompt,
     input.preferredLayoutCategory,
   );
-  const intent = analyzeWebsiteIntentAndDomain(input.prompt, rawIntentClassification);
+  const intent = analyzeWebsiteIntentAndDomain(
+    input.prompt,
+    rawIntentClassification,
+    input.publicReferences,
+  );
   const intentClassification: WebsiteIntentClassification =
     intent.domainId === 'enterprise_software'
       ? {

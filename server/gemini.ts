@@ -37,6 +37,11 @@ import {
   retrieveDomainKnowledgeAndArchitecture,
   runUniversalWebsitePipeline,
 } from '../src/utils/websiteEngine.ts';
+import {
+  extractMasterWebsiteBlueprint,
+  formatMasterBlueprintPromptBlock,
+  type PublicSiteBlueprint,
+} from '../src/utils/websiteReplication.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 import {
   detectCodingQueryIntent,
@@ -911,16 +916,20 @@ export async function generateWebsiteHtmlWithGemini(input: {
   prompt: string;
   recentContext?: string;
   websiteConceptBrief?: string;
+  publicReferences?: PublicSiteBlueprint[];
 }): Promise<{ title: string; html: string; replyText: string; modelUsed: string }> {
-  const intent = analyzeWebsiteIntentAndDomain(input.prompt);
+  const intent = analyzeWebsiteIntentAndDomain(input.prompt, undefined, input.publicReferences);
   const traceability = buildRequirementTraceabilitySpec(intent);
   const architecture = retrieveDomainKnowledgeAndArchitecture(intent);
+  const masterBlueprint = intent.masterBlueprint ?? extractMasterWebsiteBlueprint(input.prompt, input.publicReferences);
+  const masterBriefBlock = formatMasterBlueprintPromptBlock(masterBlueprint, input.publicReferences);
 
   const structuredPrompt = [
     `Build a complete, bespoke, domain-authentic single-file HTML5 website matching this user request:`,
     `USER REQUEST: "${input.prompt}"`,
     ``,
     `1. INTENT & DOMAIN SPECIFICATION (STRICTLY ENFORCED):`,
+    `- Site / Brand Title: ${intent.siteTitle}`,
     `- Primary Domain: ${intent.domainLabel}`,
     `- Primary Purpose: ${intent.primaryPurpose}`,
     `- Target Audience: ${intent.targetAudience}`,
@@ -933,7 +942,8 @@ export async function generateWebsiteHtmlWithGemini(input: {
     `- Navigation Links: ${architecture.navigation.map((n) => `${n.label} (${n.href})`).join(' | ')}`,
     ...architecture.sections.map((s) => `- Section #${s.id} "${s.heading}": ${s.summary}`),
     ``,
-    input.websiteConceptBrief ? `\n0. ${input.websiteConceptBrief}\n` : '',
+    masterBriefBlock ? `\n0A. ${masterBriefBlock}\n` : '',
+    input.websiteConceptBrief ? `\n0B. ${input.websiteConceptBrief}\n` : '',
     `3. TRACEABILITY REQUIREMENTS:`,
     ...traceability.map((r) => `- [${r.id}] ${r.requirement}`),
     input.recentContext
@@ -944,7 +954,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
     .join('\n');
 
   const systemInstruction =
-    'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow EVERY explicit user command faithfully: exact brand/app name, requested software type (e.g. CMMS with Work Orders, Assets, Preventive Maintenance, Spare Parts Inventory & Technicians; CRM; HRMS; School/Hospital/Inventory Management; Kanban; e-commerce; restaurant; etc.), colors, dark/light theme, niche items/products/menu/projects, requested sections, and tone. Never substitute unrelated SaaS pricing pages or shopping carts for management software! Build real, complete, interactive single-file HTML5 software/websites with working CRUD forms, search/filter, status toggles, inline SVG charts/illustrations, realistic clearly-labeled sample data, and sandbox-safe localStorage persistence. Ensure responsive CSS (@media mobile breakpoints, header brand/buttons white-space: nowrap & flex-shrink: 0), zero external CDN/script/image URLs, XSS-safe DOM updates, and zero JavaScript syntax errors. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> document).';
+    'You are Vesper Universal Domain-Aware Website, Software & Game Architecture Engine. Follow EVERY explicit user command faithfully: when the user submits a detailed master prompt or asks to make a copy / same as an existing website or brand (such as "The Cosmos", "Semicolon", or any reference URL/spec), reproduce EVERY requested section, navigation link, layout hierarchy, exact brand name, hex color palette, typography polarity, cards/pricing/FAQ/footer details, and interactive behavior with extreme precision—never omit requested specifications or swap in unrelated templates. Follow requested software types strictly (e.g. CMMS with Work Orders, Assets, Preventive Maintenance, Spare Parts Inventory & Technicians; CRM; HRMS; School/Hospital/Inventory Management; Kanban; e-commerce; restaurant; etc.). Ensure responsive CSS (@media mobile breakpoints, header brand/buttons white-space: nowrap & flex-shrink: 0), zero external CDN/script/image URLs, XSS-safe DOM updates, and zero JavaScript syntax errors. Return JSON with: title, replyText (1-2 concise sentences), and html (complete <!DOCTYPE html> document).';
 
   if (isAllModelsCoolingDown(modelCooldowns, [PRIMARY_MODEL, FAST_LITE_MODEL])) {
     throw new Error('Gemini quota cooldown active; using Vesper domain-native website engine immediately.');

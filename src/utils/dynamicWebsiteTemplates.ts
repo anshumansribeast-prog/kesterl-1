@@ -879,3 +879,201 @@ export function buildDynamicCustomWebsite(
       renderTopics('');`,
   });
 }
+
+export function buildMasterReplicationWebsite(
+  title: string,
+  navHtml: string,
+  v: DomainVisualIdentity,
+  plan: WebsiteArchitecturePlan,
+  intent: WebsiteIntentAnalysis,
+  baseStyles: string,
+): string {
+  const bp = intent.masterBlueprint;
+  const opt = buildOptionalSections(title, intent.domainLabel, v, intent.rawPrompt);
+  const styleBlock = `${baseStyles}\n${dynamicExtraStyles(v)}`;
+
+  const navItems =
+    bp && bp.navLabels.length > 0
+      ? bp.navLabels
+          .slice(0, 6)
+          .map((lbl) => {
+            if (/^contact/i.test(lbl.trim())) {
+              return `<a href="#contact">${esc(lbl)}</a>`;
+            }
+            const matchedSec = bp.sections.find(
+              (s) => s.heading.toLowerCase().includes(lbl.toLowerCase()),
+            );
+            const href = matchedSec ? `#${matchedSec.id}` : '#sections';
+            return `<a href="${esc(href)}">${esc(lbl)}</a>`;
+          })
+          .join('\n        ')
+      : navHtml;
+  const hasContactNav = Boolean(bp?.navLabels?.some((lbl) => /^contact/i.test(lbl.trim()))) || /href="#contact"/i.test(navHtml);
+
+  const sectionsList =
+    bp && bp.sections.length > 0
+      ? bp.sections.filter((s) => !/^(hero|hero\s+section|footer|navbar|header)$/i.test(s.heading))
+      : plan.sections
+          .filter((s) => s.kind !== 'hero')
+          .map((s) => ({ id: s.id, heading: s.heading, summary: s.summary }));
+
+  const finalSections =
+    sectionsList.length > 0
+      ? sectionsList
+      : [
+          {
+            id: 'overview',
+            heading: 'Core Capabilities & Architecture',
+            summary: `Key capabilities, design tokens, and interactive structure built faithfully for ${intent.siteTitle}.`,
+          },
+          {
+            id: 'showcase',
+            heading: 'Featured Modules & Highlights',
+            summary: `Explore core workflows and structured content blocks tailored to ${intent.siteTitle}.`,
+          },
+        ];
+
+  const heroTitle = esc(bp?.heroHeadline || intent.siteTitle);
+  const heroSubtitle = esc(
+    bp?.heroSubtitle ||
+      `Crafted with faithful structural hierarchy, visual identity, and responsive interaction for ${intent.siteTitle}.`,
+  );
+  const ctaLabel = esc(bp?.primaryCtaLabel || plan.primaryCtaLabel || 'Explore Sections');
+  const glassBackdrop = v.themeMode === 'dark'
+    ? 'linear-gradient(135deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01))'
+    : 'linear-gradient(135deg, rgba(0,0,0,0.02), rgba(0,0,0,0.005))';
+
+  const cardItems = finalSections.map((sec, idx) => ({
+    id: sec.id,
+    num: String(idx + 1).padStart(2, '0'),
+    title: sec.heading,
+    summary: sec.summary,
+  }));
+
+  const sectionBlocksHtml = finalSections
+    .filter((sec) => !/^(pricing|plans|faq|contact(?:\s+footer)?|testimonials?|reviews?)$/i.test(sec.heading))
+    .map(
+      (sec, idx) => `<section id="${esc(sec.id)}" class="panel" style="background:${glassBackdrop};">
+        <div class="section-head">
+          <div class="kicker">Section ${String(idx + 1).padStart(2, '0')}</div>
+          <h2>${esc(sec.heading)}</h2>
+          <p>${esc(sec.summary)}</p>
+        </div>
+        <div class="card-grid">
+          <article class="panel">
+            <h3>Key Experience</h3>
+            <p class="muted-sm">Interactive ${esc(sec.heading)} layout implemented directly for ${title}.</p>
+          </article>
+          <article class="panel">
+            <h3>Responsive Structure</h3>
+            <p class="muted-sm">Adaptive desktop grid &amp; mobile stacking matching ${esc(v.themeMode)} palette tokens (${esc(v.accent)}).</p>
+          </article>
+        </div>
+      </section>`,
+    )
+    .join('\n      ');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title}</title>
+  <style>${styleBlock}</style>
+</head>
+<body data-vesper-layout="master_blueprint">
+  <header>
+    <a href="#hero" class="brand">${title}</a>
+    <nav>${navItems}
+      ${opt.navExtras.join('\n      ')}
+      ${hasContactNav ? '' : '<a href="#contact">Contact</a>'}
+    </nav>
+    <a href="#sections" class="btn-primary">${ctaLabel}</a>
+  </header>
+  <main>
+    <section id="hero" class="hero-grid">
+      <div class="hero-copy">
+        <div class="kicker">${esc(intent.siteTitle)} · Bespoke Architecture</div>
+        <h1>${heroTitle}</h1>
+        <p>${heroSubtitle}</p>
+        <div class="hero-actions">
+          <a href="#sections" class="btn-primary">${ctaLabel}</a>
+          <a href="#contact" class="btn-secondary">Get in Touch</a>
+        </div>
+      </div>
+      <div class="panel" style="background:${glassBackdrop};">
+        <svg viewBox="0 0 420 240" style="width:100%;height:auto;border-radius:0.75rem;display:block;border:1px solid ${v.border};" role="img" aria-label="${title} blueprint preview">
+          <rect width="420" height="240" fill="${v.surfaceAlt}" />
+          <circle cx="335" cy="70" r="76" fill="${v.accent}" opacity="0.22" />
+          <rect x="28" y="34" width="148" height="12" rx="6" fill="${v.accent}" opacity="0.9" />
+          <rect x="28" y="58" width="224" height="9" rx="4" fill="${v.textMuted}" opacity="0.4" />
+          <rect x="28" y="102" width="112" height="98" rx="10" fill="${v.surface}" stroke="${v.border}" />
+          <rect x="154" y="102" width="112" height="98" rx="10" fill="${v.surface}" stroke="${v.border}" />
+          <rect x="280" y="102" width="112" height="98" rx="10" fill="${v.accent}" opacity="0.78" />
+        </svg>
+      </div>
+    </section>
+
+    <section id="sections" class="panel">
+      <div class="section-head">
+        <h2>Interactive Section Navigator</h2>
+        <p>Filter or inspect every implemented section for ${title}.</p>
+      </div>
+      <input id="bp-search" type="search" placeholder="Filter sections by keyword..." style="max-width:24rem;margin-bottom:1.25rem;" />
+      <div class="card-grid" id="bp-grid"></div>
+    </section>
+
+    ${sectionBlocksHtml}
+    ${opt.pricing}
+    ${opt.reviews}
+    ${opt.faq}
+
+    <section id="contact" class="panel">
+      <div class="section-head">
+        <h2>Contact &amp; Inquiry</h2>
+        <p>Reach out regarding ${title}.</p>
+      </div>
+      <form id="bp-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+        <input id="bp-name" type="text" required placeholder="Your name" style="flex:1;min-width:170px;" />
+        <input id="bp-email" type="email" required placeholder="you@example.com" style="flex:1;min-width:210px;" />
+        <button type="submit" class="btn-primary">Send Message</button>
+      </form>
+      <div id="bp-status" class="accent-label"></div>
+    </section>
+  </main>
+  <footer>${title} · Tailored Master Specification</footer>
+  <script>
+    var BP_SECTIONS = ${safeJson(cardItems)};
+    function renderBpSections(filterText) {
+      var grid = document.getElementById('bp-grid');
+      if (!grid) return;
+      var matches = BP_SECTIONS.filter(function(item) {
+        return !filterText || (item.title + ' ' + item.summary).toLowerCase().indexOf(filterText) !== -1;
+      });
+      grid.innerHTML = matches.map(function(item) {
+        return '<article class="panel"><div class="step-badge">' + item.num + '</div><h3>' + item.title + '</h3><p class="muted-sm">' + item.summary + '</p><div style="margin-top:0.75rem;"><a href="#' + item.id + '" class="btn-secondary" style="font-size:0.78rem;padding:0.4rem 0.8rem;">Jump to Section</a></div></article>';
+      }).join('') || '<div class="panel">No matching sections found.</div>';
+    }
+    var searchEl = document.getElementById('bp-search');
+    if (searchEl) {
+      searchEl.addEventListener('input', function(e) {
+        renderBpSections(String(e.target.value || '').trim().toLowerCase());
+      });
+    }
+    var BP_SITE_NAME = ${safeJson(intent.siteTitle)};
+    var formEl = document.getElementById('bp-form');
+    if (formEl) {
+      formEl.addEventListener('submit', function(e) {
+        e.preventDefault();
+        var name = document.getElementById('bp-name').value.trim();
+        var status = document.getElementById('bp-status');
+        if (status) status.textContent = 'Thank you, ' + name + '! Your inquiry for ' + BP_SITE_NAME + ' is logged.';
+        e.target.reset();
+      });
+    }
+    renderBpSections('');
+  </script>
+</body>
+</html>`;
+}
+

@@ -70,6 +70,7 @@ import {
   SUPPORTED_LANGUAGES,
 } from '../utils/multilingualEngine.ts';
 import { detectImageGenerationIntent } from '../utils/knowledgeEngine.ts';
+import { hasWebsiteBuildOrCopySignal } from '../utils/websiteReplication.ts';
 import { splitTextPreservingSurrogates } from '../utils/sseStream.ts';
 import {
   getSubscriptionPlanById as getPlanDefinition,
@@ -1749,7 +1750,9 @@ export async function handleOfflineApiRequest(
       userPrefs.autoDetectLanguage ? 'auto' : userPrefs.preferredLanguage,
     );
 
-    const sensitiveAction = detectSensitiveActionRequest(message);
+    const sensitiveAction = hasWebsiteBuildOrCopySignal(message)
+      ? null
+      : detectSensitiveActionRequest(message);
     if (sensitiveAction && userPrefs.requireApprovalForSensitiveTools) {
       const nowIso = new Date().toISOString();
       const approvalReq: ApprovalRequest = {

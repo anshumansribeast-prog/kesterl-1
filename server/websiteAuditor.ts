@@ -16,6 +16,10 @@ import {
   formatWebsiteAuditMarkdown,
   normalizeDomainAlias,
 } from '../src/utils/websiteAuditCore.ts';
+import {
+  extractPublicHtmlBlueprint,
+  type PublicSiteBlueprint,
+} from '../src/utils/websiteReplication.ts';
 
 export {
   analyzeHtmlForAudit,
@@ -250,3 +254,22 @@ export async function runLiveWebsiteAudit(
     return buildOfflineAuditReport(profile, friendly, Date.now() - startedAt);
   }
 }
+
+export async function inspectPublicWebsiteForBlueprint(
+  rawUrl: string,
+): Promise<PublicSiteBlueprint | null> {
+  const validated = validatePublicAuditUrl(rawUrl);
+  if (!validated.valid || !validated.normalizedUrl) {
+    return null;
+  }
+  try {
+    const fetched = await fetchBoundedHtml(validated.normalizedUrl);
+    if (fetched.httpStatus >= 400 || !fetched.html || fetched.html.length < 40) {
+      return null;
+    }
+    return extractPublicHtmlBlueprint(fetched.html, fetched.finalUrl);
+  } catch {
+    return null;
+  }
+}
+

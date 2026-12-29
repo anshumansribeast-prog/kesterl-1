@@ -12,6 +12,8 @@
 import type { VesperCoreModule } from './contracts.ts';
 import { classifyWebsiteRequestIntent } from '../../src/utils/websiteIntentClassifier.ts';
 
+import { hasWebsiteBuildOrCopySignal } from '../../src/utils/websiteReplication.ts';
+
 export type VesperIntentKind =
   | 'website_build'
   | 'website_refine'
@@ -138,7 +140,9 @@ export function classifyVesperIntent(
   const topic = extractTopicPhrase(q);
   const tone = detectTone(q);
 
+  const hasBuildOrCopy = hasWebsiteBuildOrCopySignal(q);
   const isAudit =
+    !hasBuildOrCopy &&
     /\b(audit|inspect|seo check|lighthouse|review|check\s+karo|jaanch)\b/i.test(lower) &&
     /(https?:\/\/|\.[a-z]{2,}\b|website|site|page|वेबसाइट)/i.test(lower);
   const isVideo = /\b(animate|animation|storyboard|short video|promo video|reel|motion clip|video\s+banao)\b/i.test(lower) ||
@@ -149,6 +153,7 @@ export function classifyVesperIntent(
     !/\b(website|webpage|landing page|html|css)\b/i.test(lower);
   const isWebsiteRefine =
     Boolean(options?.hasExistingWebsiteArtifact) &&
+    !hasBuildOrCopy &&
     /\b(change|update|make the|add a section|switch|turn it|darker|lighter|bigger|font|color|footer|navbar|hero|badlo|badal do)\b/i.test(
       lower,
     ) &&
@@ -156,12 +161,13 @@ export function classifyVesperIntent(
   const isWebsiteBuild =
     !isAudit &&
     !isWebsiteRefine &&
-    ((/\b(build|create|make|design|generate|develop|banao|banaye|banakar|tayar\s*karo)\b/i.test(lower) ||
-      /(?:बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/.test(q)) &&
-      (/\b(website|web site|webpage|web page|landing page|portfolio site|portfolio|online store|e-?commerce site|e-?commerce|ecommerce|web app|homepage|cafe site|restaurant site|saas page|playable game|browser game|chat website|chat app|cmms|dashboard|portal|blog(?!\s+post\b))\b/i.test(
-        lower,
-      ) ||
-        /(?:वेबसाइट|वेबपेज|पोर्टफोलियो|वेब\s*ऐप)/.test(q)));
+    (hasBuildOrCopy ||
+      ((/\b(build|create|make|design|generate|develop|banao|banaye|banakar|tayar\s*karo)\b/i.test(lower) ||
+        /(?:बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/.test(q)) &&
+        (/\b(website|web site|webpage|web page|landing page|portfolio site|portfolio|online store|e-?commerce site|e-?commerce|ecommerce|web app|homepage|cafe site|restaurant site|saas page|playable game|browser game|chat website|chat app|cmms|dashboard|portal|blog(?!\s+post\b))\b/i.test(
+          lower,
+        ) ||
+          /(?:वेबसाइट|वेबपेज|पोर्टफोलियो|वेब\s*ऐप)/.test(q))));
   const isMath =
     /^\s*(?:calculate|compute|solve|what\s+is)?\s*[-+]?[\d(][\d\s+\-*/%^().,]*[\d)]\s*\??\s*$/i.test(q) ||
     /\b(calculate|calcuate|calclate|compute|equation|integral|derivative|probability|percentage|percent|compound interest|solve for|algebra|calculus|matrix|sqrt|cube root|ka\s+\d+%|\d+%\s*(?:of|ka)|kitna\s+hoga|kitna\s+hai|ganana)\b/i.test(lower) ||

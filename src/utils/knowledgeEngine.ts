@@ -1,4 +1,5 @@
 import type { VerifiedFact } from '../types/assistant.ts';
+import { hasWebsiteBuildOrCopySignal } from './websiteReplication.ts';
 
 const STOP_WORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'can', 'do', 'does',
@@ -69,6 +70,9 @@ export function extractUrlsFromText(text: string): string[] {
 }
 
 export function detectWebsiteIntent(query: string): boolean {
+  if (hasWebsiteBuildOrCopySignal(query)) {
+    return true;
+  }
   const q = query.toLowerCase();
   const isAuditCommand =
     /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/.test(q) ||

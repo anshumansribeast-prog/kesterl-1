@@ -50,6 +50,7 @@ import {
   detectWebsiteAuditIntent,
   formatWebsiteAuditMarkdown,
 } from './websiteAuditCore.ts';
+import { hasWebsiteBuildOrCopySignal } from './websiteReplication.ts';
 
 export interface KestrelNativeResult {
   replyText: string;
@@ -1393,6 +1394,8 @@ export function runKestrelNativeEngine(input: {
 
   if (
     !input.isAdmin &&
+    !hasWebsiteBuildOrCopySignal(userQuery) &&
+    !detectWebsiteIntent(userQuery) &&
     (detectWebsiteAuditIntent(userQuery, input.projectProfiles ?? []).isAudit ||
       /\b(cosmso|cosmos|semicolon)\.punah\.pro\b/i.test(userQuery))
   ) {

@@ -4,6 +4,7 @@ import type {
   WebsiteAuditCheck,
   WebsiteAuditReport,
 } from '../types/assistant.ts';
+import { hasWebsiteBuildOrCopySignal } from './websiteReplication.ts';
 
 export const AUDIT_FOCUS_OPTIONS: {
   id: AuditRecommendationFocus;
@@ -448,6 +449,9 @@ export function detectWebsiteAuditIntent(
   isAudit: boolean;
   targetProjects: ProjectWebsiteProfile[];
 } {
+  if (hasWebsiteBuildOrCopySignal(userText)) {
+    return { isAudit: false, targetProjects: [] };
+  }
   const q = userText.toLowerCase();
   const mentionsAuditVerb =
     /\b(audit|inspect|check|review|scan|analyze|analyse|diagnose|report on|status of)\b/.test(
@@ -518,6 +522,14 @@ export function detectFeedProjectDataIntent(
   customGuidance?: string;
 } {
   const trimmed = userText.trim();
+  if (hasWebsiteBuildOrCopySignal(trimmed)) {
+    return {
+      isFeedIntent: false,
+      targetProjects: [],
+      fedData: '',
+      recommendationChoices: [],
+    };
+  }
   const q = trimmed.toLowerCase();
   const hasFeedVerb =
     /\b(feed|save|store|add|update|load)\b[\s\S]{0,50}\b(data|details|info|context|brief|specs|notes|recommendation|recommendations|choice|choices)\b/i.test(
