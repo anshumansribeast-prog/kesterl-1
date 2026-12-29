@@ -585,6 +585,7 @@ async function createApp() {
   app.use('/api/stripe/create-checkout-session', modelTestLimiter);
 
   app.use('/api/evaluations/benchmarks/run', modelTestLimiter);
+  app.use('/api/v1/api-keys', authLimiter);
 
   // Versioned public developer API. Browser sessions retain their existing auth;
   // vsk_live_* credentials are hashed and verified against PostgreSQL.
@@ -713,25 +714,18 @@ async function createApp() {
   app.get('/api/v1/conversations', requireV1Scope('chat:read'), async (req: AuthenticatedRequest, res) => {
     const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 50));
     try {
-      const conversations = await pgListConversationsForOwner(req.authUser!.id, limit);
-      if (conversations.length > 0 || process.env.SQL_HOST) {
-        res.json({
-          data: conversations.map((item) => ({
-            id: item.id,
-            title: item.title,
-            language: item.language,
-            createdAt: item.createdAt,
-            updatedAt: item.updatedAt,
-          })),
-        });
-        return;
+      const persisted = await pgListConversationsForOwner(req.authUser!.id, limit);
+      const merged = new Map(persisted.map((item) => [item.id, {
+        id: item.id, title: item.title, language: item.language,
+        createdAt: item.createdAt, updatedAt: item.updatedAt,
+      }]));
+      for (const item of getStore().conversations.filter((entry) => entry.ownerId === req.authUser!.id)) {
+        if (!merged.has(item.id)) merged.set(item.id, { id: item.id, title: item.title, updatedAt: item.updatedAt });
       }
-      const local = getStore().conversations
-        .filter((item) => item.ownerId === req.authUser!.id)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, limit)
-        .map((item) => ({ id: item.id, title: item.title, updatedAt: item.updatedAt }));
-      res.json({ data: local });
+      const data = Array.from(merged.values())
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .slice(0, limit);
+      res.json({ data });
     } catch {
       res.status(503).json({ error: 'Conversation storage is temporarily unavailable.' });
     }
@@ -762,7 +756,7 @@ async function createApp() {
           index,
           embedding,
         })),
-        model: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2',
+        model: 'gemini-embedding-2',
       });
     } catch {
       res.status(502).json({ error: 'Embedding generation failed at the configured provider.' });
@@ -909,7 +903,6 @@ async function createApp() {
               id: requestId,
               object: 'chat.completion.chunk',
               created: Math.floor(Date.now() / 1000),
-              model: model || resultModelFallback(),
               choices: [{ index: 0, delta: { content: delta }, finish_reason: null }],
             })}\n\n`);
           }
