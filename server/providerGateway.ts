@@ -209,7 +209,15 @@ function requestBody(config: ProviderConfig, input: ProviderChatInput, stream: b
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
   if (config.provider === 'openrouter') {
-    headers['HTTP-Referer'] = process.env.APP_URL?.trim() || 'https://vesper.invalid';
+    const configuredAppUrl = process.env.APP_URL?.trim();
+    if (configuredAppUrl) {
+      try {
+        const appUrl = new URL(configuredAppUrl);
+        if (appUrl.protocol === 'https:' || appUrl.protocol === 'http:') headers['HTTP-Referer'] = appUrl.origin;
+      } catch {
+        // Do not send a fabricated or malformed referrer to the provider.
+      }
+    }
     headers['X-Title'] = 'Vesper';
   }
   return {
