@@ -261,7 +261,7 @@ export function inspectVesperModels(
     primaryChatContextWindow: caps?.contextWindowTokens ?? 128_000,
     primaryChatWeightsTunable: true,
     primaryChatNote:
-      'Normal answers run independently in Vesper Adaptive Workspace (local 18-domain corpus, Memory Notes, RAG & live Wikipedia/MDN grounding — zero Gemini chat API dependency). Gemini API is reserved for Website Builder with Domain-Native fallback.',
+      '100% independent across normal chat, coding, Website Builder, Image Studio, and Video Studio (zero Gemini or external LLM API dependency). Live public internet pipeline (Wikipedia, MDN, StackOverflow, DuckDuckGo, News RSS) runs on every query when enabled.',
     activeAdapterVersion,
     trainableLocalTarget: fullLoraReady
       ? 'Qwen/Qwen2.5-0.5B-Instruct (PEFT LoRA)'

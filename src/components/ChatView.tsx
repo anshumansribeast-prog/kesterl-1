@@ -1770,9 +1770,9 @@ export function ChatView({
                     <span
                       data-testid="independent-workspace-tag"
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
-                      title="Normal chat runs autonomously in Vesper Adaptive Workspace without Gemini API. Website Builder retains Gemini with local fallback."
+                      title="100% independent across normal chat, coding, Website Builder, Image Studio, and Video Studio — zero Gemini API calls. Live public internet pipeline active."
                     >
-                      Independent
+                      Independent · Live Web
                     </span>
                   </div>
                   <button
@@ -2037,13 +2037,13 @@ export function ChatView({
                                 </span>
                               )}
 
-                              {msg.providerUsed === 'kestrel-native' && !msg.artifact && !msg.imageArtifact && (
+                              {msg.providerUsed === 'kestrel-native' && (
                                 <span
                                   data-testid="independent-engine-badge"
-                                  title="Generated autonomously by Vesper Independent Adaptive Workspace (no Gemini chat API)"
+                                  title="Generated autonomously by Vesper with zero external LLM API calls"
                                   className="inline-flex items-center gap-1 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2 py-1 font-mono text-[10px] font-medium text-[#526079] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#929AAF] whitespace-nowrap"
                                 >
-                                  <span>Adaptive · Independent</span>
+                                  <span>{msg.artifact ? 'Independent Coder' : 'Adaptive · Independent'}</span>
                                 </span>
                               )}
 

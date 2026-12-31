@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import type { Conversation, VerifiedFact } from '../../src/types/assistant.ts';
 import { retrieveContextChunks } from '../contextRetrieval.ts';
 import {
@@ -497,118 +496,7 @@ export async function runLiveLlmBenchmark(input?: {
   cases: BenchmarkCaseOutcome[];
   summary: NonNullable<VesperBenchmarkReport['liveLlmSummary']>;
 }> {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is required for live LLM evaluation.');
-  }
-  const model = input?.model || FAST_LITE_MODEL;
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
-
-  const cases: BenchmarkCaseOutcome[] = [];
-  let totalPromptTokens = 0;
-  let totalCompletionTokens = 0;
-  let totalThoughtTokens = 0;
-  let totalTokens = 0;
-
-  for (const spec of LIVE_EVAL_SPECS) {
-    const t0 = Date.now();
-    try {
-      const interactionInput = Array.isArray(spec.input)
-        ? spec.input.map((t) => ({
-            type: t.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-            content: [{ type: 'text' as const, text: t.text }],
-          }))
-        : spec.input;
-
-      const interaction = (await ai.interactions.create({
-        model,
-        input: interactionInput,
-        ...(spec.systemInstruction ? { system_instruction: spec.systemInstruction } : {}),
-        generation_config: { temperature: 0.1 },
-      } as Parameters<typeof ai.interactions.create>[0])) as {
-        output_text?: string;
-        steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
-        usage?: {
-          total_input_tokens?: number;
-          total_output_tokens?: number;
-          total_thought_tokens?: number;
-          total_tokens?: number;
-        };
-      };
-
-      const stepText = (interaction.steps ?? [])
-        .filter((s) => s?.type === 'model_output' && Array.isArray(s.content))
-        .flatMap((s) => s.content ?? [])
-        .filter((b) => b?.type === 'text' && typeof b.text === 'string')
-        .map((b) => b.text as string)
-        .join('')
-        .trim();
-      const text = (interaction.output_text || stepText).trim();
-
-      const usage = interaction.usage;
-      const pTok = usage?.total_input_tokens ?? 0;
-      const cTok = usage?.total_output_tokens ?? 0;
-      const thTok = usage?.total_thought_tokens ?? 0;
-      const totTok = usage?.total_tokens ?? pTok + cTok + thTok;
-      totalPromptTokens += pTok;
-      totalCompletionTokens += cTok;
-      totalThoughtTokens += thTok;
-      totalTokens += totTok;
-
-      const evalRes = spec.check(text);
-      cases.push({
-        id: spec.id,
-        category: spec.category,
-        mode: 'live_llm',
-        prompt: Array.isArray(spec.input) ? spec.input[spec.input.length - 1].text : spec.input,
-        passed: evalRes.passed,
-        latencyMs: Date.now() - t0,
-        promptTokens: pTok,
-        completionTokens: cTok,
-        ...(thTok > 0 ? { thoughtTokens: thTok } : {}),
-        totalTokens: totTok,
-        detail: evalRes.reason,
-        responsePreview: text.slice(0, 140),
-      });
-    } catch (err) {
-      cases.push({
-        id: spec.id,
-        category: spec.category,
-        mode: 'live_llm',
-        prompt: Array.isArray(spec.input) ? spec.input[spec.input.length - 1].text : spec.input,
-        passed: false,
-        latencyMs: Date.now() - t0,
-        detail: `API error: ${err instanceof Error ? err.message : String(err)}`,
-      });
-    }
-  }
-
-  const passed = cases.filter((c) => c.passed).length;
-  const avgLatencyMs =
-    cases.length > 0 ? Math.round(cases.reduce((acc, c) => acc + c.latencyMs, 0) / cases.length) : 0;
-
-  return {
-    model,
-    cases,
-    summary: {
-      model,
-      passed,
-      total: cases.length,
-      accuracyPct: cases.length > 0 ? Math.round((passed / cases.length) * 100) : 0,
-      avgLatencyMs,
-      totalPromptTokens,
-      totalCompletionTokens,
-      totalThoughtTokens,
-      totalTokens,
-      byCategory: summarizeCases(cases),
-      failureCases: cases
-        .filter((c) => !c.passed)
-        .map((c) => ({ id: c.id, category: c.category, detail: c.detail })),
-    },
-  };
+  throw new Error('External Gemini LLM API evaluation is disabled; Vesper runs independently.');
 }
 
 export async function runFullVesperBenchmark10(input: {
@@ -618,21 +506,15 @@ export async function runFullVesperBenchmark10(input: {
 }): Promise<VesperBenchmarkReport> {
   const det = await runDeterministicPipelineBenchmark({
     verifiedFacts: input.verifiedFacts,
-    useLiveQueryEmbedding: Boolean(input.includeLiveLlm && process.env.GEMINI_API_KEY?.trim()),
+    useLiveQueryEmbedding: false,
   });
 
   const detPassed = det.cases.filter((c) => c.passed).length;
   const detLatency = det.cases.reduce((acc, c) => acc + c.latencyMs, 0);
 
-  let liveResult: Awaited<ReturnType<typeof runLiveLlmBenchmark>> | undefined;
-  if (input.includeLiveLlm && process.env.GEMINI_API_KEY?.trim()) {
-    liveResult = await runLiveLlmBenchmark({ model: input.liveModel });
-  }
-
   return {
     suiteVersion: 'v2.0.0-vesper-10cat',
     executedAt: new Date().toISOString(),
-    modelEvaluated: liveResult?.model,
     embeddingCoverage: det.embeddingCoverage,
     deterministicSummary: {
       passed: detPassed,
@@ -641,7 +523,6 @@ export async function runFullVesperBenchmark10(input: {
       totalLatencyMs: detLatency,
       byCategory: summarizeCases(det.cases),
     },
-    ...(liveResult ? { liveLlmSummary: liveResult.summary } : {}),
-    cases: [...det.cases, ...(liveResult?.cases ?? [])],
+    cases: [...det.cases],
   };
 }

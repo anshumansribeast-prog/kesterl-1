@@ -2,12 +2,10 @@
  * Enterprise Document RAG Ingestion & Semantic Retrieval Pipeline
  *
  * Implements end-to-end document text extraction, sanitization, hierarchical chunking,
- * real vector embedding generation (Gemini text-embedding-004), and hybrid
- * semantic-lexical retrieval with strict user data isolation and source attribution.
+ * and local hybrid lexical/BM25 retrieval with strict user data isolation and source attribution.
  */
 
 import crypto from 'node:crypto';
-import { embedText, hasGeminiApiKey } from '../gemini.ts';
 import { getSqliteDb } from '../sqliteDb.ts';
 import { cacheService } from '../cache/cacheService.ts';
 
@@ -224,24 +222,7 @@ export async function ingestDocument(input: {
     throw err;
   }
 
-  // Generate embeddings for chunks if Gemini API key is configured
-  if (hasGeminiApiKey()) {
-    setImmediate(async () => {
-      try {
-        const updateChunkEmbedding = db.prepare(
-          'UPDATE knowledge_chunks SET embedding_json = ? WHERE id = ?',
-        );
-        for (const chunk of chunks) {
-          const emb = await embedText(chunk.content.slice(0, 2048));
-          if (emb && emb.length > 0) {
-            updateChunkEmbedding.run(JSON.stringify(emb), chunk.id);
-          }
-        }
-      } catch {
-        // Non-blocking embedding generation
-      }
-    });
-  }
+  // Independent mode: chunks use local hybrid lexical/BM25 retrieval without external embedding APIs.
 
   return {
     id: docId,
@@ -287,16 +268,7 @@ export async function retrieveKnowledgeContext(input: {
 
   if (rows.length === 0) return [];
 
-  let queryEmbedding: number[] | null = null;
-  if (hasGeminiApiKey()) {
-    try {
-      const cacheKey = cacheService.systemKey(`emb:${sha256(input.query)}`);
-      const cached = await cacheService.getOrSet(cacheKey, () => embedText(input.query), 3600);
-      queryEmbedding = cached ?? null;
-    } catch {
-      queryEmbedding = null;
-    }
-  }
+  const queryEmbedding: number[] | null = null;
 
   const queryTerms = input.query
     .toLowerCase()

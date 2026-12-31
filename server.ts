@@ -48,6 +48,7 @@ import {
   listBackendToolSchemas,
   SUPPORTED_BACKEND_TOOLS,
 } from './server/toolExecutor.ts';
+import { runLiveInternetSearchPipeline } from './server/liveInternetPipeline.ts';
 import {
   pgDeleteModelProviderConfig,
   pgExportSanitizedBackup,
@@ -769,28 +770,9 @@ async function createApp() {
       res.status(400).json({ error: 'input must be a non-empty string or an array of up to 8 strings (each up to 6,000 characters).' });
       return;
     }
-    if (!hasGeminiApiKey()) {
-      res.status(503).json({ error: 'The Gemini embedding provider is not configured on this server.' });
-      return;
-    }
-    try {
-      const embeddings = await Promise.all(values.map((value) => embedText(value as string)));
-      if (embeddings.some((embedding) => !embedding?.length)) {
-        res.status(502).json({ error: 'The embedding provider did not return a usable vector.' });
-        return;
-      }
-      res.json({
-        object: 'list',
-        data: embeddings.map((embedding, index) => ({
-          object: 'embedding',
-          index,
-          embedding,
-        })),
-        model: 'gemini-embedding-2',
-      });
-    } catch {
-      res.status(502).json({ error: 'Embedding generation failed at the configured provider.' });
-    }
+    res.status(503).json({
+      error: 'External Gemini embedding API is disabled; Vesper uses independent local hybrid retrieval.',
+    });
   });
 
   app.post('/api/v1/files', requireV1Scope('files:write'), async (req: AuthenticatedRequest, res) => {
@@ -1459,6 +1441,31 @@ async function createApp() {
       isAdmin: req.authUser!.role === 'admin',
     });
     res.status(result.ok ? 200 : 400).json(result);
+  });
+
+  // Live Internet Search Pipeline API (authenticated, zero-key public providers)
+  app.get('/api/search/live', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (rawQuery.length < 2 || rawQuery.length > 220) {
+      res.status(400).json({ error: 'Query parameter "q" must be between 2 and 220 characters.' });
+      return;
+    }
+    const bypassCache = req.query.fresh === '1' || req.query.fresh === 'true';
+    const isHindi = /[\u0900-\u097F]/.test(rawQuery);
+    try {
+      const result = await runLiveInternetSearchPipeline(rawQuery, {
+        isHindi,
+        bypassCache,
+        maxResults: 8,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      logger.error('liveSearch', 'Live search pipeline failed', {
+        queryLength: rawQuery.length,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      res.status(502).json({ error: 'Live search providers are temporarily unavailable.' });
+    }
   });
 
   app.get('/api/plans', (_req, res) => {
@@ -2811,7 +2818,7 @@ async function createApp() {
     const result = await runKnowledgeRefreshCycle({
       getFacts: () => store.verifiedFacts,
       upsertFact: (fact) => upsertVerifiedFact(fact),
-      embedFn: hasGeminiApiKey() ? (text) => embedText(text) : undefined,
+      embedFn: undefined,
       maxNewFacts: Number.isFinite(maxNewFacts) ? Math.max(1, Math.min(30, maxNewFacts)) : 28,
       onlyMissingSubcategories: req.body?.onlyMissingSubcategories !== false,
     });
@@ -2832,7 +2839,7 @@ async function createApp() {
         runKnowledgeRefreshCycle({
           getFacts: () => store.verifiedFacts,
           upsertFact: (fact) => upsertVerifiedFact(fact),
-          embedFn: hasGeminiApiKey() ? (text) => embedText(text) : undefined,
+          embedFn: undefined,
           onlyMissingSubcategories: true,
         }),
     );
@@ -2905,7 +2912,7 @@ async function createApp() {
     const { liveWebCycles } = req.body ?? {};
     const result = await runMaxKnowledgeTrainingSession({
       liveWebCycles: typeof liveWebCycles === 'number' ? liveWebCycles : 8,
-      embedFn: hasGeminiApiKey() ? embedText : undefined,
+      embedFn: undefined,
     });
     res.json({
       ...result,

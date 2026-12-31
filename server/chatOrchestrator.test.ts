@@ -688,9 +688,10 @@ test('Independent Adaptive Workspace solves compound math + comparison without G
   assert.doesNotMatch(compoundTurn.assistantMessage.content, /Elo rating/i);
 
   let siteGeminiCalled = false;
+  const siteConvId = `conv-test-site-indep-${Date.now()}`;
   const siteTurn = await executeKestrelChatTurn({
     authUser: TEST_USER,
-    conversationId: `conv-test-site-gemini-${Date.now()}`,
+    conversationId: siteConvId,
     userText: 'Build a coffee shop website called Cedar Beans',
     forceRoute: 'website_builder',
     deps: {
@@ -698,21 +699,76 @@ test('Independent Adaptive Workspace solves compound math + comparison without G
       generateWebsiteHtml: async () => {
         siteGeminiCalled = true;
         return {
-          title: 'Cedar Beans',
-          replyText: 'Built Cedar Beans website.',
+          title: 'Should Not Run',
+          replyText: 'Should not run.',
           modelUsed: 'gemini-helium',
-          html: '<!DOCTYPE html><html><head><title>Cedar Beans</title></head><body><main><h1>Cedar Beans Coffee Roasters</h1><p>Freshly roasted beans daily.</p></main></body></html>',
+          html: '<!DOCTYPE html><html><body>Should not run</body></html>',
         };
       },
     },
   });
 
-  assert.equal(siteGeminiCalled, true);
-  assert.equal(siteTurn.assistantMessage.providerUsed, 'gemini');
+  assert.equal(siteGeminiCalled, false);
+  assert.equal(siteTurn.assistantMessage.providerUsed, 'kestrel-native');
+  assert.equal(siteTurn.assistantMessage.modelUsed, 'vesper-independent-coder-v2');
   assert.equal(siteTurn.assistantMessage.verificationStatus, 'website_artifact');
   assert.ok(siteTurn.assistantMessage.artifact);
+
+  const followUpEditTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: siteConvId,
+    userText: 'Add an interactive FAQ section and switch to a dark theme',
+  });
+  assert.equal(followUpEditTurn.assistantMessage.providerUsed, 'kestrel-native');
+  assert.equal(followUpEditTurn.assistantMessage.modelUsed, 'vesper-independent-coder-v2');
+  assert.ok(followUpEditTurn.assistantMessage.artifact);
+  assert.match(followUpEditTurn.assistantMessage.artifact!.html, /id="faq"/);
+  assert.match(followUpEditTurn.assistantMessage.artifact!.html, /vesper-theme-override/);
+  assert.match(followUpEditTurn.assistantMessage.artifact!.html, /Cedar Beans/i);
+  assert.match(followUpEditTurn.assistantMessage.content, /iteratively/i);
 });
 
+test('Always-On Live Internet Pipeline fetches live evidence even when a strong local fact exists', async () => {
+  let liveWebCalled = 0;
+  const turn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-always-web-${Date.now()}`,
+    userText: 'What is HTTPS encryption?',
+    extraVerifiedFacts: [
+      {
+        id: 'fact-https-local',
+        topic: 'HTTPS encryption',
+        summary: 'HTTPS encrypts HTTP traffic over TLS to protect confidentiality and integrity.',
+        category: 'Security',
+        sourceUrls: ['https://example.org/https-local'],
+        sourceTitles: ['Local HTTPS Reference'],
+        confidence: 0.99,
+        verifiedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ],
+    deps: {
+      fetchEvidence: async () => {
+        liveWebCalled += 1;
+        return {
+          contextText:
+            'Wikipedia (HTTPS): Hypertext Transfer Protocol Secure (HTTPS) is an extension of HTTP encrypted using Transport Layer Security (TLS).',
+          sources: [
+            {
+              title: 'Wikipedia — HTTPS',
+              uri: 'https://en.wikipedia.org/wiki/HTTPS',
+              fetchedAt: new Date().toISOString(),
+            },
+          ],
+        };
+      },
+    },
+  });
 
-
-
+  assert.equal(liveWebCalled, 1);
+  assert.equal(turn.assistantMessage.providerUsed, 'kestrel-native');
+  assert.equal(turn.assistantMessage.verificationStatus, 'verified_web');
+  assert.ok(
+    turn.assistantMessage.sources?.some((s) => s.uri === 'https://en.wikipedia.org/wiki/HTTPS'),
+  );
+});

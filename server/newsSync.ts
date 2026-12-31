@@ -5,6 +5,14 @@ import {
 } from '../src/utils/knowledgeEngine.ts';
 import { parseRssItems, type ParsedNewsItem } from '../src/utils/rssParser.ts';
 import { BILINGUAL_CONCEPT_PAIRS, expandBilingualTokens } from './contextRetrieval.ts';
+import {
+  isTimeSensitiveLiveQuery,
+  runLiveInternetSearchPipeline,
+  type LiveDirectAnswer,
+  type LiveSearchProviderId,
+} from './liveInternetPipeline.ts';
+
+export type { LiveDirectAnswer, LiveSearchProviderId };
 
 function stripHtmlAndDecodeEntities(raw: string): string {
   return raw
@@ -38,7 +46,7 @@ export function cleanEvidenceSearchQuery(query: string): string {
         '',
       )
       .replace(
-        /\s+(?:with\s+(?:a\s+)?(?:compact|short|brief|detailed|simple)?\s*(?:comparison\s+table|table|examples?|code|diagram|bullets?|bullet\s+points?|summary)|(?:in|as)\s+(?:a\s+)?(?:comparison\s+)?(?:table|bullet\s+points?|markdown|simple\s+terms|detail|plain\s+english)|step\s+by\s+step|like\s+i(?:'m|\s+am)\s+a\s+beginner)[.\s]*$/i,
+        /\s+(?:with\s+(?:a\s+)?(?:compact|short|brief|detailed|simple)?\s*(?:comparison\s+table|table|examples?|code|diagram|bullets?|bullet\s+points?|summary)|(?:in|as)\s+(?:a\s+)?(?:comparison\s+)?(?:table|bullet\s+points?|markdown|simple\s+terms|detail|plain\s+english)|step\s+by\s+step|like\s+i(?:'m|\s+am)\s+a\s+beginner|right\s+now|today|currently|now)[.\s]*$/i,
         '',
       )
       .replace(/^(?:the|a|an|my|our|your)\s+/i, '')
@@ -99,6 +107,7 @@ const RELEVANCE_STOP_WORDS = new Set([
   'explain', 'compare', 'difference', 'differences', 'table', 'compact', 'overview',
   'meaning', 'guide', 'about', 'into', 'how', 'why', 'when', 'where', 'uses', 'used',
   'calculate', 'compute', 'briefly', 'shortly', 'simply', 'detail', 'please', 'find', 'of',
+  'right', 'now', 'today', 'currently', 'live', 'current', 'latest',
 ]);
 
 export function extractTopicFocusTokens(query: string): string[] {
@@ -155,13 +164,17 @@ export function isEvidenceRelevantToQuery(input: {
   if (input.focusTokens.length === 1 || entities.length >= 2) {
     return matched.length >= 1;
   }
-  // Require at least 1 strong token in title OR >= 2 focus tokens across title+opening extract
-  const titleMatch = input.focusTokens.some((tok) =>
+  // For multi-token queries (e.g. "HTTPS and TLS encryption"), require >= 2 focus tokens
+  // across title+extract, OR at least 2 tokens when one matches in title — avoid single generic word hits like "Email encryption".
+  const titleMatchCount = input.focusTokens.filter((tok) =>
     tok.length <= 3
       ? new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(titleLower)
       : titleLower.includes(tok),
-  );
-  return titleMatch || matched.length >= Math.min(2, input.focusTokens.length);
+  ).length;
+  if (input.focusTokens.length >= 3) {
+    return matched.length >= 2;
+  }
+  return titleMatchCount >= 1 || matched.length >= 2;
 }
 
 export function extractEnglishAndTechnicalSearchTerms(query: string): string {
@@ -712,21 +725,52 @@ async function fetchStackOverflowEvidence(
   }
 }
 
+const LIVE_EVIDENCE_CACHE_TTL_MS = 45 * 1000;
+const LIVE_EVIDENCE_CACHE_MAX = 120;
+const liveEvidenceCache = new Map<
+  string,
+  {
+    expiresAt: number;
+    value: {
+      contextText: string;
+      sources: { title: string; uri: string; publishedAt?: string; fetchedAt?: string }[];
+      fetchedAt?: string;
+      directAnswer?: LiveDirectAnswer;
+      liveProviders?: string[];
+      isTimeSensitive?: boolean;
+    };
+  }
+>();
+
 export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   contextText: string;
   sources: { title: string; uri: string; publishedAt?: string; fetchedAt?: string }[];
   fetchedAt?: string;
+  directAnswer?: LiveDirectAnswer;
+  liveProviders?: string[];
+  isTimeSensitive?: boolean;
 }> {
   const plan = buildBilingualSearchQueries(query);
   const cleanQuery = plan.primaryCleanQuery;
   const fetchedAt = new Date().toISOString();
+  const isTimeSensitive = isTimeSensitiveLiveQuery(query) || plan.wantsNewsOrCurrentEvents;
   if (!cleanQuery) {
-    return { contextText: '', sources: [], fetchedAt };
+    return { contextText: '', sources: [], fetchedAt, isTimeSensitive };
+  }
+
+  const cacheKey = `${plan.hasHindiScript ? 'hi' : 'en'}:${cleanQuery.toLowerCase()}`;
+  if (!isTimeSensitive) {
+    const cached = liveEvidenceCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() && cached.value.sources.length > 0) {
+      return cached.value;
+    }
   }
 
   const sources: { title: string; uri: string; publishedAt?: string; fetchedAt?: string }[] = [];
   const seenUris = new Set<string>();
   const notes: string[] = [];
+  const succeededProviders = new Set<string>();
+  let directAnswer: LiveDirectAnswer | undefined;
 
   const addSource = (title: string, uri: string, publishedAt?: string) => {
     try {
@@ -747,7 +791,7 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6200);
+  const timer = setTimeout(() => controller.abort(), 6800);
 
   const rawKeywords = tokenize(query).filter(
     (t) =>
@@ -761,8 +805,8 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   const focusTokens = extractTopicFocusTokens(query);
   const comparisonEntities = splitComparisonEntities(cleanQuery, query);
 
-  const ddgQuery = plan.englishTechnicalQuery || cleanQuery;
   const codingSearchQuery = plan.englishTechnicalQuery || cleanQuery;
+  const liveSearchQuery = query.trim().length >= 2 && isTimeSensitive ? query.trim() : cleanQuery;
 
   try {
     const enWikiQueries =
@@ -771,13 +815,28 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
         : [plan.hasHindiScript ? plan.englishTechnicalQuery || '' : cleanQuery];
 
     const [
+      livePipelineRes,
       hiWikiResults,
       enWikiGroups,
-      ddgResult,
       mdnResults,
       soResults,
-      rawNewsItems,
     ] = await Promise.all([
+      runLiveInternetSearchPipeline(liveSearchQuery, {
+        isHindi: plan.hasHindiScript,
+        isIndiaRegional: plan.wantsIndiaRegionalNews,
+        isTechOrCoding: plan.isCodingQuery,
+        maxResults: isTimeSensitive ? 8 : 6,
+        bypassCache: isTimeSensitive,
+      }).catch(() => ({
+        query: liveSearchQuery,
+        fetchedAt,
+        isTimeSensitive,
+        results: [],
+        providersQueried: [] as LiveSearchProviderId[],
+        providersSucceeded: [] as LiveSearchProviderId[],
+        fromCache: false,
+        directAnswer: undefined as LiveDirectAnswer | undefined,
+      })),
       plan.hasHindiScript
         ? fetchWikipediaSummaryNotes({
             wikiHost: 'hi.wikipedia.org',
@@ -798,32 +857,49 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
             }),
           ),
       ),
-      fetchDuckDuckGoInstantAnswer(ddgQuery, controller.signal),
       plan.isCodingQuery
         ? fetchMdnDocsEvidence(codingSearchQuery, controller.signal)
         : Promise.resolve([]),
       plan.isCodingQuery
         ? fetchStackOverflowEvidence(codingSearchQuery, controller.signal)
         : Promise.resolve([]),
-      plan.wantsNewsOrCurrentEvents
-        ? fetchLiveConfirmedNews(cleanQuery).catch(() => [] as ParsedNewsItem[])
-        : Promise.resolve([] as ParsedNewsItem[]),
     ]);
 
-    const enWikiResults = enWikiGroups.flat();
-    const combinedWiki = [...hiWikiResults, ...enWikiResults].filter((item) =>
-      isEvidenceRelevantToQuery({
-        title: item.title,
-        bodyText: item.extract,
-        focusTokens,
-        entityQueries: comparisonEntities,
-      }),
-    );
+    for (const p of livePipelineRes.providersSucceeded) {
+      succeededProviders.add(p);
+    }
 
-    if (combinedWiki.length === 0 && ddgQuery.length >= 2) {
+    // 1. Prepend structured Direct Real-Time Answer (Weather / FX / Crypto) when available
+    if (livePipelineRes.directAnswer) {
+      directAnswer = livePipelineRes.directAnswer;
+      addSource(directAnswer.sourceTitle, directAnswer.sourceUri, directAnswer.fetchedAt);
+      notes.push(
+        `Live Direct Answer (${directAnswer.headline}): ${directAnswer.summary} ${directAnswer.details.join(' · ')}`,
+      );
+    }
+
+    // 2. Add Wikipedia structured reference notes (skipped when a direct live Weather/FX/Crypto answer already satisfied the query)
+    const enWikiResults = enWikiGroups.flat();
+    const combinedWiki = directAnswer
+      ? []
+      : [...hiWikiResults, ...enWikiResults].filter((item) =>
+          isEvidenceRelevantToQuery({
+            title: item.title,
+            bodyText: item.extract,
+            focusTokens,
+            entityQueries: comparisonEntities,
+          }),
+        );
+
+    if (
+      combinedWiki.length === 0 &&
+      livePipelineRes.results.length === 0 &&
+      !directAnswer &&
+      codingSearchQuery.length >= 2
+    ) {
       const simpleWikiFallback = await fetchWikipediaSummaryNotes({
         wikiHost: 'simple.wikipedia.org',
-        searchQuery: comparisonEntities[0] || ddgQuery,
+        searchQuery: comparisonEntities[0] || codingSearchQuery,
         signal: controller.signal,
         maxResults: 2,
       });
@@ -841,54 +917,116 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
       }
     }
 
+    if (combinedWiki.length > 0) {
+      succeededProviders.add('wikipedia');
+    }
+
+    // For time-sensitive queries, place live web/news evidence BEFORE evergreen Wikipedia background.
+    // When a direct live answer (Weather/FX/Crypto) exists, only attach relevant news/HN items (no generic web noise).
+    const liveItemsToShow = directAnswer
+      ? livePipelineRes.results.filter(
+          (item) => item.provider === 'bing_news' || item.provider === 'hacker_news',
+        )
+      : livePipelineRes.results;
+
+    const appendLivePipelineItems = () => {
+      for (const item of liveItemsToShow.slice(0, isTimeSensitive ? 6 : 4)) {
+        addSource(
+          item.provider === 'bing_news'
+            ? `${item.publisher}: ${item.title}`
+            : item.provider === 'hacker_news'
+              ? `Hacker News: ${item.title}`
+              : `${item.publisher} — ${item.title}`,
+          item.uri,
+          item.publishedAt || item.fetchedAt,
+        );
+        const prefix =
+          item.provider === 'bing_news'
+            ? `Live News (${item.publisher}${item.publishedAt ? `, ${item.publishedAt.slice(0, 16)}` : ''})`
+            : item.provider === 'hacker_news'
+              ? `Hacker News (${item.publishedAt ? item.publishedAt.slice(0, 10) : 'live'})`
+              : `Live Web (${item.publisher})`;
+        notes.push(`${prefix}: ${item.title} — ${item.snippet}`);
+      }
+    };
+
+    if (isTimeSensitive) {
+      appendLivePipelineItems();
+    }
+
     for (const s of combinedWiki) {
       addSource(`Wikipedia — ${s.title}`, s.uri, fetchedAt);
       notes.push(`Wikipedia (${s.title}, retrieved ${fetchedAt.slice(0, 10)}): ${s.extract}`);
     }
 
-    if (
-      ddgResult &&
-      isEvidenceRelevantToQuery({
-        title: ddgResult.title,
-        bodyText: ddgResult.text,
-        focusTokens,
-        entityQueries: comparisonEntities,
-      })
-    ) {
-      addSource(ddgResult.title, ddgResult.uri, fetchedAt);
-      notes.push(`${ddgResult.title} (retrieved ${fetchedAt.slice(0, 10)}): ${ddgResult.text}`);
+    if (!isTimeSensitive) {
+      appendLivePipelineItems();
     }
 
+    if (mdnResults.length > 0) succeededProviders.add('mdn');
     for (const m of mdnResults) {
       addSource(m.title, m.uri, fetchedAt);
       notes.push(`${m.title}: ${m.summary}`);
     }
 
+    if (soResults.length > 0) succeededProviders.add('stackoverflow');
     for (const so of soResults) {
       addSource(so.title, so.uri, fetchedAt);
       notes.push(`${so.title}: ${so.summary}`);
     }
 
-    const newsItems = rawNewsItems.filter((item) => {
-      if (filterKeywords.length === 0) return true;
-      const hay = `${item.title} ${item.snippet}`.toLowerCase();
-      return filterKeywords.some((k) => hay.includes(k));
-    });
-
-    const effectiveNews = newsItems.length > 0 ? newsItems : rawNewsItems.slice(0, 2);
-    for (const item of effectiveNews.slice(0, 3)) {
-      addSource(`${item.publisher}: ${item.title}`, item.link, item.pubDate || fetchedAt);
-      notes.push(
-        `Live News (${item.publisher}, ${item.pubDate}): ${stripHtmlAndDecodeEntities(item.title)} — ${stripHtmlAndDecodeEntities(item.snippet)}`,
-      );
+    // Fallback to BBC/NPR RSS only if this is a news query and Bing News returned nothing
+    if (
+      plan.wantsNewsOrCurrentEvents &&
+      !livePipelineRes.providersSucceeded.includes('bing_news') &&
+      livePipelineRes.results.length === 0
+    ) {
+      const fallbackFeeds = await Promise.all([
+        fetchFeed(
+          plan.wantsIndiaRegionalNews
+            ? 'https://feeds.bbci.co.uk/news/world/asia/india/rss.xml'
+            : 'https://feeds.bbci.co.uk/news/world/rss.xml',
+          'BBC News',
+          4,
+        ),
+        fetchFeed('https://feeds.npr.org/1001/rss.xml', 'NPR News', 3),
+      ]);
+      const rawNewsItems = fallbackFeeds.flat();
+      const newsItems = rawNewsItems.filter((item) => {
+        if (filterKeywords.length === 0) return true;
+        const hay = `${item.title} ${item.snippet}`.toLowerCase();
+        return filterKeywords.some((k) => hay.includes(k));
+      });
+      const effectiveNews = newsItems.length > 0 ? newsItems : rawNewsItems.slice(0, 2);
+      if (effectiveNews.length > 0) succeededProviders.add('bbc_npr_rss');
+      for (const item of effectiveNews.slice(0, 3)) {
+        addSource(`${item.publisher}: ${item.title}`, item.link, item.pubDate || fetchedAt);
+        notes.push(
+          `Live News (${item.publisher}, ${item.pubDate}): ${stripHtmlAndDecodeEntities(item.title)} — ${stripHtmlAndDecodeEntities(item.snippet)}`,
+        );
+      }
     }
   } finally {
     clearTimeout(timer);
   }
 
-  return {
+  const resultPayload = {
     contextText: notes.join('\n\n'),
     sources: sources.slice(0, 8),
     fetchedAt,
+    ...(directAnswer ? { directAnswer } : {}),
+    liveProviders: Array.from(succeededProviders),
+    isTimeSensitive,
   };
+  if (!isTimeSensitive && resultPayload.sources.length > 0 && resultPayload.contextText.trim().length > 0) {
+    if (liveEvidenceCache.size >= LIVE_EVIDENCE_CACHE_MAX) {
+      const oldestKey = liveEvidenceCache.keys().next().value;
+      if (oldestKey) liveEvidenceCache.delete(oldestKey);
+    }
+    liveEvidenceCache.set(cacheKey, {
+      expiresAt: Date.now() + LIVE_EVIDENCE_CACHE_TTL_MS,
+      value: resultPayload,
+    });
+  }
+  return resultPayload;
 }

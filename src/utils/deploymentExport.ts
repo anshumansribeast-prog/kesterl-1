@@ -24,8 +24,7 @@ export const NETLIFY_CONFIG_CONTENT = `[build]
   status = 200
 `;
 
-export const ENV_EXAMPLE_CONTENT = `# Kestrel Production Environment Variables
-GEMINI_API_KEY=
+export const ENV_EXAMPLE_CONTENT = `# Vesper Production Environment Variables (zero external AI API key required)
 PORT=3000
 SESSION_SECRET=
 API_KEY_ENCRYPTION_SECRET=

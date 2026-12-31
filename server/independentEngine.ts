@@ -26,13 +26,11 @@ import {
   cleanEvidenceSearchQuery,
   fetchWikipediaAndGoogleEvidence,
   splitComparisonEntities,
+  type LiveDirectAnswer,
 } from './newsSync.ts';
+import { isTimeSensitiveLiveQuery } from './liveInternetPipeline.ts';
 import { loadCombinedDatasetSplits } from './training/datasetPipeline.ts';
 import { getActiveModelVersionRecord } from './sqliteDb.ts';
-import {
-  detectNewsOrTimeSensitiveIntent,
-  needsLiveWebEvidenceQuery,
-} from '../src/utils/knowledgeEngine.ts';
 import { formatMarkdownCodeBlocks } from '../src/utils/codeFormatter.ts';
 import type {
   LearningModePlan,
@@ -176,7 +174,7 @@ function cleanEvidenceBlocks(contextText: string): Array<{ label: string; text: 
     .split(/\n{2,}/)
     .map((block) => {
       const labelMatch = block.match(
-        /^(Wikipedia\s*\([^)]+\)|DuckDuckGo[^:]*|MDN Web Docs[^:]*|StackOverflow[^:]*|Live News[^:]*):\s*([\s\S]+)$/i,
+        /^(Live Direct Answer\s*\([^)]+\)|Live Web\s*\([^)]+\)|Live News\s*\([^)]+\)|Hacker News\s*\([^)]+\)|Wikipedia\s*\([^)]+\)|DuckDuckGo[^:]*|MDN Web Docs[^:]*|StackOverflow[^:]*|Open-Meteo[^:]*|CoinGecko[^:]*|ExchangeRate-API[^:]*):\s*([\s\S]+)$/i,
       );
       const rawBody = labelMatch ? labelMatch[2] : block;
       const cleanedBody = rawBody
@@ -323,8 +321,8 @@ function buildAdaptiveAttachmentReply(
     const sizeKb = Math.max(1, Math.round((img.sizeBytes || 0) / 1024));
     sections.push(
       langCode === 'hi'
-        ? `**${img.name}** (${img.mimeType}, ~${sizeKb} KB) — फ़ाइल मेटाडेटा स्वतंत्र एडैप्टिव वर्कस्पेस में प्राप्त हुआ। सामान्य चैट में बाहरी Gemini विज़न API अलग रखे जाने के कारण बिना टेक्स्ट/OCR के पिक्सेल-स्तरीय विश्लेषण ऑफ़लाइन है।`
-        : `**${img.name}** (${img.mimeType}, ~${sizeKb} KB) — Image file received in Vesper Adaptive Workspace. Pixel-level visual inspection requires an OCR text extract or caption because external Gemini vision API calls are decoupled from normal chat.`,
+        ? `**${img.name}** (${img.mimeType}, ~${sizeKb} KB) — फ़ाइल मेटाडेटा स्वतंत्र एडैप्टिव वर्कस्पेस में प्राप्त हुआ। बाहरी विज़न API अलग रखे जाने के कारण बिना टेक्स्ट/OCR के पिक्सेल-स्तरीय विश्लेषण ऑफ़लाइन है।`
+        : `**${img.name}** (${img.mimeType}, ~${sizeKb} KB) — Image file received in Vesper Adaptive Workspace. Pixel-level visual inspection requires an OCR text extract or caption because external vision API calls are disabled.`,
     );
   }
 
@@ -411,7 +409,7 @@ export async function runIndependentAdaptiveTurn(
     },
     {
       label: 'Independent Execution Engine',
-      detail: `Running autonomously without external Gemini chat API dependency${
+      detail: `Running 100% autonomously with zero external LLM API dependency${
         activeVersion ? ` (active checkpoint: ${activeVersion})` : ''
       }.`,
       status: 'done',
@@ -566,98 +564,45 @@ export async function runIndependentAdaptiveTurn(
     );
   const isCodeAnswer = nativeResult.replyText.includes('```');
 
-  // Check if query targets a specific alphanumeric identifier or multi-word proper entity not actually present in local context
-  const specificTokens =
-    effectiveQuery.match(/\b(?:[A-Za-z0-9]{2,}-[A-Za-z0-9-]+|[A-Z][a-z]{3,}\s+[A-Z][a-z]{3,})\b/g) ?? [];
-  const localHaystack = `${nativeResult.replyText}\n${effectiveChunks
-    .slice(0, 3)
-    .map((c) => `${c.title} ${c.text}`)
-    .join('\n')}`.toLowerCase();
-  const missingSpecificEntity =
-    specificTokens.length > 0 &&
-    specificTokens.some((tok) => !localHaystack.includes(tok.toLowerCase()));
+  // 5. Always-On Live Internet Pipeline: fetch fresh public web evidence EVERY turn when enabled
+  const shouldLookupWeb = Boolean(input.internetLookupEnabled);
+  const isTimeSensitiveQuery = isTimeSensitiveLiveQuery(effectiveQuery);
 
-  // If strong code or strong non-comparison verified local answer exists and no live news or missing entity requested
-  const wantsNews = detectNewsOrTimeSensitiveIntent(effectiveQuery);
-  const hasStrongLocalCoverage =
-    !isComparisonRequest &&
-    !wantsNews &&
-    !missingSpecificEntity &&
-    (isCodeAnswer || (!isGenericFallback && (topScore >= 0.56 || effectiveChunks.length === 0)));
-
-  if (hasStrongLocalCoverage && !isGenericFallback) {
-    const mathPrefix = embeddedMath
-      ? `**Calculated:** \`${embeddedMath.expression}\` = **${embeddedMath.formattedResult}**\n\n`
-      : '';
-    const uniqueLocalTitles = Array.from(
-      new Set(effectiveChunks.map((c) => c.title.replace(/\s*accurately with key principles\.?/gi, '').trim()).filter(Boolean)),
-    ).slice(0, 4);
-    const localSynthText =
-      docSynthesis && uniqueLocalTitles.length >= 2
-        ? `Cross-referenced ${uniqueLocalTitles.length} local sources: ${uniqueLocalTitles.join(' · ')}.`
-        : undefined;
-    const formatted = formatAdaptiveStructuredBody({
-      baseReply: `${mathPrefix}${nativeResult.replyText}`,
-      query: input.userText,
-      reasoningMode: input.reasoningMode,
-      learningPlan: input.learningPlan,
-      vesperIntent: input.vesperIntent,
-      docSynthesisSummary: localSynthText,
-      projectContinuityBlock: input.projectContinuityBlock,
-      langCode: input.detectedLanguage.code,
-    });
-
-    steps.push({
-      label: 'Adaptive Local Knowledge & Memory',
-      detail:
-        effectiveChunks.length > 0
-          ? `Matched ${effectiveChunks.length} verified record(s); injected ${input.memoryNotesUsed.length} memory note(s).`
-          : `Answered directly via Vesper reasoning & memory (${input.memoryNotesUsed.length} note(s)).`,
-      status: 'done',
-    });
-
-    emitStreamChunks(formatted, input.onDelta);
-    return {
-      replyText: formatted,
-      route: effectiveChunks.length > 0 ? 'verified_database' : 'conversational',
-      verificationStatus:
-        effectiveChunks.length > 0
-          ? 'verified_database'
-          : nativeResult.verificationStatus,
-      modelUsed: isCodeAnswer ? 'vesper-coding-adaptive-v1' : adaptiveModelId,
-      retrievedFromInternet: false,
-      sources: datasetSources,
-      contextChunksUsed: effectiveChunks,
-      activeAdapterVersion: activeVersion,
-      steps,
-    };
-  }
-
-  // 5. Authoritative live web/Wikipedia/MDN/StackOverflow enrichment when enabled and helpful
-  const shouldLookupWeb =
-    input.internetLookupEnabled &&
-    (isComparisonRequest ||
-      wantsNews ||
-      missingSpecificEntity ||
-      isGenericFallback ||
-      topScore < 0.56 ||
-      needsLiveWebEvidenceQuery(effectiveQuery, topScore, { shouldSearchLiveWeb: wantsNews }));
+  type EvidenceResult = {
+    contextText: string;
+    sources: GroundingSource[];
+    fetchedAt?: string;
+    directAnswer?: LiveDirectAnswer;
+    liveProviders?: string[];
+    isTimeSensitive?: boolean;
+  };
 
   const fetchEvidence = input.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
-  const evidence = shouldLookupWeb
+  const evidence: EvidenceResult = shouldLookupWeb
     ? await Promise.race([
-        fetchEvidence(effectiveQuery).catch(() => ({
+        fetchEvidence(effectiveQuery).catch((): EvidenceResult => ({
           contextText: '',
-          sources: [] as GroundingSource[],
+          sources: [],
         })),
-        new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
-          setTimeout(() => resolve({ contextText: '', sources: [] }), 5500),
+        new Promise<EvidenceResult>((resolve) =>
+          setTimeout(() => resolve({ contextText: '', sources: [] }), 7500),
         ),
       ])
-    : { contextText: '', sources: [] as GroundingSource[] };
+    : { contextText: '', sources: [] };
+
+  const directAnswer = evidence.directAnswer;
+  const isLiveFresh = Boolean(evidence.isTimeSensitive || isTimeSensitiveQuery || directAnswer);
+
+  let directAnswerSection = '';
+  if (directAnswer) {
+    const detailLines = directAnswer.details.map((d) => `- ${d}`).join('\n');
+    directAnswerSection = `### ${directAnswer.headline}\n\n${directAnswer.summary}${
+      detailLines ? `\n\n${detailLines}` : ''
+    }\n\n*Live source: [${directAnswer.sourceTitle}](${directAnswer.sourceUri}) · Retrieved ${directAnswer.fetchedAt.slice(0, 16).replace('T', ' ')} UTC*`;
+  }
 
   let webSynthesized = '';
-  if (isComparisonRequest) {
+  if (!directAnswer && isComparisonRequest) {
     webSynthesized = formatComparisonReply({
       entities: comparisonEntities,
       query: effectiveQuery,
@@ -669,8 +614,44 @@ export async function runIndependentAdaptiveTurn(
   }
 
   if (!webSynthesized && evidence.contextText.trim()) {
-    const blocks = cleanEvidenceBlocks(evidence.contextText);
-    if (blocks.length > 0) {
+    const titleTopic = cleanEvidenceSearchQuery(effectiveQuery);
+    const topicLower = titleTopic.toLowerCase();
+    const topicTokens = topicLower.split(/[^a-z0-9\u0900-\u097f/+#.-]+/).filter((t) => t.length >= 2);
+    const rawBlocks = cleanEvidenceBlocks(evidence.contextText).filter(
+      (b) => !/^Live Direct Answer/i.test(b.label),
+    );
+    const blocks = isLiveFresh
+      ? rawBlocks.sort((a, b) => {
+          const isLiveA = /^(Live News|Live Web|Hacker News)/i.test(a.label) ? 12 : 0;
+          const isLiveB = /^(Live News|Live Web|Hacker News)/i.test(b.label) ? 12 : 0;
+          const score = (lbl: string, full: string, liveBonus: number) =>
+            liveBonus +
+            (lbl.toLowerCase().includes(topicLower) ? 6 : 0) +
+            topicTokens.reduce(
+              (acc, tok) =>
+                acc + (lbl.toLowerCase().includes(tok) ? 3 : full.toLowerCase().includes(tok) ? 1 : 0),
+              0,
+            );
+          return score(b.label, b.text, isLiveB) - score(a.label, a.text, isLiveA);
+        })
+      : rawBlocks.sort((a, b) => {
+          const aLbl = `${a.label} ${a.text.slice(0, 80)}`.toLowerCase();
+          const bLbl = `${b.label} ${b.text.slice(0, 80)}`.toLowerCase();
+          const score = (lbl: string, full: string) =>
+            (lbl.includes(topicLower) ? 10 : 0) +
+            topicTokens.reduce((acc, tok) => acc + (lbl.includes(tok) ? 4 : full.toLowerCase().includes(tok) ? 1 : 0), 0);
+          return score(bLbl, b.text) - score(aLbl, a.text);
+        });
+
+    if (directAnswer && blocks.length > 0 && input.reasoningMode !== 'fast') {
+      const topNews = blocks
+        .filter((b) => /^(Live News|Hacker News)/i.test(b.label))
+        .slice(0, 2)
+        .map((b) => `- **${b.label}:** ${trimSentenceBoundary(b.text, 240)}`);
+      if (topNews.length > 0) {
+        webSynthesized = `### Related Live Coverage\n${topNews.join('\n')}`;
+      }
+    } else if (!directAnswer && blocks.length > 0) {
       const lead = trimSentenceBoundary(
         blocks[0].text,
         input.reasoningMode === 'fast' ? 420 : 650,
@@ -679,22 +660,50 @@ export async function runIndependentAdaptiveTurn(
       const details = blocks
         .slice(1, 1 + bulletCount)
         .map((b) => `- **${b.label}:** ${trimSentenceBoundary(b.text, 420)}`);
-      const titleTopic = cleanEvidenceSearchQuery(effectiveQuery);
-      webSynthesized = `**${titleTopic}** — ${lead}${
+      const retrievedTag =
+        isLiveFresh && evidence.fetchedAt
+          ? ` *(live web · retrieved ${evidence.fetchedAt.slice(0, 16).replace('T', ' ')} UTC)*`
+          : '';
+      webSynthesized = `**${titleTopic}**${retrievedTag} — ${lead}${
         details.length > 0
           ? `\n\n### ${
-              input.detectedLanguage.code === 'hi' ? 'मुख्य तथ्य और विवरण' : 'Key Details & Breakdown'
+              input.detectedLanguage.code === 'hi' ? 'मुख्य तथ्य और विवरण' : isLiveFresh ? 'Live Sources & Breakdown' : 'Key Details & Breakdown'
             }\n${details.join('\n')}`
           : ''
       }`;
     }
   }
 
-  const hasWebEvidence = Boolean(webSynthesized && (evidence.sources.length > 0 || isComparisonRequest));
+  const hasWebEvidence = Boolean(
+    directAnswerSection || (webSynthesized && (evidence.sources.length > 0 || isComparisonRequest)),
+  );
   let combinedBody = '';
-  if (hasWebEvidence) {
-    if (!isGenericFallback && effectiveChunks.length > 0 && topScore >= 0.48 && !isComparisonRequest) {
-      combinedBody = `${webSynthesized}\n\n### Verified Local Knowledge (${effectiveChunks[0].title})\n${trimSentenceBoundary(effectiveChunks[0].text, 460)}`;
+  if (directAnswerSection) {
+    combinedBody = webSynthesized
+      ? `${directAnswerSection}\n\n${webSynthesized}`
+      : directAnswerSection;
+  } else if (isCodeAnswer) {
+    // Always preserve clean local code blocks first, appending live technical references when fetched
+    combinedBody = nativeResult.replyText;
+    if (evidence.sources.length > 0) {
+      const refLines = evidence.sources
+        .slice(0, 3)
+        .map((s) => `- [${s.title}](${s.uri})`)
+        .join('\n');
+      combinedBody += `\n\n### Live Technical References\n${refLines}`;
+    }
+  } else if (hasWebEvidence) {
+    if (
+      !isLiveFresh &&
+      !isGenericFallback &&
+      effectiveChunks.length > 0 &&
+      topScore >= 0.48 &&
+      !isComparisonRequest
+    ) {
+      const cleanLocalTitle = effectiveChunks[0].title
+        .replace(/\s*accurately with key principles\.?/gi, '')
+        .trim();
+      combinedBody = `${webSynthesized}\n\n### Verified Local Knowledge (${cleanLocalTitle})\n${trimSentenceBoundary(effectiveChunks[0].text, 460)}`;
     } else {
       combinedBody = webSynthesized;
     }
@@ -715,7 +724,7 @@ export async function runIndependentAdaptiveTurn(
     new Set(effectiveChunks.map((c) => c.title.replace(/\s*accurately with key principles\.?/gi, '').trim()).filter(Boolean)),
   ).slice(0, 4);
   const localSynthText =
-    docSynthesis && uniqueLocalTitles.length >= 2
+    !directAnswer && !isLiveFresh && docSynthesis && uniqueLocalTitles.length >= 2
       ? `Cross-referenced ${uniqueLocalTitles.length} local sources: ${uniqueLocalTitles.join(' · ')}.`
       : undefined;
   const finalReply = formatAdaptiveStructuredBody({
@@ -734,13 +743,20 @@ export async function runIndependentAdaptiveTurn(
     if (!mergedSourcesMap.has(s.uri)) mergedSourcesMap.set(s.uri, s);
   }
   const mergedSources = Array.from(mergedSourcesMap.values()).slice(0, 8);
-  const retrievedFromInternet = evidence.sources.length > 0;
+  const retrievedFromInternet = evidence.sources.length > 0 || Boolean(directAnswer);
+  const providerSummary =
+    evidence.liveProviders && evidence.liveProviders.length > 0
+      ? evidence.liveProviders.join(', ')
+      : 'Bing Web/News, Open-Meteo, CoinGecko, ExchangeRate-API, Hacker News, Wikipedia, MDN, StackOverflow';
+  const fetchedStamp = evidence.fetchedAt ? ` at ${evidence.fetchedAt.slice(0, 16).replace('T', ' ')} UTC` : '';
 
   steps.push({
-    label: retrievedFromInternet ? 'Independent Web & Evidence Synthesis' : 'Local Corpus & Reasoning',
+    label: shouldLookupWeb ? 'Always-On Live Internet Pipeline' : 'Local Corpus & Reasoning',
     detail: retrievedFromInternet
-      ? `Verified across ${evidence.sources.length} authoritative source(s) without Gemini chat API.`
-      : `Synthesized from ${effectiveChunks.length} local knowledge chunk(s) and conversation continuity.`,
+      ? `Fetched fresh live evidence from ${evidence.sources.length} source(s) via ${providerSummary}${fetchedStamp}.`
+      : shouldLookupWeb
+        ? `Live internet check returned no direct new hits; answered from ${effectiveChunks.length} local knowledge chunk(s) and reasoning.`
+        : `Live internet lookup disabled by user preference; synthesized from ${effectiveChunks.length} local chunk(s).`,
     status: 'done',
   });
 
@@ -758,7 +774,13 @@ export async function runIndependentAdaptiveTurn(
       : effectiveChunks.length > 0
         ? 'verified_database'
         : nativeResult.verificationStatus,
-    modelUsed: retrievedFromInternet ? 'vesper-adaptive-web-v1' : adaptiveModelId,
+    modelUsed: isCodeAnswer
+      ? retrievedFromInternet
+        ? 'vesper-coding-web-v2'
+        : 'vesper-coding-adaptive-v2'
+      : retrievedFromInternet
+        ? 'vesper-independent-web-v2'
+        : adaptiveModelId,
     retrievedFromInternet,
     sources: mergedSources,
     contextChunksUsed: effectiveChunks,

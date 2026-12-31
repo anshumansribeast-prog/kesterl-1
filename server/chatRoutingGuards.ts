@@ -7,7 +7,7 @@ const EXPLICIT_WEBSITE_TARGET_PATTERN =
   /\b(website|web\s*site|web\s*page|landing\s*page|webpage|the\s+site|the\s+page|the\s+preview|template|html|css|navbar|nav\s*bar|hero\s*section|footer|color\s*scheme|palette|typography)\b/i;
 
 const WEBSITE_EDIT_VERBS_OR_TOKENS_PATTERN =
-  /\b(change|update|modify|edit|redesign|adjust|tweak|refine|make\s+it|darker|lighter|accent|color|hero|navbar|header|footer|section|button|font|layout|card|grid)\b/i;
+  /\b(change|update|modify|edit|redesign|adjust|tweak|refine|add|insert|include|remove|delete|hide|switch|rename|make\s+it|darker|lighter|dark\s*theme|light\s*theme|dark\s*mode|light\s*mode|theme|accent|color|hero|navbar|header|footer|section|button|font|layout|card|grid|faq|pricing|testimonials?|reviews?|contact|search|filter)\b/i;
 
 /**
  * Determines whether a follow-up turn in a conversation containing a generated

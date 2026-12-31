@@ -58,7 +58,7 @@ const cooldownUntil = new Map<ProviderId, number>();
 
 function modelName(provider: ProviderId): string | null {
   switch (provider) {
-    case 'gemini': return process.env.GEMINI_CHAT_MODEL?.trim() || PRIMARY_MODEL;
+    case 'gemini': return null;
     case 'openai': return process.env.OPENAI_CHAT_MODEL?.trim() || null;
     case 'anthropic': return process.env.ANTHROPIC_CHAT_MODEL?.trim() || null;
     case 'groq': return process.env.GROQ_CHAT_MODEL?.trim() || null;
@@ -71,10 +71,8 @@ function providerConfig(provider: ProviderId): ProviderConfig | null {
   const model = modelName(provider);
   if (!model) return null;
   switch (provider) {
-    case 'gemini': {
-      const apiKey = process.env.GEMINI_API_KEY?.trim();
-      return apiKey ? { id: model, provider, displayName: 'Google Gemini', apiKey, baseUrl: 'https://generativelanguage.googleapis.com/v1beta' } : null;
-    }
+    case 'gemini':
+      return null;
     case 'openai': {
       const apiKey = process.env.OPENAI_API_KEY?.trim();
       return apiKey ? { id: model, provider, displayName: 'OpenAI', apiKey, baseUrl: 'https://api.openai.com/v1' } : null;
@@ -105,7 +103,7 @@ function providerConfig(provider: ProviderId): ProviderConfig | null {
   }
 }
 
-const PROVIDER_ORDER: ProviderId[] = ['gemini', 'openai', 'anthropic', 'groq', 'openrouter', 'ollama'];
+const PROVIDER_ORDER: ProviderId[] = ['ollama', 'openai', 'anthropic', 'groq', 'openrouter'];
 
 function configuredProviders(): ProviderConfig[] {
   const preferred = (process.env.VESPER_PROVIDER_ORDER || '')

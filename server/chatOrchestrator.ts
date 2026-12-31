@@ -65,10 +65,7 @@ import {
 import { hydrateFactsWithSqliteEmbeddings } from './knowledge/embeddingStore.ts';
 import { synthesizeAcrossDocuments } from './knowledge/documentSynthesis.ts';
 import { classifyKnowledgeTaxonomy } from './knowledge/universalTaxonomy.ts';
-import {
-  generateWebsiteHtmlWithGemini,
-  hasGeminiApiKey,
-} from './gemini.ts';
+import { generateIndependentWebsiteBuild } from './independentCoder.ts';
 import {
   buildAnimatedVideoPlayerHtml,
   buildDeterministicStoryboard,
@@ -185,7 +182,12 @@ function isAskingSystemInstructions(text: string): boolean {
 export interface ChatOrchestratorDeps {
   hasGeminiKey?: () => boolean;
   embed?: (text: string) => Promise<number[] | undefined>;
-  generateWebsiteHtml?: typeof generateWebsiteHtmlWithGemini;
+  generateWebsiteHtml?: (input: {
+    prompt: string;
+    recentContext?: string;
+    websiteConceptBrief?: string;
+    publicReferences?: PublicSiteBlueprint[];
+  }) => Promise<{ title: string; html: string; replyText: string; modelUsed: string }>;
   generateReply?: (input: Record<string, unknown>) => Promise<unknown>;
   fetchEvidence?: typeof fetchWikipediaAndGoogleEvidence;
   inspectPublicWebsite?: (rawUrl: string) => Promise<PublicSiteBlueprint | null>;
@@ -216,7 +218,7 @@ function formatLiveEvidenceAnswer(
     .split(/\n{2,}/)
     .map((b) =>
       b
-        .replace(/^(?:Wikipedia|DuckDuckGo Reference|DuckDuckGo|MDN Web Docs|StackOverflow|Live News)\s*(?:\([^)]+\)|—[^:]+)?:\s*/i, '')
+        .replace(/^(?:Live Direct Answer|Live Web|Live News|Hacker News|Wikipedia|DuckDuckGo Reference|DuckDuckGo|MDN Web Docs|StackOverflow)\s*(?:\([^)]+\)|—[^:]+)?:\s*/i, '')
         .replace(/={2,}\s*[^=]+\s*={2,}/g, ' ')
         .replace(/\s+/g, ' ')
         .trim(),
@@ -476,7 +478,7 @@ export async function executeKestrelChatTurn(input: {
         `- **Engine state:** ${engineStart.run.state} (remains active across restarts until \`VESPER, STOP TRAINING\`)\n` +
         `- **Target adapter:** \`${engineStart.run.targetModel}\`\n` +
         `- **Research cycle interval:** every ${startedState.intervalSeconds} seconds${focusLine}\n\n` +
-        `Normal chat runs independently on Vesper Adaptive Workspace (local RAG, 18-domain corpus, Memory Notes & authoritative live grounding without Gemini API), while Website Builder keeps optional Gemini generation with Domain-Native fallback.`;
+        `Normal chat runs independently on Vesper Adaptive Workspace with the Always-On Live Internet Pipeline (Wikipedia, MDN, StackOverflow, DuckDuckGo, News RSS), and Website Builder runs on Vesper Independent Coder Machine with zero external AI API dependencies.`;
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
@@ -662,8 +664,8 @@ export async function executeKestrelChatTurn(input: {
       const replyText =
         `Here is your current Vesper Continuous Training & Knowledge status:\n\n` +
         `- **Engine state:** \`${overview.run.state}\` (phase: \`${overview.run.phase}\`)\n` +
-        `- **Normal chat engine:** ${overview.modelInspection.primaryChatModel} (independent adaptive workspace — no Gemini chat API dependency)\n` +
-        `- **Website generation engine:** Gemini Website Generator (with Domain-Native fallback)\n` +
+        `- **Normal chat engine:** ${overview.modelInspection.primaryChatModel} (100% independent adaptive workspace + always-on live internet pipeline)\n` +
+        `- **Website generation engine:** Vesper Independent Coder Machine (vesper-independent-coder-v2 — iterative HTML patching, zero external API)\n` +
         `- **Active trainable adapter:** \`${overview.run.targetModel}\` (${overview.modelInspection.trainableMethod})\n` +
         `- **Training / validation loss:** ${overview.run.trainLoss ?? 'n/a'} / ${overview.run.valLoss ?? 'n/a'}\n` +
         `- **Training cycles completed:** ${overview.run.cyclesCompleted} (${overview.run.samplesProcessed} samples processed)\n` +
@@ -765,16 +767,12 @@ export async function executeKestrelChatTurn(input: {
       conversationId: input.conversationId,
       userText: trimmed,
       history,
-      replyText: usedVectorFallback
-        ? `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}) as custom vector artwork via Vesper Vector Studio because live raster image generation is temporarily busy or unavailable. You can zoom, refine the prompt, or export as PNG/SVG below.`
-        : generatedImg.description?.trim()
-          ? `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}).\n\n${generatedImg.description}`
-          : `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}). You can zoom, refine the prompt, or export as PNG/SVG below.`,
+      replyText: generatedImg.description?.trim()
+        ? `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}) locally via Vesper Vector Studio.\n\n${generatedImg.description}`
+        : `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}) locally via Vesper Vector Studio. You can zoom, refine the prompt, or export as PNG/SVG below.`,
       route: 'image_generator',
       verificationStatus: 'image_artifact',
-      providerUsed: usedVectorFallback
-        ? 'kestrel-native'
-        : 'gemini',
+      providerUsed: 'kestrel-native',
       modelUsed: generatedImg.modelUsed || 'vesper-vector-studio-v2',
       reasoningMode: effectiveReasoningMode,
       retrievedFromInternet: false,
@@ -824,10 +822,6 @@ export async function executeKestrelChatTurn(input: {
     isAskingSystemInstructions(trimmed);
 
   const authorizedDocChunks = listAuthorizedKnowledgeChunks(input.authUser.id);
-
-  const geminiAvailable = input.deps?.hasGeminiKey
-    ? input.deps.hasGeminiKey()
-    : hasGeminiApiKey();
 
   // Use fast specialized handler ONLY for Audits, Fed Project Data, Pure Greetings & System Prompt inquiry.
   // All normal questions flow cleanly through Memory Extraction, Task Planning, Learning Mode & Vesper Independent Adaptive Workspace.
@@ -1047,7 +1041,7 @@ export async function executeKestrelChatTurn(input: {
       replyText: `I generated a live, auto-playing animated video for **${project.title}** (${project.scenes.length} animated scenes, ${mode === 'ai' ? 'AI-directed' : 'Vesper Motion Director'}) and opened it in the preview pane! Use the controls to jump scenes, switch themes, export **.webm**, or open **Video Studio** in the sidebar to edit every scene.`,
       route: 'website_builder',
       verificationStatus: 'website_artifact',
-      providerUsed: mode === 'ai' ? 'gemini' : 'kestrel-native',
+      providerUsed: 'kestrel-native',
       modelUsed: 'kestrel-motion-studio-v1',
       retrievedFromInternet: false,
       sources: [],
@@ -1133,193 +1127,93 @@ export async function executeKestrelChatTurn(input: {
       websiteIdeas: websiteIdeas.recommendedSections.slice(0, 6),
     };
 
-    // Strictly isolate context to same-domain website refinements (prevents cross-project domain leakage)
-    const isolatedHistory = filterDomainIsolatedHistory(trimmed, history);
-    const recentSummary = isolatedHistory
-      .map((m) => `${m.role}: ${m.content.slice(0, 200)}`)
-      .join('\n');
+    // Route exclusively through Vesper Independent Coder Machine (zero external AI API calls)
+    const built = generateIndependentWebsiteBuild({
+      prompt: trimmed,
+      history,
+      isFollowUpEdit: isWebsiteFollowUpEdit,
+      publicReferences,
+    });
 
-    const generateSite =
-      input.deps?.generateWebsiteHtml ?? generateWebsiteHtmlWithGemini;
+    const executedTaskPlan = taskPlanEval.activePlan
+      ? applyWebsiteBuildExecutionOutcome(taskPlanEval.activePlan, {
+          passedValidation: built.consistencyReport.passed,
+          errorText: built.consistencyReport.passed
+            ? undefined
+            : built.consistencyReport.brokenStructureIssues?.[0] ||
+              built.consistencyReport.missingRequirements?.[0] ||
+              built.htmlVerification.warnings[0] ||
+              'Validation check reported issues.',
+          isSingleFilePreview: true,
+        })
+      : undefined;
 
-    try {
-      const isSpecializedCmmsRequest =
-        /\[Selected template:\s*CMMS Maintenance Hub/i.test(trimmed) ||
-        (/\b(cmms|computerized maintenance)\b/i.test(trimmed) && publicReferences.length === 0);
-      if (isSpecializedCmmsRequest && !input.deps?.generateWebsiteHtml) {
-        throw new Error('Built via specialized interconnected CMMS software template engine');
-      }
-      if (!geminiAvailable && !input.deps?.generateWebsiteHtml) {
-        throw new Error('Built via Kestrel universal domain-native website architecture');
-      }
-      const site = await generateSite({
-        prompt: trimmed,
-        recentContext: recentSummary,
-        websiteConceptBrief: [websiteIdeas.briefPromptBlock, masterBriefBlock]
-          .filter(Boolean)
-          .join('\n\n'),
-        publicReferences,
-      });
-
-      const verifiedSite = runUniversalWebsitePipeline({
-        prompt: trimmed,
-        externalCandidateHtml: site.html,
-        externalCandidateTitle: site.title,
-        publicReferences,
-      });
-
-      const baseReply =
-        verifiedSite.regenerationCount === 0 && site.replyText
-          ? site.replyText
-          : verifiedSite.replyText;
-
-      const executedTaskPlan = taskPlanEval.activePlan
-        ? applyWebsiteBuildExecutionOutcome(taskPlanEval.activePlan, {
-            passedValidation: verifiedSite.consistencyReport.passed,
-            errorText: verifiedSite.consistencyReport.passed
-              ? undefined
-              : verifiedSite.consistencyReport.brokenStructureIssues?.[0] ||
-                verifiedSite.consistencyReport.missingRequirements?.[0] ||
-                'Validation check reported issues.',
-            isSingleFilePreview: true,
-          })
-        : undefined;
-
-      return finalizeTurn({
-        startedAt,
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        history,
-        replyText: `${
-          verifiedSite.intent.domainId === 'enterprise_software'
-            ? `Classified as **${verifiedSite.intentClassification.categoryLabel}** for **${verifiedSite.title}** — interactive management app with live CRUD modules, KPIs, search/filters, CSV export, and browser storage.`
-            : websiteIdeas.briefSummaryLine
-        }\n\n${baseReply}`,
-        route: 'website_builder',
-        verificationStatus: 'website_artifact',
-        providerUsed: 'gemini',
-        modelUsed:
-          verifiedSite.regenerationCount === 0
-            ? site.modelUsed
-            : `${site.modelUsed} (domain-verified)`,
-        retrievedFromInternet: false,
-        sources: [],
-        memoryNotesUsedCount: 0,
-        contextChunksUsed: [],
-        extractedMemories: extractedMemories.map((m) => m.content),
-        taskPlan: executedTaskPlan,
-        vesperIntent: {
-          ...websiteIntentTrace,
-          websiteLayout: verifiedSite.intentClassification.layoutLabel,
-          websiteComponents: verifiedSite.intentClassification.recommendedComponents,
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText:
+        built.editMode === 'patched'
+          ? built.replyText
+          : `${
+              built.intent.domainId === 'enterprise_software'
+                ? `Classified as **${built.intentClassification.categoryLabel}** for **${built.title}** — interactive management app with live CRUD modules, KPIs, search/filters, CSV export, and browser storage.`
+                : websiteIdeas.briefSummaryLine
+            }\n\n${built.replyText}`,
+      route: 'website_builder',
+      verificationStatus: 'website_artifact',
+      providerUsed: 'kestrel-native',
+      modelUsed: built.modelUsed,
+      retrievedFromInternet: false,
+      sources: [],
+      memoryNotesUsedCount: 0,
+      contextChunksUsed: [],
+      extractedMemories: extractedMemories.map((m) => m.content),
+      taskPlan: executedTaskPlan,
+      vesperIntent: {
+        ...websiteIntentTrace,
+        websiteLayout: built.intentClassification.layoutLabel,
+        websiteComponents: built.intentClassification.recommendedComponents,
+      },
+      steps: [
+        {
+          label: 'Intent & Website Classification',
+          detail: `${vesperIntent.summary} → ${built.intentClassification.categoryLabel} (${Math.round(built.intentClassification.confidence * 100)}%)`,
+          status: 'done',
         },
-        steps: [
-          {
-            label: 'Intent & Website Classification',
-            detail: `${vesperIntent.summary} → ${verifiedSite.intentClassification.categoryLabel} (${Math.round(verifiedSite.intentClassification.confidence * 100)}%)`,
-            status: 'done',
-          },
-          {
-            label: 'Topic-Matched Idea Generation',
-            detail: `Selected "${verifiedSite.intentClassification.layoutLabel}" with ${verifiedSite.intentClassification.recommendedComponents.length} tailored components.`,
-            status: 'done',
-          },
-          {
-            label: 'Website Architect & Consistency Check',
-            detail: `Validated "${verifiedSite.title}" (${verifiedSite.consistencyReport.semanticAlignmentScore}% domain alignment, ${verifiedSite.regenerationCount} self-correction(s)).`,
-            status: 'done',
-          },
-        ],
-        artifact: {
-          id: `site-${Date.now()}`,
-          title: verifiedSite.title,
-          html: verifiedSite.html,
-          createdAt: new Date().toISOString(),
-          websiteCategory: verifiedSite.intentClassification.categoryLabel,
-          websiteLayout: verifiedSite.intentClassification.layoutLabel,
-          websiteComponents: verifiedSite.intentClassification.recommendedComponents,
-          websiteClassificationConfidence: verifiedSite.intentClassification.confidence,
+        {
+          label:
+            built.editMode === 'patched'
+              ? 'Iterative HTML Patcher'
+              : 'Topic-Matched Architecture',
+          detail:
+            built.editMode === 'patched'
+              ? `Applied ${built.changesApplied.length} iterative edit(s) directly to existing HTML artifact.`
+              : `Selected "${built.intentClassification.layoutLabel}" with ${built.intentClassification.recommendedComponents.length} tailored components.`,
+          status: 'done',
         },
-      });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'Model generation unavailable';
-      console.warn('[website_builder] falling back to domain-native engine:', reason);
-      const pipelineResult = runUniversalWebsitePipeline({
-        prompt: trimmed,
-        publicReferences,
-      });
-
-      const executedTaskPlan = taskPlanEval.activePlan
-        ? applyWebsiteBuildExecutionOutcome(taskPlanEval.activePlan, {
-            passedValidation: pipelineResult.consistencyReport.passed,
-            errorText: pipelineResult.consistencyReport.passed
-              ? undefined
-              : pipelineResult.consistencyReport.brokenStructureIssues?.[0] ||
-                pipelineResult.consistencyReport.missingRequirements?.[0] ||
-                'Validation check reported issues.',
-            isSingleFilePreview: true,
-          })
-        : undefined;
-
-      return finalizeTurn({
-        startedAt,
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        history,
-        replyText: `${
-          pipelineResult.intent.domainId === 'enterprise_software'
-            ? `Classified as **${pipelineResult.intentClassification.categoryLabel}** for **${pipelineResult.title}** — interactive management app with live CRUD modules, KPIs, search/filters, CSV export, and browser storage.`
-            : websiteIdeas.briefSummaryLine
-        }\n\n${pipelineResult.replyText}`,
-        route: 'website_builder',
-        verificationStatus: 'website_artifact',
-        providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-universal-website-engine-v1',
-        retrievedFromInternet: false,
-        sources: [],
-        memoryNotesUsedCount: 0,
-        contextChunksUsed: [],
-        extractedMemories: extractedMemories.map((m) => m.content),
-        taskPlan: executedTaskPlan,
-        vesperIntent: {
-          ...websiteIntentTrace,
-          websiteLayout: pipelineResult.intentClassification.layoutLabel,
-          websiteComponents: pipelineResult.intentClassification.recommendedComponents,
+        {
+          label: 'Independent Coder Verification',
+          detail: `Verified "${built.title}" (${built.consistencyReport.semanticAlignmentScore}% domain alignment, JS syntax ${built.htmlVerification.jsSyntaxOk ? 'OK' : 'warn'}, zero external API calls).`,
+          status: 'done',
         },
-        steps: [
-          {
-            label: 'Intent & Website Classification',
-            detail: `${vesperIntent.summary} → ${pipelineResult.intentClassification.categoryLabel} (${Math.round(pipelineResult.intentClassification.confidence * 100)}%)`,
-            status: 'done',
-          },
-          {
-            label: 'Topic-Matched Idea Generation',
-            detail: `Selected "${pipelineResult.intentClassification.layoutLabel}" with ${pipelineResult.intentClassification.recommendedComponents.length} tailored components.`,
-            status: 'done',
-          },
-          {
-            label: 'Domain-Native Build & Self-Correction',
-            detail: `Built "${pipelineResult.title}" (${pipelineResult.consistencyReport.semanticAlignmentScore}% domain alignment, zero script errors; fallback reason: ${reason.slice(0, 80)}).`,
-            status: 'done',
-          },
-        ],
-        artifact: {
-          id: `site-${Date.now()}`,
-          title: pipelineResult.title,
-          html: pipelineResult.html,
-          createdAt: new Date().toISOString(),
-          websiteCategory: pipelineResult.intentClassification.categoryLabel,
-          websiteLayout: pipelineResult.intentClassification.layoutLabel,
-          websiteComponents: pipelineResult.intentClassification.recommendedComponents,
-          websiteClassificationConfidence: pipelineResult.intentClassification.confidence,
-        },
-      });
-    }
+      ],
+      artifact: {
+        id: `site-${Date.now()}`,
+        title: built.title,
+        html: built.html,
+        createdAt: new Date().toISOString(),
+        websiteCategory: built.intentClassification.categoryLabel,
+        websiteLayout: built.intentClassification.layoutLabel,
+        websiteComponents: built.intentClassification.recommendedComponents,
+        websiteClassificationConfidence: built.intentClassification.confidence,
+      },
+    });
   }
 
-  // 5. Vesper Independent Adaptive Workspace Engine (zero Gemini API calls for normal answers)
+  // 5. Vesper Independent Adaptive Workspace Engine (zero external LLM API calls)
   const layeredMemories = mapMemoryNotesToLayers(updatedOwnerMemories);
   const compressedMemories = compressMemoriesToBudget(layeredMemories, trimmed, 500);
   const memoryNotesUsed =

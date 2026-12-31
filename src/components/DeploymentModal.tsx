@@ -124,7 +124,7 @@ export function DeploymentModal({ isOpen, onClose }: DeploymentModalProps) {
                 <li>Push your repository to GitHub, GitLab, or Bitbucket.</li>
                 <li>Import the project into your <a href="https://vercel.com" target="_blank" rel="noopener noreferrer" className="text-[#8B5CF6] underline inline-flex items-center gap-0.5">Vercel Dashboard <ExternalLink className="h-2.5 w-2.5" /></a>.</li>
                 <li>Ensure the Build Command is set to <code className="font-mono bg-[#F6F8FC] dark:bg-[#101525] px-1 py-0.5 rounded">npm run build</code> and Output Directory is <code className="font-mono bg-[#F6F8FC] dark:bg-[#101525] px-1 py-0.5 rounded">dist</code>.</li>
-                <li>Add your production environment variables (e.g., <code className="font-mono bg-[#F6F8FC] dark:bg-[#101525] px-1 py-0.5 rounded">GEMINI_API_KEY</code>) in Project Settings → Environment Variables.</li>
+                <li>Add your production environment variables (e.g., <code className="font-mono bg-[#F6F8FC] dark:bg-[#101525] px-1 py-0.5 rounded">SESSION_SECRET</code>) in Project Settings → Environment Variables. No external AI API key is required.</li>
               </ol>
 
               <div>

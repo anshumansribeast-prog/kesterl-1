@@ -28,7 +28,7 @@ import {
   selectOptimalModelRoute,
   type ModelProviderId,
 } from '../modelRouterService.ts';
-import { embedText, generateChatGptStyleReply, hasGeminiApiKey } from '../gemini.ts';
+import { embedText } from '../gemini.ts';
 import { ingestDocument } from '../knowledge/documentPipeline.ts';
 import { backgroundJobQueue } from '../queue/jobQueue.ts';
 import { cacheService } from '../cache/cacheService.ts';
@@ -279,46 +279,7 @@ apiV1Router.post('/chat/completions', requireV1Auth, async (req: V1Request, res:
     });
 
     try {
-      if (route.provider === 'gemini' && hasGeminiApiKey()) {
-        const reply = await generateChatGptStyleReply({
-          systemInstruction: systemMessage,
-          history,
-          userText: lastUserMsg,
-          onDelta: (deltaText) => {
-            if (clientClosed) return;
-            const chunk = {
-              id: completionId,
-              object: 'chat.completion.chunk',
-              created: createdEpoch,
-              model: route.modelId,
-              choices: [
-                {
-                  index: 0,
-                  delta: { content: deltaText },
-                  finish_reason: null,
-                },
-              ],
-            };
-            res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-          },
-        });
-
-        if (!clientClosed) {
-          const finishChunk = {
-            id: completionId,
-            object: 'chat.completion.chunk',
-            created: createdEpoch,
-            model: reply.modelUsed || route.modelId,
-            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-          };
-          res.write(`data: ${JSON.stringify(finishChunk)}\n\n`);
-          res.write('data: [DONE]\n\n');
-          res.end();
-        }
-        return;
-      }
-
-      // Non-Gemini streaming or fallback chunking
+      // Independent streaming chunking
       const completion = await callProviderCompletion({
         provider: route.provider,
         modelId: route.modelId,
@@ -465,16 +426,14 @@ apiV1Router.post('/embeddings', requireV1Auth, async (req: V1Request, res: Respo
     return;
   }
 
-  if (!hasGeminiApiKey()) {
-    res.status(503).json({
-      error: {
-        message: 'Embedding model is not configured (requires GEMINI_API_KEY).',
-        type: 'api_error',
-        code: 'model_unavailable',
-      },
-    });
-    return;
-  }
+  res.status(503).json({
+    error: {
+      message: 'External embedding API is disabled; Vesper uses independent local hybrid retrieval.',
+      type: 'api_error',
+      code: 'model_unavailable',
+    },
+  });
+  return;
 
   const inputs = (Array.isArray(input) ? input : [String(input)]).slice(0, 32);
   try {
@@ -709,7 +668,9 @@ apiV1Router.get('/health', async (_req: V1Request, res: Response) => {
         dead_letter_jobs: queueStats.deadLetterCount,
       },
       ai_providers: {
-        gemini_configured: hasGeminiApiKey(),
+        independent_mode: true,
+        live_internet_pipeline: true,
+        gemini_configured: false,
       },
     },
   });
@@ -763,7 +724,7 @@ apiV1Router.get('/openapi.json', (_req: V1Request, res: Response) => {
                   type: 'object',
                   required: ['messages'],
                   properties: {
-                    model: { type: 'string', example: 'gemini-helium' },
+                    model: { type: 'string', example: 'vesper-independent-web-v2' },
                     messages: {
                       type: 'array',
                       items: {

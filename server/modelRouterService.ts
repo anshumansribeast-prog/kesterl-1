@@ -71,9 +71,9 @@ async function resolveProviderCredentials(
   switch (provider) {
     case 'gemini':
       return {
-        apiKey: dbApiKey || process.env.GEMINI_API_KEY?.trim(),
-        defaultModel: matched?.defaultModel || PRIMARY_MODEL,
-        fallbackModel: matched?.fallbackModel || FAST_LITE_MODEL,
+        apiKey: undefined,
+        defaultModel: 'vesper-independent-web-v2',
+        fallbackModel: undefined,
         timeoutMs,
       };
     case 'openai':
@@ -173,14 +173,12 @@ export function getConfiguredProviders(): ModelProviderStatus[] {
   > = [
     {
       id: 'gemini',
-      name: 'Google AI (Gemini)',
-      configured: hasGeminiApiKey(),
-      healthy: hasGeminiApiKey(),
+      name: 'Google AI (Gemini — Disabled)',
+      configured: false,
+      healthy: false,
       defaultModel: PRIMARY_MODEL,
-      models: [PRIMARY_MODEL, FAST_LITE_MODEL],
-      notes: hasGeminiApiKey()
-        ? 'Server-side GEMINI_API_KEY active with Google Search grounding & embeddings.'
-        : 'Set GEMINI_API_KEY or configure in Model Centre.',
+      models: [],
+      notes: 'Removed — Vesper runs independently with its built-in coder machine and always-on live internet pipeline.',
     },
     {
       id: 'kestrel-native',
@@ -276,20 +274,7 @@ export function selectOptimalModelRoute(input: {
     }
   }
 
-  if (providers.find((p) => p.id === 'gemini')?.configured) {
-    const cooldowns = getGeminiModelCooldownSnapshot();
-    const primaryCooling = Boolean(cooldowns[PRIMARY_MODEL]?.coolingDown);
-    const modelId =
-      taskType === 'simple_chat' || primaryCooling ? FAST_LITE_MODEL : PRIMARY_MODEL;
-    return {
-      provider: 'gemini',
-      modelId,
-      taskType,
-      reason: primaryCooling
-        ? `Primary model cooling down (quota/rate limit); routed to ${modelId}.`
-        : `Selected ${modelId} for ${taskType.replace('_', ' ')} reasoning.`,
-    };
-  }
+  // Always prefer Vesper's independent native engine over external Gemini APIs
 
   for (const id of ['openai', 'anthropic', 'groq', 'openrouter', 'ollama'] as const) {
     const match = providers.find((p) => p.id === id && p.configured);
@@ -849,9 +834,6 @@ export async function completeWithFallback(input: {
   });
 
   const providersToTry: ModelProviderId[] = [primaryRoute.provider];
-  if (primaryRoute.provider !== 'gemini' && hasGeminiApiKey()) {
-    providersToTry.push('gemini');
-  }
   if (!providersToTry.includes('kestrel-native')) {
     providersToTry.push('kestrel-native');
   }
