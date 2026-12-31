@@ -311,8 +311,8 @@ export function AuthView({
   )}`;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F8FC] text-[#0F172A] dark:bg-[#090B12] dark:text-[#F5F7FF]">
-      <header className="sticky top-0 z-30 border-b border-[#D8E0EE] bg-[#F6F8FC]/90 backdrop-blur-md dark:border-[#252D40] dark:bg-[#090B12]/90">
+    <div className="flex min-h-dvh flex-col bg-[#F6F8FC] text-[#0F172A] dark:bg-[#090B12] dark:text-[#F5F7FF]">
+      <header className="sticky top-0 z-30 border-b border-[#D8E0EE] bg-[#F6F8FC]/96 lg:bg-[#F6F8FC]/90 lg:backdrop-blur-md dark:border-[#252D40] dark:bg-[#090B12]/96 dark:lg:bg-[#090B12]/90">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
           <a
             href="#top"

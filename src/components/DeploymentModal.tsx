@@ -36,7 +36,7 @@ export function DeploymentModal({ isOpen, onClose }: DeploymentModalProps) {
       aria-modal="true"
       aria-label="Kestrel Deployment Center"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 lg:backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}

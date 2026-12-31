@@ -62,19 +62,30 @@ export function splitComparisonEntities(cleanQuery: string, originalQuery: strin
   const isComparisonPrompt = /\b(difference|differences|compare|comparison|versus|vs\.?|trade-?offs?)\b/i.test(
     originalQuery,
   );
-  const vsSplit = cleanQuery
+  const stripComparisonDecorators = (raw: string): string =>
+    raw
+      .replace(/^.*?\b(?:compare|comparison\s+(?:of|between)|differences?\s+between)\s+/i, '')
+      .replace(/^(?:between|the|a|an)\s+/i, '')
+      .replace(
+        /\s+(?:briefly|shortly|simply|clearly|concisely|please|with\s+examples?|in\s+detail|step\s+by\s+step|pros\s+and\s+cons).*$/i,
+        '',
+      )
+      .trim();
+
+  const normalizedForComp = stripComparisonDecorators(cleanQuery);
+  const vsSplit = normalizedForComp
     .split(/\s+(?:vs\.?|versus)\s+/i)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 2);
+    .map((s) => stripComparisonDecorators(s))
+    .filter((s) => s.length >= 2 && s.length <= 45);
   if (vsSplit.length >= 2 && vsSplit.length <= 3) {
     return vsSplit;
   }
 
   if (isComparisonPrompt) {
-    const andSplit = cleanQuery
+    const andSplit = normalizedForComp
       .split(/\s+(?:and|or|,|&)\s+/i)
-      .map((s) => s.replace(/^(?:between|the)\s+/i, '').trim())
-      .filter((s) => s.length >= 2);
+      .map((s) => stripComparisonDecorators(s))
+      .filter((s) => s.length >= 2 && s.length <= 45);
     if (andSplit.length >= 2 && andSplit.length <= 3) {
       return andSplit;
     }
@@ -87,15 +98,22 @@ const RELEVANCE_STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'between', 'from', 'that', 'this', 'what', 'which',
   'explain', 'compare', 'difference', 'differences', 'table', 'compact', 'overview',
   'meaning', 'guide', 'about', 'into', 'how', 'why', 'when', 'where', 'uses', 'used',
+  'calculate', 'compute', 'briefly', 'shortly', 'simply', 'detail', 'please', 'find', 'of',
 ]);
 
 export function extractTopicFocusTokens(query: string): string[] {
-  const clean = cleanEvidenceSearchQuery(query).toLowerCase();
+  const comparisonEntities = splitComparisonEntities(cleanEvidenceSearchQuery(query), query);
+  const targetText =
+    comparisonEntities.length >= 2
+      ? comparisonEntities.join(' ')
+      : cleanEvidenceSearchQuery(query);
+  const clean = targetText.toLowerCase();
   const raw = clean
     .split(/[^a-z0-9\u0900-\u097f_+#.-]+/i)
     .map((t) => t.trim())
     .filter((t) => t.length >= 2 && !RELEVANCE_STOP_WORDS.has(t));
-  return Array.from(new Set(raw));
+  const nonNumeric = raw.filter((t) => !/^\d+(?:\.\d+)?$/.test(t));
+  return Array.from(new Set(nonNumeric.length > 0 ? nonNumeric : raw));
 }
 
 export function isEvidenceRelevantToQuery(input: {
@@ -354,10 +372,17 @@ const TECHNICAL_WIKI_ALIASES: Record<string, string> = {
   https: 'HTTPS',
   dns: 'Domain Name System',
   sql: 'SQL',
+  sqlite: 'SQLite',
+  postgresql: 'PostgreSQL',
+  postgres: 'PostgreSQL',
   nosql: 'NoSQL',
   api: 'API',
   rest: 'Representational state transfer',
   grpc: 'gRPC',
+  rag: 'Retrieval-augmented generation',
+  llm: 'Large language model',
+  ml: 'Machine learning',
+  ai: 'Artificial intelligence',
   cmms: 'Computerized maintenance management system',
   erp: 'Enterprise resource planning',
   crm: 'Customer relationship management',

@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   ArrowUpRight,
   Film,
+  FlaskConical,
   FolderGit2,
   Globe,
   KeyRound,
@@ -256,6 +257,7 @@ export function Sidebar({
     { id: 'studio', label: 'Video Studio', icon: Film },
     ...(isAdmin
       ? [
+          { id: 'lab' as WorkspaceView, label: 'Intelligence Lab', icon: FlaskConical },
           { id: 'greetings' as WorkspaceView, label: 'Training & Facts', icon: Sparkles },
           { id: 'audits' as WorkspaceView, label: 'Website Audits', icon: Globe },
           { id: 'backend' as WorkspaceView, label: 'Backend Console', icon: Terminal, meta: 'v1' },
@@ -735,7 +737,7 @@ export function Sidebar({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex md:hidden">
           <div
-            className="fixed inset-0 bg-[#090B12]/70 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#090B12]/75"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

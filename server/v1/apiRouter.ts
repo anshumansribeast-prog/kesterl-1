@@ -15,6 +15,7 @@
 
 import crypto from 'node:crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
+import { verifyApiKey } from '../apiKeys.ts';
 import { verifySessionTokenPersistent } from '../auth.ts';
 import { ADMIN_USER_ID, findUserById, getSnapshotForUser } from '../store.ts';
 import { HEAD_ADMIN_EMAIL } from '../adminAccess.ts';
@@ -97,7 +98,34 @@ async function requireV1Auth(req: V1Request, res: Response, next: NextFunction):
     return;
   }
 
-  // Developer API Key format vk_... or session token
+  if (token.startsWith('vsk_live_')) {
+    try {
+      const apiVerified = await verifyApiKey(token);
+      if (!apiVerified) {
+        res.status(401).json({
+          error: {
+            message: 'Invalid, expired, or revoked API key.',
+            type: 'authentication_error',
+            code: 'invalid_api_key',
+          },
+        });
+        return;
+      }
+      req.authUser = apiVerified.user;
+      next();
+      return;
+    } catch {
+      res.status(503).json({
+        error: {
+          message: 'API key verification is temporarily unavailable.',
+          type: 'api_error',
+          code: 'auth_unavailable',
+        },
+      });
+      return;
+    }
+  }
+
   const verified = await verifySessionTokenPersistent(token);
   if (!verified) {
     res.status(401).json({
@@ -110,7 +138,7 @@ async function requireV1Auth(req: V1Request, res: Response, next: NextFunction):
     return;
   }
 
-  const isOwner = verified.user.id === ADMIN_USER_ID || verified.user.email.toLowerCase() === HEAD_ADMIN_EMAIL;
+  const isOwner = verified.user.id === ADMIN_USER_ID;
   if (!isOwner) {
     const dbUser = findUserById(verified.user.id);
     if (!dbUser) {
@@ -327,10 +355,9 @@ apiV1Router.post('/chat/completions', requireV1Auth, async (req: V1Request, res:
           res.end();
         }
       }
-    } catch (err) {
+    } catch {
       if (!clientClosed) {
-        const errMsg = err instanceof Error ? err.message : 'Streaming error occurred.';
-        res.write(`data: ${JSON.stringify({ error: { message: errMsg, type: 'api_error' } })}\n\n`);
+        res.write(`data: ${JSON.stringify({ error: { message: 'Upstream AI generation error.', type: 'api_error' } })}\n\n`);
         res.end();
       }
     }
@@ -379,11 +406,10 @@ apiV1Router.post('/chat/completions', requireV1Auth, async (req: V1Request, res:
         estimated_cost_usd: costUsd,
       },
     });
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Model generation failed.';
+  } catch {
     res.status(502).json({
       error: {
-        message: errMsg,
+        message: 'Configured AI provider could not complete this request.',
         type: 'api_error',
         code: 'model_execution_error',
       },
@@ -485,11 +511,10 @@ apiV1Router.post('/embeddings', requireV1Auth, async (req: V1Request, res: Respo
         total_tokens: totalTokens,
       },
     });
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Embedding calculation failed.';
+  } catch {
     res.status(502).json({
       error: {
-        message: errMsg,
+        message: 'Embedding generation failed at the upstream provider.',
         type: 'api_error',
         code: 'embedding_error',
       },
@@ -523,6 +548,17 @@ apiV1Router.post('/files', requireV1Auth, async (req: V1Request, res: Response):
     return;
   }
 
+  if (content.length > 2_000_000) {
+    res.status(413).json({
+      error: {
+        message: 'File content exceeds the 2,000,000 character upload limit.',
+        type: 'invalid_request_error',
+        code: 'payload_too_large',
+      },
+    });
+    return;
+  }
+
   try {
     const metadata = await ingestDocument({
       ownerId: req.authUser!.id,
@@ -544,11 +580,10 @@ apiV1Router.post('/files', requireV1Auth, async (req: V1Request, res: Response):
       status: 'indexed',
       created_at: metadata.createdAt,
     });
-  } catch (err) {
-    const errMsg = err instanceof Error ? err.message : 'Document ingestion failed.';
+  } catch {
     res.status(500).json({
       error: {
-        message: errMsg,
+        message: 'Document ingestion failed.',
         type: 'api_error',
         code: 'ingestion_failed',
       },

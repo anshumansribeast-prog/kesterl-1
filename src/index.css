@@ -43,6 +43,11 @@
     background-color: var(--vesper-bg);
     color: var(--vesper-text);
     overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, select, input, textarea {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -180,15 +185,25 @@
 }
 
 .kestrel-glass-dock {
-  background-color: rgba(246, 248, 252, 0.88);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background-color: rgba(246, 248, 252, 0.96);
 }
 
 :where(.dark, .dark *) .kestrel-glass-dock {
-  background-color: rgba(9, 11, 18, 0.82);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background-color: rgba(9, 11, 18, 0.95);
+}
+
+@media (min-width: 1024px) {
+  .kestrel-glass-dock {
+    background-color: rgba(246, 248, 252, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  :where(.dark, .dark *) .kestrel-glass-dock {
+    background-color: rgba(9, 11, 18, 0.84);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
 }
 
 .kestrel-card-surface {
@@ -227,15 +242,9 @@
 @keyframes vesperCursorGlow {
   0%, 100% {
     opacity: 1;
-    box-shadow:
-      0 0 6px rgba(var(--vesper-accent-cyan-rgb), 0.78),
-      0 0 14px rgba(var(--vesper-accent-rgb), 0.55);
   }
   50% {
     opacity: 0.25;
-    box-shadow:
-      0 0 2px rgba(var(--vesper-accent-cyan-rgb), 0.25),
-      0 0 6px rgba(var(--vesper-accent-rgb), 0.15);
   }
 }
 
@@ -248,6 +257,7 @@
   vertical-align: -0.18em;
   background-image: linear-gradient(180deg, var(--vesper-accent) 0%, var(--vesper-accent-cyan) 100%);
   animation: vesperCursorGlow 0.95s ease-in-out infinite;
+  will-change: opacity;
 }
 
 .vesper-streaming-md > p:last-child::after,

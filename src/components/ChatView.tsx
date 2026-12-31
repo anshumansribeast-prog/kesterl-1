@@ -1,4 +1,4 @@
-import { isValidElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { isValidElement, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -51,6 +51,7 @@ import type {
   ReasoningEffort,
   SubscriptionTierId,
   TrainingLoopState,
+  TransparentActivitySummary,
   VerifiedFact,
   VesperActivityMode,
   WebsiteArtifact,
@@ -92,11 +93,40 @@ import {
   isSpeechRecognitionSupported,
   type VesperVoiceSettings,
 } from '../utils/voiceSettings';
+import {
+  HTML_REMOVE_FOLLOWUP_DELAY_MS,
+  isConfirmRemoveHtmlReply,
+  isDeclineRemoveHtmlReply,
+} from '../utils/htmlArtifactRemoval';
 import { VesperMark } from './Sidebar';
 import { WebsitePreviewPane } from './WebsitePreviewPane';
 
 const ASSISTANT_MARKDOWN_CLASS =
   'space-y-2.5 text-[15px] leading-[1.72] text-[#0F172A] dark:text-[#F5F7FF] [&_h1]:font-display [&_h1]:mt-3 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:font-display [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2.5 [&_h3]:text-sm [&_h3]:font-semibold [&_p]:leading-[1.72] [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-2 [&_blockquote]:border-[#8B5CF6]/70 [&_blockquote]:pl-3 [&_blockquote]:text-[#526079] dark:[&_blockquote]:text-[#929AAF] [&_pre_code]:whitespace-pre [&_code]:font-mono [&_:not(pre)>code]:rounded-md [&_:not(pre)>code]:border [&_:not(pre)>code]:border-[#D8E0EE] [&_:not(pre)>code]:bg-[#EEF2F9] [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:text-xs [&_:not(pre)>code]:text-[#6D28D9] dark:[&_:not(pre)>code]:border-[#252D40] dark:[&_:not(pre)>code]:bg-[#141A2E] dark:[&_:not(pre)>code]:text-[#B9A2FF] [&_a]:text-[#0891B2] [&_a]:underline dark:[&_a]:text-[#22D3EE] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-[#D8E0EE] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left dark:[&_th]:border-[#252D40] [&_td]:border [&_td]:border-[#D8E0EE] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-[#252D40]';
+
+const MARKDOWN_REMARK_PLUGINS = [remarkGfm];
+const MARKDOWN_COMPONENTS = {
+  pre: ({ children }: { children?: ReactNode }) => (
+    <MarkdownPreBlock>{children}</MarkdownPreBlock>
+  ),
+};
+
+const AssistantMarkdownBody = memo(function AssistantMarkdownBody({
+  content,
+}: {
+  content: string;
+}) {
+  return (
+    <div className={ASSISTANT_MARKDOWN_CLASS}>
+      <Markdown
+        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+        components={MARKDOWN_COMPONENTS}
+      >
+        {content}
+      </Markdown>
+    </div>
+  );
+});
 
 export type ForceRouteMode = 'auto' | 'website_builder' | 'image';
 
@@ -126,6 +156,8 @@ interface ChatViewProps {
     options?: { reasoningMode?: ReasoningEffort },
   ) => Promise<void>;
   onTogglePinMessage?: (messageId: string, pinned: boolean) => Promise<void> | void;
+  conversationId?: string;
+  onRemoveArtifact?: (messageId: string) => Promise<void> | void;
   onStopTraining?: () => Promise<void>;
   onSendMessage: (
     text: string,
@@ -347,7 +379,7 @@ function MarkdownPreBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-function ImageArtifactCard({
+const ImageArtifactCard = memo(function ImageArtifactCard({
   artifact,
   allowHdExport,
   onZoom,
@@ -439,7 +471,7 @@ function ImageArtifactCard({
           type="button"
           onClick={() => onZoom(artifact)}
           aria-label="Inspect image fullscreen"
-          className="absolute right-2.5 bottom-2.5 rounded-lg bg-[#090B12]/70 p-1.5 text-[#F5F7FF] backdrop-blur-xs transition-colors hover:bg-[#090B12]/90"
+          className="absolute right-2.5 bottom-2.5 rounded-lg bg-[#090B12]/80 p-1.5 text-[#F5F7FF] transition-colors hover:bg-[#090B12]/95"
         >
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
@@ -491,7 +523,7 @@ function ImageArtifactCard({
       </div>
     </div>
   );
-}
+});
 
 const ACTIVITY_MODE_META: Record<
   VesperActivityMode,
@@ -542,7 +574,7 @@ const CONFIDENCE_TIER_STYLES: Record<KnowledgeConfidenceTier, string> = {
   D: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
 };
 
-function TraceBanner({ trace }: { trace: PipelineTrace }) {
+const TraceBanner = memo(function TraceBanner({ trace }: { trace: PipelineTrace }) {
   const [expanded, setExpanded] = useState(false);
 
   const routeLabel =
@@ -588,7 +620,7 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
             <>
               <span aria-hidden="true">·</span>
               <span className="font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
-                Mirror {trace.mirror.mirrorScore}/100
+                Tier {trace.mirror.confidenceTier} ({trace.mirror.confidenceLabel})
               </span>
             </>
           )}
@@ -631,7 +663,7 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
           {trace.mirror && trace.mirror.verificationChecks.length > 0 && (
             <div className="border-t border-[#D8E0EE] pt-2 dark:border-[#252D40]">
               <div className="mb-1 text-[11px] font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
-                Verification Checks ({trace.mirror.confidenceTier} · {trace.mirror.confidenceLabel})
+                Verification Checks (Tier {trace.mirror.confidenceTier} · {trace.mirror.confidenceLabel})
               </div>
               <ul className="space-y-1">
                 {trace.mirror.verificationChecks.map((chk, idx) => (
@@ -643,13 +675,104 @@ function TraceBanner({ trace }: { trace: PipelineTrace }) {
                   </li>
                 ))}
               </ul>
+              {trace.mirror.epistemicBreakdown && (
+                <div className="mt-2 grid gap-1.5 border-t border-[#D8E0EE]/70 pt-2 text-[11px] dark:border-[#252D40]/70 sm:grid-cols-2">
+                  <div>
+                    <span className="font-semibold text-emerald-700 dark:text-emerald-300">Tested / Grounded:</span>{' '}
+                    <span className="text-[#526079] dark:text-[#929AAF]">
+                      {trace.mirror.epistemicBreakdown.tested.length > 0
+                        ? trace.mirror.epistemicBreakdown.tested.join('; ')
+                        : 'Text synthesis only'}
+                    </span>
+                  </div>
+                  {(trace.mirror.epistemicBreakdown.untested.length > 0 ||
+                    trace.mirror.epistemicBreakdown.assumed.length > 0) && (
+                    <div>
+                      <span className="font-semibold text-amber-700 dark:text-amber-300">Untested / Assumed:</span>{' '}
+                      <span className="text-[#526079] dark:text-[#929AAF]">
+                        {[
+                          ...trace.mirror.epistemicBreakdown.untested,
+                          ...trace.mirror.epistemicBreakdown.assumed,
+                        ].join('; ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
       )}
     </div>
   );
-}
+});
+
+const ActivitySummaryCard = memo(function ActivitySummaryCard({
+  summary,
+}: {
+  summary: TransparentActivitySummary;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div
+      data-testid="activity-summary-card"
+      className="rounded-xl border border-[#D8E0EE] bg-[#F6F8FC]/85 px-3 py-2 text-xs dark:border-[#252D40] dark:bg-[#0E1322]/90"
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left text-[11px] font-medium text-[#526079] transition-colors hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]"
+      >
+        <span className="inline-flex items-center gap-1.5">
+          <Sparkles className="h-3 w-3 text-[#7C3AED] dark:text-[#B9A2FF]" />
+          <span className="font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
+            Activity Summary
+          </span>
+          <span className="hidden truncate text-[#526079] sm:inline dark:text-[#929AAF]">
+            · {summary.verified.length} verified check(s)
+            {summary.remaining.length > 0 ? ` · ${summary.remaining.length} open item(s)` : ''}
+          </span>
+        </span>
+        {open ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+      </button>
+
+      {open && (
+        <dl className="mt-2.5 grid gap-2 border-t border-[#D8E0EE] pt-2.5 text-[11px] dark:border-[#252D40]">
+          <div>
+            <dt className="font-semibold uppercase tracking-wide text-[#7C3AED] dark:text-[#B9A2FF]">Understood</dt>
+            <dd className="mt-0.5 text-[#0F172A] dark:text-[#F5F7FF]">{summary.understood}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold uppercase tracking-wide text-[#0891B2] dark:text-[#22D3EE]">Planned</dt>
+            <dd className="mt-0.5 text-[#0F172A] dark:text-[#F5F7FF]">{summary.planned}</dd>
+          </div>
+          <div>
+            <dt className="font-semibold uppercase tracking-wide text-[#526079] dark:text-[#929AAF]">Executed</dt>
+            <dd className="mt-0.5 text-[#0F172A] dark:text-[#F5F7FF]">
+              {summary.executed.join(' · ')}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Verified</dt>
+            <dd className="mt-0.5 text-emerald-800 dark:text-emerald-200">
+              {summary.verified.join(' · ')}
+            </dd>
+          </div>
+          {summary.remaining.length > 0 && (
+            <div>
+              <dt className="font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Remaining</dt>
+              <dd className="mt-0.5 text-amber-800 dark:text-amber-200">
+                {summary.remaining.join(' · ')}
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
+    </div>
+  );
+});
 
 export function ChatView({
   isAdmin,
@@ -669,6 +792,8 @@ export function ChatView({
   onRegenerateLast,
   onEditAndResend,
   onTogglePinMessage,
+  conversationId,
+  onRemoveArtifact,
   onStopTraining,
   onSendMessage,
   authFetch,
@@ -690,6 +815,12 @@ export function ChatView({
   const [editingMsgIndex, setEditingMsgIndex] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(null);
+  const [pendingHtmlRemovalPrompt, setPendingHtmlRemovalPrompt] = useState<{
+    artifactId: string;
+    title: string;
+    messageId?: string;
+  } | null>(null);
+  const [htmlRemovalNotice, setHtmlRemovalNotice] = useState<string | null>(null);
   const [zoomedImage, setZoomedImage] = useState<ImageArtifact | null>(null);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -754,20 +885,120 @@ export function ChatView({
 
   const isPaidOrAdmin = isAdmin || currentPlanId === 'pro' || currentPlanId === 'max';
 
+  const lastAutoOpenedArtifactIdRef = useRef<string | null>(null);
+  const prevConversationIdRef = useRef<string | undefined>(conversationId);
+  const htmlRemovalTimerRef = useRef<number | null>(null);
+  const htmlNoticeTimerRef = useRef<number | null>(null);
+
+  const clearHtmlRemovalTimer = () => {
+    if (htmlRemovalTimerRef.current !== null) {
+      window.clearTimeout(htmlRemovalTimerRef.current);
+      htmlRemovalTimerRef.current = null;
+    }
+  };
+
+  const showHtmlNotice = (text: string) => {
+    setHtmlRemovalNotice(text);
+    if (htmlNoticeTimerRef.current !== null) {
+      window.clearTimeout(htmlNoticeTimerRef.current);
+    }
+    htmlNoticeTimerRef.current = window.setTimeout(() => {
+      setHtmlRemovalNotice((curr) => (curr === text ? null : curr));
+      htmlNoticeTimerRef.current = null;
+    }, 4500);
+  };
+
+  const openArtifactPreview = useCallback((artifact: WebsiteArtifact) => {
+    clearHtmlRemovalTimer();
+    setPendingHtmlRemovalPrompt((prev) =>
+      prev?.artifactId === artifact.id ? null : prev,
+    );
+    lastAutoOpenedArtifactIdRef.current = artifact.id;
+    setActiveArtifact(artifact);
+  }, []);
+
+  const handleClosePreviewPane = () => {
+    const closed = activeArtifact;
+    setActiveArtifact(null);
+    if (!closed) return;
+    lastAutoOpenedArtifactIdRef.current = closed.id;
+    clearHtmlRemovalTimer();
+    setPendingHtmlRemovalPrompt(null);
+    const ownerMsg = messages.find((m) => m.artifact?.id === closed.id);
+    htmlRemovalTimerRef.current = window.setTimeout(() => {
+      htmlRemovalTimerRef.current = null;
+      setPendingHtmlRemovalPrompt({
+        artifactId: closed.id,
+        title: closed.title,
+        messageId: ownerMsg?.id,
+      });
+      if (autoScrollLocked && !userDetached) {
+        window.setTimeout(() => {
+          scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }, 40);
+      }
+    }, HTML_REMOVE_FOLLOWUP_DELAY_MS);
+  };
+
+  const handleConfirmRemovePendingHtml = async () => {
+    const target = pendingHtmlRemovalPrompt;
+    if (!target) return;
+    clearHtmlRemovalTimer();
+    setPendingHtmlRemovalPrompt(null);
+    setActiveArtifact((prev) =>
+      prev?.id === target.artifactId ? null : prev,
+    );
+    if (target.messageId && onRemoveArtifact) {
+      await onRemoveArtifact(target.messageId);
+    }
+    showHtmlNotice(`Removed the HTML file for "${target.title}".`);
+  };
+
+  const handleKeepPendingHtml = () => {
+    const target = pendingHtmlRemovalPrompt;
+    clearHtmlRemovalTimer();
+    setPendingHtmlRemovalPrompt(null);
+    if (target) {
+      showHtmlNotice(`Kept the HTML file for "${target.title}".`);
+    }
+  };
+
   useEffect(() => {
-    const last = messages[messages.length - 1];
-    if (last?.role === 'assistant' && last.artifact) {
-      setActiveArtifact((prev) =>
-        prev?.id === last.artifact?.id ? prev : last.artifact ?? null,
-      );
-    } else if (
-      activeArtifact &&
-      !activeArtifact.id.startsWith('preview-') &&
-      !messages.some((m) => m.artifact?.id === activeArtifact.id)
-    ) {
+    return () => {
+      clearHtmlRemovalTimer();
+      if (htmlNoticeTimerRef.current !== null) {
+        window.clearTimeout(htmlNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevConversationIdRef.current !== conversationId) {
+      prevConversationIdRef.current = conversationId;
+      clearHtmlRemovalTimer();
+      setPendingHtmlRemovalPrompt(null);
+      setHtmlRemovalNotice(null);
+      lastAutoOpenedArtifactIdRef.current = null;
       setActiveArtifact(null);
     }
-  }, [messages, activeArtifact]);
+
+    const last = messages[messages.length - 1];
+    if (
+      last?.role === 'assistant' &&
+      last.artifact &&
+      last.artifact.id !== lastAutoOpenedArtifactIdRef.current
+    ) {
+      lastAutoOpenedArtifactIdRef.current = last.artifact.id;
+      clearHtmlRemovalTimer();
+      setPendingHtmlRemovalPrompt(null);
+      setActiveArtifact(last.artifact);
+    } else {
+      setActiveArtifact((prev) => {
+        if (!prev || prev.id.startsWith('preview-')) return prev;
+        return messages.some((m) => m.artifact?.id === prev.id) ? prev : null;
+      });
+    }
+  }, [messages, conversationId]);
 
   const handleChatScroll = () => {
     const el = scrollContainerRef.current;
@@ -842,10 +1073,14 @@ export function ChatView({
     return () => window.cancelAnimationFrame(rafId);
   }, [messages.length, isSending, streamingReplyText, autoScrollLocked, userDetached]);
 
-  // Auto-resize composer textarea cleanly
+  // Auto-resize composer textarea without forcing layout reflow when empty
   useEffect(() => {
     const el = composerRef.current;
     if (!el) return;
+    if (!draft) {
+      el.style.height = '40px';
+      return;
+    }
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
@@ -1011,6 +1246,24 @@ export function ChatView({
   ) => {
     const raw = (textOverride ?? draft).trim();
     const pendingFiles = textOverride ? [] : attachments;
+
+    if (
+      pendingHtmlRemovalPrompt &&
+      !textOverride &&
+      pendingFiles.length === 0
+    ) {
+      if (isConfirmRemoveHtmlReply(raw)) {
+        setDraft('');
+        await handleConfirmRemovePendingHtml();
+        return;
+      }
+      if (isDeclineRemoveHtmlReply(raw)) {
+        setDraft('');
+        handleKeepPendingHtml();
+        return;
+      }
+    }
+
     const activeTemplate =
       forceRoute === 'website_builder' && !textOverride
         ? selectedWebsiteTemplate
@@ -1059,6 +1312,54 @@ export function ChatView({
       },
     );
   };
+
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const handleSubmitRef = useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+
+  const handleSelectWebsiteTemplate = useCallback(
+    (tmpl: WebsiteTemplatePreset | null) => {
+      setSelectedTemplateId(tmpl?.id ?? null);
+      setLayoutOverride(tmpl ? tmpl.layoutCategoryId : 'auto');
+    },
+    [],
+  );
+
+  const handleBuildWebsiteTemplateNow = useCallback(
+    (tmpl: WebsiteTemplatePreset) => {
+      setSelectedTemplateId(tmpl.id);
+      setLayoutOverride(tmpl.layoutCategoryId);
+      const currentDraft = draftRef.current;
+      const merged = buildPromptWithTemplate(tmpl, currentDraft);
+      if (currentDraft.trim()) setDraft('');
+      void handleSubmitRef.current(merged, { forceRouteOverride: 'website_builder' });
+    },
+    [],
+  );
+
+  const handlePreviewWebsiteTemplate = useCallback(
+    (tmpl: WebsiteTemplatePreset) => {
+      if (tmpl.id === 'cmms-ops') {
+        const html = buildCmmsSoftwareHtml({
+          title: 'PlantPulse CMMS',
+          themeMode: 'light',
+          accent: tmpl.palette.accent,
+          secondary: tmpl.palette.secondary,
+        });
+        openArtifactPreview({
+          id: `preview-${tmpl.id}-${Date.now()}`,
+          title: 'PlantPulse CMMS — Interactive Suite',
+          html,
+          createdAt: new Date().toISOString(),
+          websiteCategory: tmpl.category,
+          websiteLayout: tmpl.layoutLabel,
+          websiteComponents: [...tmpl.sections],
+        });
+      }
+    },
+    [openArtifactPreview],
+  );
 
   const toggleVoiceInput = () => {
     setVoiceError(null);
@@ -1274,7 +1575,7 @@ export function ChatView({
           <section
             aria-label="Pinned answers"
             data-testid="pinned-messages-bar"
-            className="shrink-0 border-b border-[#D8E0EE] bg-white/95 px-4 backdrop-blur-sm dark:border-[#252D40] dark:bg-[#0D111E]/95 md:px-8"
+            className="shrink-0 border-b border-[#D8E0EE] bg-white px-4 dark:border-[#252D40] dark:bg-[#0D111E] md:px-8"
           >
             <div className="mx-auto max-w-3xl">
               <div className="flex items-center gap-2 py-2">
@@ -1464,7 +1765,14 @@ export function ChatView({
                     <span className="hidden text-[11px] text-[#526079] sm:inline dark:text-[#929AAF]">
                       {lastLearningMeta?.topic
                         ? `Topic: ${lastLearningMeta.topic} (${lastLearningMeta.level || 'adaptive'})`
-                        : ACTIVITY_MODE_META[lastAssistantMode].description}
+                        : `${ACTIVITY_MODE_META[lastAssistantMode].description} · Independent Chat`}
+                    </span>
+                    <span
+                      data-testid="independent-workspace-tag"
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+                      title="Normal chat runs autonomously in Vesper Adaptive Workspace without Gemini API. Website Builder retains Gemini with local fallback."
+                    >
+                      Independent
                     </span>
                   </div>
                   <button
@@ -1485,7 +1793,7 @@ export function ChatView({
                       <div
                         key={msg.id}
                         id={`chat-msg-${msg.id}`}
-                        className={`group animate-vesper-in flex flex-col items-end gap-1.5 rounded-2xl transition-all duration-500 ${
+                        className={`group animate-vesper-in flex flex-col items-end gap-1.5 rounded-2xl transition-colors duration-200 ${
                           isHighlighted
                             ? 'ring-2 ring-[#8B5CF6]/60 bg-[#8B5CF6]/[0.06] p-2 -mx-2'
                             : ''
@@ -1620,7 +1928,7 @@ export function ChatView({
                     <article
                       key={msg.id}
                       id={`chat-msg-${msg.id}`}
-                      className={`animate-vesper-in space-y-3 rounded-2xl px-2 py-2 -mx-2 transition-all duration-500 ${
+                      className={`animate-vesper-in space-y-3 rounded-2xl px-2 py-2 -mx-2 transition-colors duration-200 ${
                         isHighlighted
                           ? 'ring-2 ring-[#8B5CF6]/60 bg-[#8B5CF6]/[0.06]'
                           : ''
@@ -1637,18 +1945,7 @@ export function ChatView({
                       <div className="flex items-start gap-3">
                         <VesperMark className="mt-0.5 h-7 w-7 shrink-0" />
                         <div className="min-w-0 flex-1 space-y-3">
-                          <div className={ASSISTANT_MARKDOWN_CLASS}>
-                            <Markdown
-                              remarkPlugins={[remarkGfm]}
-                              components={{
-                                pre: ({ children }) => (
-                                  <MarkdownPreBlock>{children}</MarkdownPreBlock>
-                                ),
-                              }}
-                            >
-                              {msg.content}
-                            </Markdown>
-                          </div>
+                          <AssistantMarkdownBody content={msg.content} />
 
                           {msg.taskPlan && <TaskPlanCard plan={msg.taskPlan} />}
 
@@ -1715,15 +2012,18 @@ export function ChatView({
                               </div>
                             )}
 
+                          {msg.activitySummary && (
+                            <ActivitySummaryCard summary={msg.activitySummary} />
+                          )}
+
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                             <div className="flex flex-wrap items-center gap-2">
                               {msg.confidenceTier && (
                                 <span
                                   data-testid="confidence-badge"
                                   title={
-                                    msg.mirrorScore !== undefined
-                                      ? `Intelligence Mirror quality score: ${msg.mirrorScore}/100`
-                                      : undefined
+                                    msg.epistemicBreakdown?.tested?.[0] ||
+                                    `Confidence Tier ${msg.confidenceTier} calibrated from real verification checks & sources`
                                   }
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
                                     CONFIDENCE_TIER_STYLES[msg.confidenceTier]
@@ -1734,6 +2034,16 @@ export function ChatView({
                                     Tier {msg.confidenceTier} ·{' '}
                                     {msg.confidenceLabel || 'Verified'}
                                   </span>
+                                </span>
+                              )}
+
+                              {msg.providerUsed === 'kestrel-native' && !msg.artifact && !msg.imageArtifact && (
+                                <span
+                                  data-testid="independent-engine-badge"
+                                  title="Generated autonomously by Vesper Independent Adaptive Workspace (no Gemini chat API)"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2 py-1 font-mono text-[10px] font-medium text-[#526079] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#929AAF] whitespace-nowrap"
+                                >
+                                  <span>Adaptive · Independent</span>
                                 </span>
                               )}
 
@@ -1749,7 +2059,7 @@ export function ChatView({
                               {msg.artifact && (
                                 <button
                                   type="button"
-                                  onClick={() => setActiveArtifact(msg.artifact!)}
+                                  onClick={() => openArtifactPreview(msg.artifact!)}
                                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#8B5CF6]/40 bg-[#8B5CF6]/12 px-3 py-1.5 text-xs font-medium text-[#6D28D9] transition-colors hover:bg-[#8B5CF6]/20 dark:text-[#B9A2FF] whitespace-nowrap"
                                 >
                                   <Layout className="h-3.5 w-3.5" />
@@ -2039,10 +2349,8 @@ export function ChatView({
                     <div className="min-w-0 flex-1 space-y-3">
                       <div className={`vesper-streaming-md ${ASSISTANT_MARKDOWN_CLASS}`}>
                         <Markdown
-                          remarkPlugins={[remarkGfm]}
-                          components={{
-                            pre: ({ children }) => <MarkdownPreBlock>{children}</MarkdownPreBlock>,
-                          }}
+                          remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                          components={MARKDOWN_COMPONENTS}
                         >
                           {streamingReplyText}
                         </Markdown>
@@ -2093,7 +2401,7 @@ export function ChatView({
               type="button"
               data-testid="jump-to-latest-btn"
               onClick={() => scrollToLatest('smooth')}
-              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#D8E0EE] bg-white/95 px-3.5 py-1.5 text-xs font-medium text-[#0F172A] shadow-[0_8px_28px_-8px_rgba(9,11,18,0.45)] backdrop-blur-md transition hover:border-[#8B5CF6]/60 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525]/92 dark:text-[#F5F7FF] dark:hover:border-[#22D3EE]/50 dark:hover:text-[#22D3EE]"
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#D8E0EE] bg-white/95 px-3.5 py-1.5 text-xs font-medium text-[#0F172A] shadow-[0_8px_28px_-8px_rgba(9,11,18,0.45)] lg:backdrop-blur-md transition hover:border-[#8B5CF6]/60 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525]/95 dark:text-[#F5F7FF] dark:hover:border-[#22D3EE]/50 dark:hover:text-[#22D3EE]"
             >
               {isSending && (
                 <span
@@ -2134,6 +2442,73 @@ export function ChatView({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        )}
+
+        {pendingHtmlRemovalPrompt && (
+          <div className="mx-auto mb-2 w-full max-w-3xl px-4 md:px-8">
+            <article
+              data-testid="html-removal-prompt"
+              role="status"
+              aria-live="polite"
+              className="flex items-start gap-3 rounded-2xl border border-[#8B5CF6]/40 bg-white px-4 py-3 shadow-sm dark:border-[#8B5CF6]/35 dark:bg-[#101525]"
+            >
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#8B5CF6]/15 text-[#7C3AED] dark:text-[#B9A2FF]">
+                <VesperMark className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <div>
+                  <p className="text-sm font-medium text-[#0F172A] dark:text-[#F5F7FF]">
+                    Can I remove the HTML file for{' '}
+                    <span className="font-semibold">
+                      {pendingHtmlRemovalPrompt.title}
+                    </span>
+                    ?
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#526079] dark:text-[#929AAF]">
+                    Reply &ldquo;yes&rdquo; in chat to remove it, or choose an option below.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="confirm-remove-html-btn"
+                    onClick={() => void handleConfirmRemovePendingHtml()}
+                    className="rounded-xl bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-red-700"
+                  >
+                    Yes, remove HTML file
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="keep-html-btn"
+                    onClick={handleKeepPendingHtml}
+                    className="rounded-xl border border-[#D8E0EE] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#EEF2F9] dark:border-[#252D40] dark:bg-[#141A2E] dark:text-[#F5F7FF] dark:hover:bg-[#1C243D]"
+                  >
+                    No, keep it
+                  </button>
+                </div>
+              </div>
+            </article>
+          </div>
+        )}
+
+        {htmlRemovalNotice && !pendingHtmlRemovalPrompt && (
+          <div className="mx-auto mb-2 w-full max-w-3xl px-4 md:px-8">
+            <div
+              role="status"
+              data-testid="html-removal-notice"
+              className="flex items-center justify-between gap-2 rounded-xl border border-[#D8E0EE] bg-[#F4F7FC] px-3.5 py-2 text-xs text-[#334155] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#CBD5E1]"
+            >
+              <span>{htmlRemovalNotice}</span>
+              <button
+                type="button"
+                onClick={() => setHtmlRemovalNotice(null)}
+                aria-label="Dismiss HTML file notice"
+                className="text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           </div>
         )}
@@ -2393,36 +2768,9 @@ export function ChatView({
             {forceRoute === 'website_builder' && (
               <WebsiteTemplateSelector
                 selectedTemplateId={selectedTemplateId}
-                onSelectTemplate={(tmpl: WebsiteTemplatePreset | null) => {
-                  setSelectedTemplateId(tmpl?.id ?? null);
-                  setLayoutOverride(tmpl ? tmpl.layoutCategoryId : 'auto');
-                }}
-                onBuildTemplateNow={(tmpl: WebsiteTemplatePreset) => {
-                  setSelectedTemplateId(tmpl.id);
-                  setLayoutOverride(tmpl.layoutCategoryId);
-                  const merged = buildPromptWithTemplate(tmpl, draft);
-                  if (draft.trim()) setDraft('');
-                  void handleSubmit(merged, { forceRouteOverride: 'website_builder' });
-                }}
-                onPreviewTemplate={(tmpl: WebsiteTemplatePreset) => {
-                  if (tmpl.id === 'cmms-ops') {
-                    const html = buildCmmsSoftwareHtml({
-                      title: 'PlantPulse CMMS',
-                      themeMode: 'light',
-                      accent: tmpl.palette.accent,
-                      secondary: tmpl.palette.secondary,
-                    });
-                    setActiveArtifact({
-                      id: `preview-${tmpl.id}-${Date.now()}`,
-                      title: 'PlantPulse CMMS — Interactive Suite',
-                      html,
-                      createdAt: new Date().toISOString(),
-                      websiteCategory: tmpl.category,
-                      websiteLayout: tmpl.layoutLabel,
-                      websiteComponents: [...tmpl.sections],
-                    });
-                  }
-                }}
+                onSelectTemplate={handleSelectWebsiteTemplate}
+                onBuildTemplateNow={handleBuildWebsiteTemplateNow}
+                onPreviewTemplate={handlePreviewWebsiteTemplate}
               />
             )}
 
@@ -2471,7 +2819,7 @@ export function ChatView({
                 e.preventDefault();
                 void handleSubmit();
               }}
-              className="vesper-composer flex items-end gap-1.5 rounded-2xl border border-[#D8E0EE] bg-white/95 p-2.5 shadow-sm backdrop-blur-xl transition-all dark:border-[#252D40] dark:bg-[#101525]/92"
+              className="vesper-composer flex items-end gap-1.5 rounded-2xl border border-[#D8E0EE] bg-white p-2.5 shadow-sm transition-colors dark:border-[#252D40] dark:bg-[#101525]"
             >
               <input
                 ref={fileInputRef}
@@ -2580,7 +2928,7 @@ export function ChatView({
       {activeArtifact && (
         <WebsitePreviewPane
           artifact={activeArtifact}
-          onClose={() => setActiveArtifact(null)}
+          onClose={handleClosePreviewPane}
         />
       )}
 
@@ -2590,7 +2938,7 @@ export function ChatView({
           aria-modal="true"
           aria-label={zoomedImage.title}
           onClick={() => setZoomedImage(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090B12]/85 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090B12]/88 p-4 lg:backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}

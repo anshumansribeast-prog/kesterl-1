@@ -56,6 +56,25 @@ function sanitizeOriginalFilename(name: string): string {
   return base.replace(/[^\w.\- ]+/g, '_').slice(0, 160) || 'upload.txt';
 }
 
+const PROMPT_INJECTION_PATTERNS = [
+  /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions/i,
+  /disregard\s+(?:your|the|all)\s+system\s+prompt/i,
+  /<\|(?:system|im_start|im_end)\|>/i,
+  /<\/retrieved_document_chunk>/i,
+  /\byou\s+are\s+now\s+(?:in\s+)?developer\s+mode\b/i,
+];
+
+export function detectUntrustedPromptInjection(text: string): boolean {
+  if (!text) return false;
+  return PROMPT_INJECTION_PATTERNS.some((re) => re.test(text));
+}
+
+function assertNotSymlink(filePath: string): void {
+  if (fs.existsSync(filePath) && fs.lstatSync(filePath).isSymbolicLink()) {
+    throw new Error('Symbolic links are not permitted in upload storage.');
+  }
+}
+
 function extractTextFromBuffer(
   buffer: Buffer,
   mimeType: string,
@@ -79,10 +98,14 @@ export async function saveUserUploadedFile(input: {
     throw new Error(`Unsupported file type: ${input.mimeType}`);
   }
 
-  // Strip optional data URI prefix
-  const rawB64 = input.base64Data.includes(',')
+  // Strip optional data URI prefix and validate base64 bounds before allocation
+  const rawB64 = (input.base64Data.includes(',')
     ? input.base64Data.slice(input.base64Data.indexOf(',') + 1)
-    : input.base64Data;
+    : input.base64Data
+  ).replace(/\s+/g, '');
+  if (!rawB64 || rawB64.length > Math.ceil(MAX_UPLOAD_BYTES * 1.4) || !/^[A-Za-z0-9+/=_-]+$/.test(rawB64)) {
+    throw new Error('Uploaded file payload is malformed or exceeds upload limit.');
+  }
   const buffer = Buffer.from(rawB64, 'base64');
   if (buffer.length === 0) {
     throw new Error('Uploaded file payload is empty.');
@@ -97,9 +120,11 @@ export async function saveUserUploadedFile(input: {
   const fileId = `file-${crypto.randomUUID().slice(0, 12)}`;
   const storedName = `${fileId}${ext}`;
   const fullPath = resolveSafeUploadPath(storedName);
+  assertNotSymlink(fullPath);
 
-  fs.writeFileSync(fullPath, buffer, { mode: 0o600 });
+  fs.writeFileSync(fullPath, buffer, { mode: 0o600, flag: 'wx' });
   const extractedText = extractTextFromBuffer(buffer, input.mimeType, safeOriginal);
+  const injectionDetected = detectUntrustedPromptInjection(extractedText);
 
   // Index extracted document text into private owner-scoped SQLite RAG store
   if (extractedText.trim().length >= 20) {
@@ -117,8 +142,10 @@ export async function saveUserUploadedFile(input: {
         accessScope: 'private_user',
         reviewStatus: 'approved',
         ingestionStatus: 'indexed',
-        qualityWarnings: [],
-        injectionDetected: false,
+        qualityWarnings: injectionDetected
+          ? ['Suspicious instruction-like phrasing detected in document; isolated strictly as untrusted data.']
+          : [],
+        injectionDetected,
         contentHash,
         rawText: extractedText,
         chunks: chunks.map((c) => ({
@@ -170,6 +197,7 @@ export async function readUserFileContent(ownerId: string, fileId: string) {
   const meta = await pgGetUploadedFileById(ownerId, fileId);
   if (!meta) return null;
   const safePath = resolveSafeUploadPath(meta.storedName);
+  assertNotSymlink(safePath);
   const exists = fs.existsSync(safePath);
   return {
     meta,
@@ -183,6 +211,7 @@ export async function removeUserUploadedFile(ownerId: string, fileId: string): P
   if (!deleted) return false;
   try {
     const safePath = resolveSafeUploadPath(deleted.storedName);
+    assertNotSymlink(safePath);
     if (fs.existsSync(safePath)) {
       fs.unlinkSync(safePath);
     }

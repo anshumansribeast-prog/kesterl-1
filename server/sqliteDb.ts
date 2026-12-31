@@ -471,6 +471,91 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_learning_progress_owner ON learning_progress(owner_id, last_studied_at DESC);
     `,
   },
+  {
+    version: 11,
+    name: 'continuous_llm_training_and_knowledge_engine',
+    sql: `
+      CREATE TABLE IF NOT EXISTS training_datasets (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        source TEXT NOT NULL,
+        source_url TEXT,
+        license TEXT NOT NULL,
+        license_status TEXT NOT NULL,
+        downloaded_at TEXT NOT NULL,
+        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        record_count INTEGER NOT NULL DEFAULT 0,
+        train_count INTEGER NOT NULL DEFAULT 0,
+        validation_count INTEGER NOT NULL DEFAULT 0,
+        test_count INTEGER NOT NULL DEFAULT 0,
+        processing_status TEXT NOT NULL,
+        quality_score REAL NOT NULL DEFAULT 0,
+        categories_json TEXT NOT NULL DEFAULT '[]',
+        sha256 TEXT NOT NULL,
+        storage_path TEXT NOT NULL,
+        rejection_reason TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_training_datasets_status ON training_datasets(processing_status, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS training_runs (
+        id TEXT PRIMARY KEY,
+        state TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        base_model TEXT NOT NULL,
+        target_model TEXT NOT NULL,
+        started_at TEXT,
+        updated_at TEXT NOT NULL,
+        paused_at TEXT,
+        stopped_at TEXT,
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        max_retries INTEGER NOT NULL DEFAULT 3,
+        cycles_completed INTEGER NOT NULL DEFAULT 0,
+        samples_processed INTEGER NOT NULL DEFAULT 0,
+        train_loss REAL,
+        val_loss REAL,
+        checkpoint_path TEXT,
+        error_text TEXT,
+        hardware_summary_json TEXT NOT NULL DEFAULT '{}'
+      );
+
+      CREATE TABLE IF NOT EXISTS model_versions (
+        id TEXT PRIMARY KEY,
+        version TEXT NOT NULL UNIQUE,
+        base_model TEXT NOT NULL,
+        training_method TEXT NOT NULL,
+        dataset_ids_json TEXT NOT NULL DEFAULT '[]',
+        train_samples INTEGER NOT NULL DEFAULT 0,
+        val_samples INTEGER NOT NULL DEFAULT 0,
+        test_samples INTEGER NOT NULL DEFAULT 0,
+        train_loss REAL,
+        val_loss REAL,
+        eval_score REAL NOT NULL DEFAULT 0,
+        baseline_score REAL NOT NULL DEFAULT 0,
+        eval_breakdown_json TEXT NOT NULL DEFAULT '{}',
+        checkpoint_path TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'promoted',
+        is_active INTEGER NOT NULL DEFAULT 0,
+        rollback_ready INTEGER NOT NULL DEFAULT 1,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_model_versions_active ON model_versions(is_active, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS training_jobs (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        job_type TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        status TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_training_jobs_created ON training_jobs(created_at DESC);
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -1187,6 +1272,21 @@ export function consumeDailyQuota(
   }
 }
 
+export function refundDailyQuota(
+  userId: string,
+  kind: 'message' | 'image',
+): void {
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+  const col = kind === 'image' ? 'images_used' : 'messages_used';
+  db.prepare(
+    `UPDATE usage_window_counters
+     SET ${col} = CASE WHEN ${col} > 0 THEN ${col} - 1 ELSE 0 END,
+         updated_at = ?
+     WHERE user_id = ?`,
+  ).run(nowIso, userId);
+}
+
 // --- Saved Payment Methods (tokenized only, zero raw card/CVV storage) ---
 
 function mapPaymentMethodRow(r: Record<string, unknown>): PaymentMethodRecord {
@@ -1500,6 +1600,13 @@ export function listSqlProjects(ownerId: string): ProjectRecord[] {
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   }));
+}
+
+export function deleteSqlProject(ownerId: string, projectId: string): boolean {
+  const result = getDb()
+    .prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?')
+    .run(projectId, ownerId);
+  return Number(result.changes || 0) > 0;
 }
 
 // --- Agent Instances & Lifecycle ---
@@ -2652,3 +2759,400 @@ export function listEvaluationBenchmarkRuns(
     };
   });
 }
+
+// ---------------------------------------------------------------------------
+// Continuous LLM Training & Knowledge Engine Persistence
+// ---------------------------------------------------------------------------
+
+export interface SqlTrainingDatasetRow {
+  id: string;
+  name: string;
+  source: string;
+  sourceUrl?: string;
+  license: string;
+  licenseStatus: 'permitted' | 'rejected_license' | 'rejected_security' | 'unverified';
+  downloadedAt: string;
+  fileSizeBytes: number;
+  recordCount: number;
+  trainCount: number;
+  validationCount: number;
+  testCount: number;
+  processingStatus: 'ready' | 'processing' | 'rejected' | 'failed';
+  qualityScore: number;
+  categories: string[];
+  sha256: string;
+  storagePath: string;
+  rejectionReason?: string;
+  updatedAt: string;
+}
+
+export function upsertTrainingDatasetRecord(row: SqlTrainingDatasetRow): SqlTrainingDatasetRow {
+  getDb()
+    .prepare(
+      `INSERT INTO training_datasets (
+        id, name, source, source_url, license, license_status, downloaded_at,
+        file_size_bytes, record_count, train_count, validation_count, test_count,
+        processing_status, quality_score, categories_json, sha256, storage_path,
+        rejection_reason, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        source = excluded.source,
+        source_url = excluded.source_url,
+        license = excluded.license,
+        license_status = excluded.license_status,
+        file_size_bytes = excluded.file_size_bytes,
+        record_count = excluded.record_count,
+        train_count = excluded.train_count,
+        validation_count = excluded.validation_count,
+        test_count = excluded.test_count,
+        processing_status = excluded.processing_status,
+        quality_score = excluded.quality_score,
+        categories_json = excluded.categories_json,
+        sha256 = excluded.sha256,
+        storage_path = excluded.storage_path,
+        rejection_reason = excluded.rejection_reason,
+        updated_at = excluded.updated_at`,
+    )
+    .run(
+      row.id,
+      row.name,
+      row.source,
+      row.sourceUrl ?? null,
+      row.license,
+      row.licenseStatus,
+      row.downloadedAt,
+      row.fileSizeBytes,
+      row.recordCount,
+      row.trainCount,
+      row.validationCount,
+      row.testCount,
+      row.processingStatus,
+      row.qualityScore,
+      JSON.stringify(row.categories),
+      row.sha256,
+      row.storagePath,
+      row.rejectionReason ?? null,
+      row.updatedAt,
+    );
+  return row;
+}
+
+export function listTrainingDatasetRecords(limit = 100): SqlTrainingDatasetRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM training_datasets ORDER BY updated_at DESC LIMIT ?')
+    .all(limit) as Record<string, unknown>[];
+  return rows.map((r) => {
+    let categories: string[] = [];
+    try {
+      const parsed = JSON.parse(String(r.categories_json || '[]'));
+      if (Array.isArray(parsed)) categories = parsed.map(String);
+    } catch {
+      categories = [];
+    }
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      source: String(r.source),
+      sourceUrl: r.source_url ? String(r.source_url) : undefined,
+      license: String(r.license),
+      licenseStatus: String(r.license_status) as SqlTrainingDatasetRow['licenseStatus'],
+      downloadedAt: String(r.downloaded_at),
+      fileSizeBytes: Number(r.file_size_bytes ?? 0),
+      recordCount: Number(r.record_count ?? 0),
+      trainCount: Number(r.train_count ?? 0),
+      validationCount: Number(r.validation_count ?? 0),
+      testCount: Number(r.test_count ?? 0),
+      processingStatus: String(r.processing_status) as SqlTrainingDatasetRow['processingStatus'],
+      qualityScore: Number(r.quality_score ?? 0),
+      categories,
+      sha256: String(r.sha256),
+      storagePath: String(r.storage_path),
+      rejectionReason: r.rejection_reason ? String(r.rejection_reason) : undefined,
+      updatedAt: String(r.updated_at),
+    };
+  });
+}
+
+export interface SqlTrainingRunRow {
+  id: string;
+  state: string;
+  phase: string;
+  baseModel: string;
+  targetModel: string;
+  startedAt?: string;
+  updatedAt: string;
+  pausedAt?: string;
+  stoppedAt?: string;
+  retryCount: number;
+  maxRetries: number;
+  cyclesCompleted: number;
+  samplesProcessed: number;
+  trainLoss?: number;
+  valLoss?: number;
+  checkpointPath?: string;
+  errorText?: string;
+  hardwareSummaryJson: string;
+}
+
+export function getPrimaryTrainingRun(): SqlTrainingRunRow | null {
+  const row = getDb()
+    .prepare('SELECT * FROM training_runs WHERE id = ? LIMIT 1')
+    .get('vesper-continuous-primary') as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    state: String(row.state),
+    phase: String(row.phase),
+    baseModel: String(row.base_model),
+    targetModel: String(row.target_model),
+    startedAt: row.started_at ? String(row.started_at) : undefined,
+    updatedAt: String(row.updated_at),
+    pausedAt: row.paused_at ? String(row.paused_at) : undefined,
+    stoppedAt: row.stopped_at ? String(row.stopped_at) : undefined,
+    retryCount: Number(row.retry_count ?? 0),
+    maxRetries: Number(row.max_retries ?? 3),
+    cyclesCompleted: Number(row.cycles_completed ?? 0),
+    samplesProcessed: Number(row.samples_processed ?? 0),
+    trainLoss: typeof row.train_loss === 'number' ? row.train_loss : undefined,
+    valLoss: typeof row.val_loss === 'number' ? row.val_loss : undefined,
+    checkpointPath: row.checkpoint_path ? String(row.checkpoint_path) : undefined,
+    errorText: row.error_text ? String(row.error_text) : undefined,
+    hardwareSummaryJson: String(row.hardware_summary_json || '{}'),
+  };
+}
+
+export function upsertPrimaryTrainingRun(row: SqlTrainingRunRow): SqlTrainingRunRow {
+  getDb()
+    .prepare(
+      `INSERT INTO training_runs (
+        id, state, phase, base_model, target_model, started_at, updated_at,
+        paused_at, stopped_at, retry_count, max_retries, cycles_completed,
+        samples_processed, train_loss, val_loss, checkpoint_path, error_text,
+        hardware_summary_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        state = excluded.state,
+        phase = excluded.phase,
+        base_model = excluded.base_model,
+        target_model = excluded.target_model,
+        started_at = excluded.started_at,
+        updated_at = excluded.updated_at,
+        paused_at = excluded.paused_at,
+        stopped_at = excluded.stopped_at,
+        retry_count = excluded.retry_count,
+        max_retries = excluded.max_retries,
+        cycles_completed = excluded.cycles_completed,
+        samples_processed = excluded.samples_processed,
+        train_loss = excluded.train_loss,
+        val_loss = excluded.val_loss,
+        checkpoint_path = excluded.checkpoint_path,
+        error_text = excluded.error_text,
+        hardware_summary_json = excluded.hardware_summary_json`,
+    )
+    .run(
+      row.id,
+      row.state,
+      row.phase,
+      row.baseModel,
+      row.targetModel,
+      row.startedAt ?? null,
+      row.updatedAt,
+      row.pausedAt ?? null,
+      row.stoppedAt ?? null,
+      row.retryCount,
+      row.maxRetries,
+      row.cyclesCompleted,
+      row.samplesProcessed,
+      row.trainLoss ?? null,
+      row.valLoss ?? null,
+      row.checkpointPath ?? null,
+      row.errorText ?? null,
+      row.hardwareSummaryJson,
+    );
+  return row;
+}
+
+export interface SqlModelVersionRow {
+  id: string;
+  version: string;
+  baseModel: string;
+  trainingMethod: string;
+  datasetIds: string[];
+  trainSamples: number;
+  valSamples: number;
+  testSamples: number;
+  trainLoss?: number;
+  valLoss?: number;
+  evalScore: number;
+  baselineScore: number;
+  evalBreakdownJson: string;
+  checkpointPath: string;
+  status: string;
+  isActive: boolean;
+  rollbackReady: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+function mapModelVersionRow(r: Record<string, unknown>): SqlModelVersionRow {
+  let datasetIds: string[] = [];
+  try {
+    const parsed = JSON.parse(String(r.dataset_ids_json || '[]'));
+    if (Array.isArray(parsed)) datasetIds = parsed.map(String);
+  } catch {
+    datasetIds = [];
+  }
+  return {
+    id: String(r.id),
+    version: String(r.version),
+    baseModel: String(r.base_model),
+    trainingMethod: String(r.training_method),
+    datasetIds,
+    trainSamples: Number(r.train_samples ?? 0),
+    valSamples: Number(r.val_samples ?? 0),
+    testSamples: Number(r.test_samples ?? 0),
+    trainLoss: typeof r.train_loss === 'number' ? r.train_loss : undefined,
+    valLoss: typeof r.val_loss === 'number' ? r.val_loss : undefined,
+    evalScore: Number(r.eval_score ?? 0),
+    baselineScore: Number(r.baseline_score ?? 0),
+    evalBreakdownJson: String(r.eval_breakdown_json || '{}'),
+    checkpointPath: String(r.checkpoint_path),
+    status: String(r.status || 'promoted'),
+    isActive: Number(r.is_active ?? 0) === 1,
+    rollbackReady: Number(r.rollback_ready ?? 1) === 1,
+    notes: String(r.notes || ''),
+    createdAt: String(r.created_at),
+  };
+}
+
+export function insertModelVersionRecord(row: SqlModelVersionRow): SqlModelVersionRow {
+  const db = getDb();
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    if (row.isActive) {
+      db.prepare('UPDATE model_versions SET is_active = 0 WHERE is_active = 1').run();
+    }
+    db.prepare(
+      `INSERT INTO model_versions (
+        id, version, base_model, training_method, dataset_ids_json,
+        train_samples, val_samples, test_samples, train_loss, val_loss,
+        eval_score, baseline_score, eval_breakdown_json, checkpoint_path,
+        status, is_active, rollback_ready, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      row.id,
+      row.version,
+      row.baseModel,
+      row.trainingMethod,
+      JSON.stringify(row.datasetIds),
+      row.trainSamples,
+      row.valSamples,
+      row.testSamples,
+      row.trainLoss ?? null,
+      row.valLoss ?? null,
+      row.evalScore,
+      row.baselineScore,
+      row.evalBreakdownJson,
+      row.checkpointPath,
+      row.status,
+      row.isActive ? 1 : 0,
+      row.rollbackReady ? 1 : 0,
+      row.notes,
+      row.createdAt,
+    );
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  return row;
+}
+
+export function listModelVersionRecords(limit = 40): SqlModelVersionRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM model_versions ORDER BY created_at DESC LIMIT ?')
+    .all(limit) as Record<string, unknown>[];
+  return rows.map(mapModelVersionRow);
+}
+
+export function getActiveModelVersionRecord(): SqlModelVersionRow | null {
+  const row = getDb()
+    .prepare('SELECT * FROM model_versions WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1')
+    .get() as Record<string, unknown> | undefined;
+  return row ? mapModelVersionRow(row) : null;
+}
+
+export function setActiveModelVersionById(versionOrId: string): SqlModelVersionRow | null {
+  const db = getDb();
+  const target = db
+    .prepare('SELECT * FROM model_versions WHERE id = ? OR version = ? LIMIT 1')
+    .get(versionOrId, versionOrId) as Record<string, unknown> | undefined;
+  if (!target) return null;
+
+  const targetId = String(target.id);
+  db.exec('BEGIN TRANSACTION;');
+  try {
+    db.prepare('UPDATE model_versions SET is_active = 0 WHERE is_active = 1').run();
+    db.prepare('UPDATE model_versions SET is_active = 1 WHERE id = ?').run(targetId);
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
+  const updated = db
+    .prepare('SELECT * FROM model_versions WHERE id = ? LIMIT 1')
+    .get(targetId) as Record<string, unknown>;
+  return mapModelVersionRow(updated);
+}
+
+export interface SqlTrainingJobRow {
+  id: string;
+  runId: string;
+  jobType: string;
+  phase: string;
+  status: string;
+  detail: string;
+  durationMs: number;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export function insertTrainingJobLog(row: SqlTrainingJobRow): SqlTrainingJobRow {
+  getDb()
+    .prepare(
+      `INSERT INTO training_jobs (
+        id, run_id, job_type, phase, status, detail, duration_ms, created_at, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.runId,
+      row.jobType,
+      row.phase,
+      row.status,
+      row.detail,
+      row.durationMs,
+      row.createdAt,
+      row.completedAt ?? null,
+    );
+  return row;
+}
+
+export function listTrainingJobLogs(limit = 50): SqlTrainingJobRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM training_jobs ORDER BY created_at DESC LIMIT ?')
+    .all(limit) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    runId: String(r.run_id),
+    jobType: String(r.job_type),
+    phase: String(r.phase),
+    status: String(r.status),
+    detail: String(r.detail),
+    durationMs: Number(r.duration_ms ?? 0),
+    createdAt: String(r.created_at),
+    completedAt: r.completed_at ? String(r.completed_at) : undefined,
+  }));
+}
+

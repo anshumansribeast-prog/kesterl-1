@@ -29,6 +29,24 @@ export type VesperIntentKind =
   | 'document_qa'
   | 'general_chat';
 
+export type AdaptiveResponseStyle =
+  | 'academic'
+  | 'programming'
+  | 'business'
+  | 'research'
+  | 'creative'
+  | 'technical'
+  | 'conversational';
+
+export interface IntentOutcomeSpec {
+  objective: string;
+  expectedOutput: string;
+  components: string[];
+  functionalRequirements: string[];
+  verificationStrategy: string;
+  adaptiveStyle: AdaptiveResponseStyle;
+}
+
 export interface VesperIntentResult {
   intent: VesperIntentKind;
   confidence: number;
@@ -38,6 +56,7 @@ export interface VesperIntentResult {
   needsLiveWeb: boolean;
   isWebsiteRequest: boolean;
   summary: string;
+  outcomeSpec: IntentOutcomeSpec;
 }
 
 export type WebsiteArchetypeId =
@@ -162,7 +181,7 @@ export function classifyVesperIntent(
     !isAudit &&
     !isWebsiteRefine &&
     (hasBuildOrCopy ||
-      /\b(cmms|computerized maintenance|preventive maintenance|maintenance management|maintenance software|work orders?|spare parts|erp|enterprise resource|crm|customer relationship|hrms|human resource|payroll system|employee management|school management|hospital management|inventory management|helpdesk|kanban|pos system|billing system)\b/i.test(lower) ||
+      /\b(cmms|computerized maintenance|preventive maintenance|maintenance management|maintenance software|work orders?|spare parts|erp|enterprise resource|crm|customer relationship|hrms|human resource|payroll system|employee management|school management|hospital management|inventory management|inventory tracking|business management\s+(?:app|application|system|software)|helpdesk|kanban|pos system|billing system)\b/i.test(lower) ||
       ((/\b(build|create|make|design|generate|develop|banao|banaye|banakar|tayar\s*karo)\b/i.test(lower) ||
         /(?:बनाओ|बनाइए|बनाना|तैयार\s*करो|डिज़ाइन\s*करो)/.test(q)) &&
         (/\b(website|web site|webpage|web page|landing page|portfolio site|portfolio|online store|e-?commerce site|e-?commerce|ecommerce|web app|homepage|cafe site|restaurant site|saas page|playable game|browser game|chat website|chat app|cmms|dashboard|portal|blog(?!\s+post\b))\b/i.test(
@@ -247,6 +266,13 @@ export function classifyVesperIntent(
   const dedupedSubs = subIntents.filter((s) => s !== intent);
   const isWebsiteRequest = intent === 'website_build' || intent === 'website_refine';
   const needsLiveWeb = intent === 'web_research' || isResearch;
+  const outcomeSpec = buildIntentOutcomeSpec({
+    prompt: q,
+    intent,
+    topic,
+    subIntents: dedupedSubs,
+    needsLiveWeb,
+  });
 
   return {
     intent,
@@ -256,7 +282,120 @@ export function classifyVesperIntent(
     tone,
     needsLiveWeb,
     isWebsiteRequest,
-    summary: `Intent: ${intent.replace(/_/g, ' ')} (${Math.round(confidence * 100)}%) on topic "${topic}"`,
+    summary: `Intent: ${intent.replace(/_/g, ' ')} on topic "${topic}" [${outcomeSpec.adaptiveStyle}]`,
+    outcomeSpec,
+  };
+}
+
+export function inferAdaptiveStyle(
+  prompt: string,
+  intent: VesperIntentKind,
+): AdaptiveResponseStyle {
+  const lower = prompt.toLowerCase();
+  if (intent === 'coding' || intent === 'website_build' || intent === 'website_refine') {
+    return 'programming';
+  }
+  if (intent === 'website_audit' || /\b(debug|troubleshoot|diagnose|error|broken|stack trace|fix)\b/i.test(lower)) {
+    return 'technical';
+  }
+  if (/\b(business|revenue|pricing|saas|startup|roi|strategy|market|kpi|customer|sales|cmms|erp|crm)\b/i.test(lower)) {
+    return 'business';
+  }
+  if (
+    intent === 'web_research' ||
+    intent === 'comparison' ||
+    intent === 'document_qa' ||
+    /\b(research|sources|evidence|benchmark|study|citations)\b/i.test(lower)
+  ) {
+    return 'research';
+  }
+  if (
+    intent === 'image_generation' ||
+    intent === 'animated_video' ||
+    /\b(story|poem|creative|brand|concept|tagline|design|write a script)\b/i.test(lower)
+  ) {
+    return 'creative';
+  }
+  if (
+    intent === 'math_logic' ||
+    /\b(explain|what is|how does|define|theory|biology|physics|chemistry|theorem|algorithm|concept)\b/i.test(lower)
+  ) {
+    return 'academic';
+  }
+  return 'conversational';
+}
+
+export function buildIntentOutcomeSpec(input: {
+  prompt: string;
+  intent: VesperIntentKind;
+  topic: string;
+  subIntents: VesperIntentKind[];
+  needsLiveWeb: boolean;
+}): IntentOutcomeSpec {
+  const adaptiveStyle = inferAdaptiveStyle(input.prompt, input.intent);
+
+  if (input.intent === 'website_build' || input.intent === 'website_refine') {
+    return {
+      objective: `Deliver an interactive web application for "${input.topic}".`,
+      expectedOutput: 'Working responsive HTML/CSS/JS application with live preview',
+      components: ['Responsive UI layout', 'Domain modules & controls', 'Interactive state & validation'],
+      functionalRequirements: ['Responsive mobile/desktop layout', 'Zero runtime script errors', 'Topic-accurate content'],
+      verificationStrategy: 'Validate structural DOM completeness, JS syntax, and interactive controls.',
+      adaptiveStyle,
+    };
+  }
+
+  if (input.intent === 'coding') {
+    return {
+      objective: `Solve engineering/programming request regarding "${input.topic}".`,
+      expectedOutput: 'Working, secure implementation or root-cause fix',
+      components: ['Architecture / module design', 'Implementation code', 'Edge-case & error handling'],
+      functionalRequirements: ['Syntactically valid code', 'Input & security safety', 'Clear distinction of verified vs untested steps'],
+      verificationStrategy: 'Parse syntax/JSON checks and flag any unexecuted runtime steps honestly.',
+      adaptiveStyle,
+    };
+  }
+
+  if (adaptiveStyle === 'business') {
+    return {
+      objective: `Provide actionable business/planning guidance for "${input.topic}".`,
+      expectedOutput: 'Structured recommendations, components, risks, and next actions',
+      components: ['Objective & scope', 'Core operational capabilities', 'Risks & execution steps'],
+      functionalRequirements: ['Practical prioritization', 'Explicit trade-offs'],
+      verificationStrategy: 'Check completeness across constraints and ground claims in provided context.',
+      adaptiveStyle,
+    };
+  }
+
+  if (adaptiveStyle === 'research' || input.needsLiveWeb) {
+    return {
+      objective: `Synthesize verified research findings for "${input.topic}".`,
+      expectedOutput: 'Evidence-backed comparison or summary with explicit sources and gaps',
+      components: ['Core answer', 'Multi-source comparison', 'Source reliability & recency'],
+      functionalRequirements: ['Traceable URLs/records', 'Contradiction & gap disclosure'],
+      verificationStrategy: 'Cross-check source URLs, publication recency, and numeric discrepancies.',
+      adaptiveStyle,
+    };
+  }
+
+  if (adaptiveStyle === 'academic') {
+    return {
+      objective: `Explain "${input.topic}" with clear first-principles depth.`,
+      expectedOutput: 'Clear definition, breakdown/taxonomy, and concrete examples',
+      components: ['Core definition', 'Key mechanisms / classes', 'Concrete example'],
+      functionalRequirements: ['Accessible clarity', 'Accurate domain terminology'],
+      verificationStrategy: 'Verify deterministic math expressions or definitions against retrieved knowledge.',
+      adaptiveStyle,
+    };
+  }
+
+  return {
+    objective: `Respond accurately and concisely regarding "${input.topic}".`,
+    expectedOutput: 'Clear, context-aware answer aligned with user intent',
+    components: ['Direct answer', 'Relevant supporting context'],
+    functionalRequirements: ['No filler', 'Honest uncertainty disclosure'],
+    verificationStrategy: 'Confirm alignment with active memory, conversation history, and evidence.',
+    adaptiveStyle,
   };
 }
 

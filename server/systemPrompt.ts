@@ -25,6 +25,13 @@ export function loadSystemPrompt(promptPath = DEFAULT_SYSTEM_PROMPT_PATH): strin
     if (fs.existsSync(promptPath)) {
       const content = fs.readFileSync(promptPath, 'utf8').trim();
       if (content.length > 0) {
+        const isLegacyUnmodifiedDefault =
+          content.startsWith('You are Vesper, an extraordinarily knowledgeable') &&
+          !content.includes('PROJECT VESPER INTELLIGENCE PHILOSOPHY');
+        if (isLegacyUnmodifiedDefault) {
+          fs.writeFileSync(promptPath, `${DEFAULT_KESTREL_SYSTEM_PROMPT}\n`, 'utf8');
+          return DEFAULT_KESTREL_SYSTEM_PROMPT;
+        }
         return content;
       }
     } else {

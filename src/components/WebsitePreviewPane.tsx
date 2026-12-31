@@ -61,9 +61,11 @@ export function WebsitePreviewPane({
     setCurrentHtml((prev) => applyGoogleFontPairing(prev, nextPairingId));
   };
 
+  const shouldPrepareCode = tab === 'code';
+
   const formattedHtml = useMemo(
-    () => formatHtmlDocument(currentHtml) || currentHtml,
-    [currentHtml],
+    () => (shouldPrepareCode ? formatHtmlDocument(currentHtml) || currentHtml : currentHtml),
+    [currentHtml, shouldPrepareCode],
   );
 
   const previewSrcDoc = useMemo(() => {
@@ -82,25 +84,43 @@ export function WebsitePreviewPane({
   }, [currentHtml]);
 
   const splitFiles = useMemo(
-    () => splitArtifactCodeFiles(formattedHtml),
-    [formattedHtml],
+    () => (shouldPrepareCode ? splitArtifactCodeFiles(formattedHtml) : null),
+    [formattedHtml, shouldPrepareCode],
   );
 
-  const activeCodeContent =
-    codeFile === 'html'
+  const activeCodeContent = useMemo(() => {
+    if (!splitFiles) return currentHtml;
+    return codeFile === 'html'
       ? splitFiles.html
       : codeFile === 'css'
         ? splitFiles.css
         : splitFiles.js;
+  }, [splitFiles, codeFile, currentHtml]);
 
   const highlightedHtml = useMemo(
-    () => highlightCode(activeCodeContent, codeFile === 'js' ? 'javascript' : codeFile),
-    [activeCodeContent, codeFile],
+    () =>
+      shouldPrepareCode
+        ? highlightCode(activeCodeContent, codeFile === 'js' ? 'javascript' : codeFile)
+        : '',
+    [activeCodeContent, codeFile, shouldPrepareCode],
   );
+
+  const resolveFormattedExports = () => {
+    const formatted = formatHtmlDocument(currentHtml) || currentHtml;
+    const files = splitFiles ?? splitArtifactCodeFiles(formatted);
+    return { formatted, files };
+  };
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(activeCodeContent);
+      const { files } = resolveFormattedExports();
+      const textToCopy =
+        codeFile === 'html'
+          ? files.html
+          : codeFile === 'css'
+            ? files.css
+            : files.js;
+      await navigator.clipboard.writeText(textToCopy);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -109,12 +129,13 @@ export function WebsitePreviewPane({
   };
 
   const handleDownload = () => {
+    const { formatted, files } = resolveFormattedExports();
     const content =
       codeFile === 'html'
-        ? formattedHtml
+        ? formatted
         : codeFile === 'css'
-          ? splitFiles.css
-          : splitFiles.js;
+          ? files.css
+          : files.js;
     const extension = codeFile === 'html' ? 'html' : codeFile === 'css' ? 'css' : 'js';
     const blob = new Blob([content], { type: `text/${extension};charset=utf-8` });
     const url = URL.createObjectURL(blob);
@@ -130,7 +151,8 @@ export function WebsitePreviewPane({
   };
 
   const handleExportZip = () => {
-    downloadWebsiteProjectZip(formattedHtml, artifact.title);
+    const { formatted } = resolveFormattedExports();
+    downloadWebsiteProjectZip(formatted, artifact.title);
     setExportedZip(true);
     setTimeout(() => setExportedZip(false), 2000);
   };
@@ -140,12 +162,12 @@ export function WebsitePreviewPane({
       aria-label={`Website preview for ${artifact.title}`}
       className={
         isExpanded
-          ? 'fixed inset-0 z-50 flex h-screen w-screen flex-col bg-white dark:bg-zinc-900'
-          : 'flex h-full w-full flex-col border-l border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[54%]'
+          ? 'fixed inset-0 z-50 flex h-dvh w-full flex-col bg-white dark:bg-zinc-900'
+          : 'flex h-full min-w-0 w-full flex-col border-l border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 lg:w-[54%]'
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-2.5 dark:border-zinc-800">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2.5 sm:px-4 dark:border-zinc-800">
+        <div className="min-w-0 flex-1">
           <h2 className="truncate font-display text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {artifact.title}
           </h2>
@@ -158,7 +180,7 @@ export function WebsitePreviewPane({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex max-w-full flex-wrap items-center gap-1.5">
           <div className="flex items-center rounded-lg bg-zinc-100 p-0.5 dark:bg-zinc-800">
             <button
               type="button"
@@ -315,6 +337,7 @@ export function WebsitePreviewPane({
             type="button"
             onClick={onClose}
             aria-label="Close website preview"
+            title="Close website preview"
             className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
@@ -323,8 +346,8 @@ export function WebsitePreviewPane({
       </div>
 
       {tab === 'preview' && !isVideoArtifact && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-4 py-1.5 dark:border-zinc-800 dark:bg-zinc-900/60">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 sm:px-4 dark:border-zinc-800 dark:bg-zinc-900/60">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
             <label
               htmlFor="vesper-font-pairing-select"
               className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-400"
@@ -337,7 +360,7 @@ export function WebsitePreviewPane({
               aria-label="Select Google Fonts heading and body pairing"
               value={fontPairingId}
               onChange={(e) => handleFontPairingChange(e.target.value)}
-              className="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              className="max-w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-800 focus:border-[#8B5CF6] focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
             >
               {GOOGLE_FONT_PAIRINGS.map((preset) => (
                 <option key={preset.id} value={preset.id}>

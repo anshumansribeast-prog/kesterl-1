@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FolderGit2, Pencil, Plus } from 'lucide-react';
+import { FolderGit2, Pencil, Plus, Trash2 } from 'lucide-react';
 import type {
   CategorizedMemoryRecord,
   ProjectContinuityState,
@@ -27,6 +27,8 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
   const [decisions, setDecisions] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
@@ -115,6 +117,33 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
       setError(err instanceof Error ? err.message : 'Failed to save project continuity.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    if (deletingId) return;
+    setDeletingId(projectId);
+    setError(null);
+    try {
+      const res = await authFetch(`/api/projects/sql/${encodeURIComponent(projectId)}`, {
+        method: 'DELETE',
+      });
+      const data = await safeParseJsonResponse<{ error?: string }>(
+        res,
+        'Failed to delete project.',
+      );
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to delete project.');
+      }
+      if (editingId === projectId) {
+        resetForm();
+      }
+      setConfirmDeleteId(null);
+      await loadOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete project.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -290,7 +319,7 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
                     <h2 className="font-display text-base font-semibold text-zinc-950 dark:text-zinc-50">
                       {proj.projectName}
                     </h2>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-[11px] text-zinc-500 tabular-nums">
                         {projMem.length} memories
                       </span>
@@ -303,6 +332,36 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
                         <Pencil className="h-3 w-3" />
                         <span>Edit</span>
                       </button>
+                      {confirmDeleteId === proj.projectId ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={deletingId === proj.projectId}
+                            onClick={() => void handleDeleteProject(proj.projectId)}
+                            aria-label={`Confirm delete project: ${proj.projectName}`}
+                            className="rounded-lg bg-red-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                          >
+                            {deletingId === proj.projectId ? 'Deleting...' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="rounded-lg border border-zinc-300 px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(proj.projectId)}
+                          aria-label={`Delete project: ${proj.projectName}`}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-zinc-500 hover:bg-red-50 hover:text-red-700 dark:text-zinc-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                   {proj.objective && (

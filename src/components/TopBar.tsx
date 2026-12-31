@@ -34,16 +34,21 @@ export function TopBar({
     memory: 'Memory Notes',
     audits: 'Website Audits',
     greetings: 'Training & Facts',
+    lab: 'Vesper Intelligence Lab',
     studio: 'Video Studio',
     settings: 'Settings',
     backend: 'Backend & Developer API Console',
   };
 
-  const adminOnly = activeView === 'audits' || activeView === 'greetings' || activeView === 'backend';
+  const adminOnly =
+    activeView === 'audits' ||
+    activeView === 'greetings' ||
+    activeView === 'lab' ||
+    activeView === 'backend';
   const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'chat' : activeView;
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#D8E0EE] bg-[#F6F8FC]/88 px-4 backdrop-blur-md dark:border-[#252D40] dark:bg-[#090B12]/82 md:px-6">
+    <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#D8E0EE] bg-[#F6F8FC]/96 px-4 lg:bg-[#F6F8FC]/88 lg:backdrop-blur-md dark:border-[#252D40] dark:bg-[#090B12]/96 dark:lg:bg-[#090B12]/82 md:px-6">
       <div className="flex min-w-0 items-center gap-2.5">
         <button
           type="button"

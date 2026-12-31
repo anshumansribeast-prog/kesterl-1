@@ -36,7 +36,7 @@ export function PWAInstallButton() {
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 lg:backdrop-blur-xs">
             <div className="w-full max-w-sm rounded-2xl border border-[#D8E0EE] bg-[#FFFFFF] p-6 shadow-xl dark:border-[#252D40] dark:bg-[#101525]">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="font-display text-base font-semibold text-[#0F172A] dark:text-[#F5F7FF]">

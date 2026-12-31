@@ -48,9 +48,9 @@ const SAMPLE_PROJECTS: ProjectWebsiteProfile[] = [
 test('loadSystemPrompt loads standalone file and places system prompt first', () => {
   const prompt = loadSystemPrompt();
   assert.match(prompt, /You are Vesper/i);
-  assert.match(prompt, /CORE DOCTRINE/);
-  assert.match(prompt, /DUAL-MODE ADAPTABILITY/);
-  assert.match(prompt, /MEMORY/);
+  assert.match(prompt, /CORE (?:DOCTRINE|PHILOSOPHY)/);
+  assert.match(prompt, /ADAPTIVE INTELLIGENCE BY TASK DOMAIN|DUAL-MODE ADAPTABILITY/);
+  assert.match(prompt, /memory/i);
   assert.doesNotMatch(prompt, /laptop activity bridge/i);
 
   const history: ChatMessage[] = Array.from({ length: 24 }, (_, idx) => ({

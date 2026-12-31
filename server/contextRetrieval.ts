@@ -676,6 +676,12 @@ function escapeXmlAttr(value: string): string {
   return value.replace(/"/g, '&quot;').replace(/[<>]/g, '');
 }
 
+export function sanitizeUntrustedContextText(value: string): string {
+  return value
+    .replace(/<\/?(?:retrieved_document_chunk|untrusted_data|system|assistant|developer)[^>]*>/gi, '[delimiter-stripped]')
+    .replace(/<\|(?:system|assistant|user|im_start|im_end)\|>/gi, '[role-token-stripped]');
+}
+
 export function formatContextBlock(chunks: KnowledgeChunk[]): string {
   if (chunks.length === 0) return '';
   const body = chunks
@@ -707,7 +713,7 @@ export function formatContextBlock(chunks: KnowledgeChunk[]): string {
         .filter(Boolean)
         .join(' ');
 
-      return `<retrieved_document_chunk ${attrs}>\n${chunk.text}\n</retrieved_document_chunk>`;
+      return `<retrieved_document_chunk ${attrs}>\n${sanitizeUntrustedContextText(chunk.text)}\n</retrieved_document_chunk>`;
     })
     .join('\n\n');
 

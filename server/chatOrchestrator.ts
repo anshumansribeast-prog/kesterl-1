@@ -55,6 +55,7 @@ import { logChatTurnToFile } from './chatLogger.ts';
 import {
   formatContextBlock,
   retrieveContextChunks,
+  sanitizeUntrustedContextText,
   type KnowledgeChunk,
 } from './contextRetrieval.ts';
 import {
@@ -65,8 +66,6 @@ import { hydrateFactsWithSqliteEmbeddings } from './knowledge/embeddingStore.ts'
 import { synthesizeAcrossDocuments } from './knowledge/documentSynthesis.ts';
 import { classifyKnowledgeTaxonomy } from './knowledge/universalTaxonomy.ts';
 import {
-  embedText,
-  generateChatGptStyleReply,
   generateWebsiteHtmlWithGemini,
   hasGeminiApiKey,
 } from './gemini.ts';
@@ -76,6 +75,7 @@ import {
   detectAnimatedVideoIntent,
 } from '../src/utils/animationStudio.ts';
 import { generateStoryboardProject } from './animationDirector.ts';
+import { runIndependentAdaptiveTurn } from './independentEngine.ts';
 import { runKestrelNativeEngine } from './kestrelNativeEngine.ts';
 import { fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 import {
@@ -117,6 +117,7 @@ import {
   applyWebsiteBuildExecutionOutcome,
   buildReasoningPlan,
   buildSafeEditWorkflow,
+  buildTransparentActivitySummary,
   classifyCodingTask,
   classifyVesperIntent,
   classifyWebsiteAndGenerateIdeas,
@@ -129,6 +130,7 @@ import {
   formatProjectContinuityContext,
   formatTaskPlanProgressReport,
   formatTaskPlanSystemDirective,
+  fuseKnowledgeSources,
   generateStructuredExport,
   mapMemoryNotesToLayers,
   observability,
@@ -146,11 +148,24 @@ import {
   stopTrainingLoop,
 } from './trainingLoop.ts';
 import {
+  evaluateLabModelNow,
+  getLabOverview,
+  pauseContinuousEngine,
+  resumeContinuousEngine,
+  rollbackLabModelVersion,
+  startContinuousEngine,
+  stopContinuousEngine,
+} from './training/continuousEngine.ts';
+import {
   detectFeedProjectDataIntent,
   detectWebsiteAuditIntent,
   inspectPublicWebsiteForBlueprint,
   runLiveWebsiteAudit,
 } from './websiteAuditor.ts';
+import {
+  isAuthorizedForTrainingChatCommand,
+  shouldTreatAsWebsiteFollowUpEdit,
+} from './chatRoutingGuards.ts';
 
 export interface ExecutedChatTurn {
   conversation: Conversation;
@@ -171,7 +186,7 @@ export interface ChatOrchestratorDeps {
   hasGeminiKey?: () => boolean;
   embed?: (text: string) => Promise<number[] | undefined>;
   generateWebsiteHtml?: typeof generateWebsiteHtmlWithGemini;
-  generateReply?: typeof generateChatGptStyleReply;
+  generateReply?: (input: Record<string, unknown>) => Promise<unknown>;
   fetchEvidence?: typeof fetchWikipediaAndGoogleEvidence;
   inspectPublicWebsite?: (rawUrl: string) => Promise<PublicSiteBlueprint | null>;
 }
@@ -348,17 +363,24 @@ export async function executeKestrelChatTurn(input: {
 
   const activeProjects = isAdmin ? listProjectProfiles() : [];
 
-  // 1. Handle Continuous Training Loop control commands in chat
-  if (!preFetchedAudits && fedProjectConfirmations.length === 0) {
+  // 1. Handle Continuous Training Loop control commands in chat (Admin only)
+  if (
+    isAuthorizedForTrainingChatCommand(isAdmin) &&
+    !preFetchedAudits &&
+    fedProjectConfirmations.length === 0
+  ) {
     const trainCmd = parseTrainingChatCommand(trimmed);
     if (trainCmd.action === 'stop') {
-      const stoppedState = stopTrainingLoop('Stopped via chat command');
+      const stoppedState = stopTrainingLoop('Stopped via owner VESPER, STOP TRAINING command');
+      const engineRun = stopContinuousEngine('VESPER, STOP TRAINING issued by owner');
       const totalFacts = listAllVerifiedFacts().length;
       const replyText =
-        `Continuous Google training loop is now **stopped**.\n\n` +
-        `- **Cycles completed:** ${stoppedState.cyclesCompleted}\n` +
-        `- **Saved verified dataset size:** ${totalFacts} records\n\n` +
-        `Your trained knowledge stays active for every chat turn. Tell me **"start training"** anytime or use the **Training & Facts** tab to resume.`;
+        `Continuous Vesper training and knowledge engine is now **STOPPED**.\n\n` +
+        `- **Engine state:** ${engineRun.state} (will remain stopped across restarts until you issue \`VESPER, START TRAINING\` or \`VESPER, RESUME TRAINING\`)\n` +
+        `- **Completed cycles:** ${engineRun.cyclesCompleted} training epochs / ${stoppedState.cyclesCompleted} research cycles\n` +
+        `- **Saved verified knowledge records:** ${totalFacts}\n` +
+        `- **Active adapter checkpoint:** \`${engineRun.targetModel}\`\n\n` +
+        `All processed datasets, model versions, and knowledge indexes remain preserved.`;
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
@@ -369,7 +391,7 @@ export async function executeKestrelChatTurn(input: {
         route: 'training_loop',
         verificationStatus: 'conversational',
         providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-training-controller',
+        modelUsed: 'vesper-training-controller',
         retrievedFromInternet: false,
         sources: [],
         memoryNotesUsedCount: 0,
@@ -377,11 +399,64 @@ export async function executeKestrelChatTurn(input: {
         extractedMemories: [],
         steps: [
           {
-            label: 'Training Loop Control',
-            detail: 'Stopped scheduled Google Search research loop on user command.',
+            label: 'Continuous Training Control',
+            detail: 'Stopped continuous LLM & knowledge training loop cleanly.',
             status: 'done',
           },
         ],
+      });
+    }
+
+    if (trainCmd.action === 'pause') {
+      const pausedRun = pauseContinuousEngine('VESPER, PAUSE TRAINING issued by owner');
+      const replyText =
+        `Vesper continuous training is now **PAUSED**.\n\n` +
+        `- **Current phase saved:** \`${pausedRun.phase}\`\n` +
+        `- **Samples processed:** ${pausedRun.samplesProcessed}\n` +
+        `- **Active model version:** \`${pausedRun.targetModel}\`\n\n` +
+        `Use \`VESPER, RESUME TRAINING\` anytime to pick up cleanly from the saved checkpoint.`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'conversational',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'vesper-training-controller',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [{ label: 'Training Paused', detail: `Paused at cycle ${pausedRun.cyclesCompleted}.`, status: 'done' }],
+      });
+    }
+
+    if (trainCmd.action === 'resume') {
+      const resumed = await resumeContinuousEngine('VESPER, RESUME TRAINING issued by owner');
+      const replyText = resumed.resumed
+        ? `Vesper continuous training engine has **RESUMED**.\n\n- **State:** ${resumed.run.state}\n- **Phase:** ${resumed.run.phase}\n- **Active checkpoint:** \`${resumed.run.targetModel}\``
+        : `Unable to resume training right now: ${resumed.message}`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'conversational',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'vesper-training-controller',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [{ label: 'Training Resumed', detail: resumed.message, status: 'done' }],
       });
     }
 
@@ -391,15 +466,17 @@ export async function executeKestrelChatTurn(input: {
         customTopics: trainCmd.customTopics,
         immediate: true,
       });
+      const engineStart = await startContinuousEngine({ runImmediate: false, delayMs: 2500 });
       const focusLine =
         startedState.customTopics.length > 0
           ? `\n- **Priority topics:** ${startedState.customTopics.join(', ')}`
           : '';
       const replyText =
-        `Continuous Google-grounded training loop is **running**.\n\n` +
-        `- **Cycle interval:** every ${startedState.intervalSeconds} seconds\n` +
-        `- **Accuracy gate:** strictly verified (confidence ≥ 85% + confirmed Google source URLs)${focusLine}\n\n` +
-        `I will keep learning from Google Search and updating the verified dataset in the background until you tell me **"stop"** or click **Stop Training**.`;
+        `Continuous Vesper LLM & knowledge training engine is **RUNNING**.\n\n` +
+        `- **Engine state:** ${engineStart.run.state} (remains active across restarts until \`VESPER, STOP TRAINING\`)\n` +
+        `- **Target adapter:** \`${engineStart.run.targetModel}\`\n` +
+        `- **Research cycle interval:** every ${startedState.intervalSeconds} seconds${focusLine}\n\n` +
+        `Normal chat runs independently on Vesper Adaptive Workspace (local RAG, 18-domain corpus, Memory Notes & authoritative live grounding without Gemini API), while Website Builder keeps optional Gemini generation with Domain-Native fallback.`;
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
@@ -410,7 +487,7 @@ export async function executeKestrelChatTurn(input: {
         route: 'training_loop',
         verificationStatus: 'conversational',
         providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-training-controller',
+        modelUsed: 'vesper-training-controller',
         retrievedFromInternet: false,
         sources: [],
         memoryNotesUsedCount: 0,
@@ -418,18 +495,133 @@ export async function executeKestrelChatTurn(input: {
         extractedMemories: [],
         steps: [
           {
-            label: 'Training Loop Control',
-            detail: `Started timed Google Search training every ${startedState.intervalSeconds}s.`,
+            label: 'Continuous Training Loop Started',
+            detail: engineStart.message,
             status: 'done',
           },
         ],
       });
     }
 
+    if (trainCmd.action === 'evaluate') {
+      const ev = await evaluateLabModelNow(trainCmd.targetVersion);
+      const breakdownLines = ev.report.domains
+        .map((d) => `  - **${d.label}:** ${d.passed}/${d.total} (${d.scorePct}%)`)
+        .join('\n');
+      const replyText =
+        `Model Evaluation Complete for **${ev.version.version}**:\n\n` +
+        `- **Overall Score:** ${ev.report.overallScorePct}% (Baseline: ${ev.report.baselineScorePct}%, Delta: ${ev.report.deltaPct >= 0 ? '+' : ''}${ev.report.deltaPct}%)\n` +
+        `- **Held-Out Test Perplexity:** ${ev.report.heldOutTestPerplexity}\n` +
+        `- **Regression Gate:** ${ev.report.regressionDetected ? 'REGRESSION DETECTED (Blocked)' : 'PASSED'}\n\n` +
+        `**Domain Breakdown:**\n${breakdownLines}`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'vesper-evaluator',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [{ label: '8-Domain Benchmark Suite', detail: ev.report.summary, status: 'done' }],
+      });
+    }
+
+    if (trainCmd.action === 'show_datasets') {
+      const overview = await getLabOverview({ skipExternalProbes: true });
+      const lines = overview.datasets.slice(0, 12).map(
+        (d) =>
+          `- **${d.name}** (\`${d.license}\`, status: ${d.processingStatus}) — ${d.recordCount} records (${d.trainCount} train / ${d.validationCount} val / ${d.testCount} test), quality ${Math.round(d.qualityScore * 100)}%`,
+      );
+      const replyText =
+        overview.datasets.length === 0
+          ? 'No datasets are registered yet.'
+          : `**Dataset Registry (${overview.datasets.length} registered):**\n\n${lines.join('\n')}`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'vesper-dataset-registry',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [{ label: 'Dataset Registry Query', detail: `Listed ${overview.datasets.length} dataset(s).`, status: 'done' }],
+      });
+    }
+
+    if (trainCmd.action === 'show_versions') {
+      const overview = await getLabOverview({ skipExternalProbes: true });
+      const lines = overview.versions.slice(0, 12).map(
+        (v) =>
+          `- **${v.version}**${v.isActive ? ' **(ACTIVE)**' : ''} [${v.status}] — eval ${v.evalScore}% | train loss ${v.trainLoss ?? 'n/a'} | val loss ${v.valLoss ?? 'n/a'} (${v.trainingMethod})`,
+      );
+      const replyText =
+        overview.versions.length === 0
+          ? 'No model versions recorded yet.'
+          : `**Model Version Registry (${overview.versions.length} versions):**\n\n${lines.join('\n')}`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'vesper-model-registry',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [{ label: 'Model Version Registry Query', detail: `Listed ${overview.versions.length} version(s).`, status: 'done' }],
+      });
+    }
+
+    if (trainCmd.action === 'rollback') {
+      const rb = rollbackLabModelVersion(trainCmd.targetVersion);
+      const replyText = rb.ok
+        ? `Model rollback **succeeded**: switched active adapter from \`${rb.previousVersion || 'none'}\` back to **${rb.activeVersion?.version}** (eval score ${rb.activeVersion?.evalScore ?? 0}%).`
+        : `Rollback could not complete: ${rb.reason}`;
+      return finalizeTurn({
+        startedAt,
+        authUser: input.authUser,
+        conversationId: input.conversationId,
+        userText: trimmed,
+        history,
+        replyText,
+        route: 'training_loop',
+        verificationStatus: 'verified_database',
+        providerUsed: 'kestrel-native',
+        modelUsed: 'vesper-version-manager',
+        retrievedFromInternet: false,
+        sources: [],
+        memoryNotesUsedCount: 0,
+        contextChunksUsed: [],
+        extractedMemories: [],
+        steps: [{ label: 'Model Rollback', detail: rb.reason, status: 'done' }],
+      });
+    }
+
     if (trainCmd.action === 'max_train') {
       const maxRes = await runMaxKnowledgeTrainingSession({
         liveWebCycles: 6,
-        embedFn: hasGeminiApiKey() ? embedText : undefined,
       });
       const replyText =
         `Kestrel has been **trained to Max Knowledge**.\n\n` +
@@ -465,15 +657,20 @@ export async function executeKestrelChatTurn(input: {
 
     if (trainCmd.action === 'status') {
       const st = getTrainingState();
+      const overview = await getLabOverview({ skipExternalProbes: true });
       const totalFacts = listAllVerifiedFacts().length;
       const replyText =
-        `Here is your current chatbot training status:\n\n` +
-        `- **Status:** ${st.status === 'running' ? 'Running in loop' : st.status === 'stopped' ? 'Stopped by user' : st.status}\n` +
-        `- **Interval:** ${st.intervalSeconds}s per cycle\n` +
-        `- **Cycles completed:** ${st.cyclesCompleted}\n` +
-        `- **Verified dataset records:** ${totalFacts} (${st.factsAddedCount} added, ${st.factsUpdatedCount} refreshed)` +
-        (st.currentTopic ? `\n- **Currently verifying:** ${st.currentTopic}` : '') +
-        (st.lastError ? `\n- **Last notice:** ${st.lastError}` : '');
+        `Here is your current Vesper Continuous Training & Knowledge status:\n\n` +
+        `- **Engine state:** \`${overview.run.state}\` (phase: \`${overview.run.phase}\`)\n` +
+        `- **Normal chat engine:** ${overview.modelInspection.primaryChatModel} (independent adaptive workspace — no Gemini chat API dependency)\n` +
+        `- **Website generation engine:** Gemini Website Generator (with Domain-Native fallback)\n` +
+        `- **Active trainable adapter:** \`${overview.run.targetModel}\` (${overview.modelInspection.trainableMethod})\n` +
+        `- **Training / validation loss:** ${overview.run.trainLoss ?? 'n/a'} / ${overview.run.valLoss ?? 'n/a'}\n` +
+        `- **Training cycles completed:** ${overview.run.cyclesCompleted} (${overview.run.samplesProcessed} samples processed)\n` +
+        `- **Datasets registered:** ${overview.datasets.length} | **Model versions:** ${overview.versions.length} | **Verified knowledge facts:** ${totalFacts}\n` +
+        `- **Host resources:** ${overview.hardware.ramFreeMb} MB free RAM / ${overview.hardware.ramTotalMb} MB, ${overview.hardware.diskFreeGb} GB free disk, GPU=${overview.hardware.gpuAvailable ? overview.hardware.gpuName : 'Not present (CPU host)'}\n` +
+        `- **Research loop status:** ${st.status} (${st.intervalSeconds}s interval)` +
+        (overview.run.errorText ? `\n- **Notice:** ${overview.run.errorText}` : '');
       return finalizeTurn({
         startedAt,
         authUser: input.authUser,
@@ -484,7 +681,7 @@ export async function executeKestrelChatTurn(input: {
         route: 'training_loop',
         verificationStatus: 'conversational',
         providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-training-controller',
+        modelUsed: 'vesper-training-controller',
         retrievedFromInternet: false,
         sources: [],
         memoryNotesUsedCount: 0,
@@ -493,7 +690,7 @@ export async function executeKestrelChatTurn(input: {
         steps: [
           {
             label: 'Training Status Check',
-            detail: `Status=${st.status}, dataset=${totalFacts} records.`,
+            detail: `Engine=${overview.run.state}, phase=${overview.run.phase}, datasets=${overview.datasets.length}, facts=${totalFacts}.`,
             status: 'done',
           },
         ],
@@ -559,19 +756,23 @@ export async function executeKestrelChatTurn(input: {
       aspectRatio: chosenRatio,
       quality,
     });
+    const usedVectorFallback = (generatedImg.modelUsed || '').startsWith(
+      'vesper-vector-studio',
+    );
     return finalizeTurn({
       startedAt,
       authUser: input.authUser,
       conversationId: input.conversationId,
       userText: trimmed,
       history,
-      replyText:
-        generatedImg.description?.trim()
+      replyText: usedVectorFallback
+        ? `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}) as custom vector artwork via Vesper Vector Studio because live raster image generation is temporarily busy or unavailable. You can zoom, refine the prompt, or export as PNG/SVG below.`
+        : generatedImg.description?.trim()
           ? `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}).\n\n${generatedImg.description}`
           : `Created **${generatedImg.title}** (${chosenRatio}${quality === 'hd' ? ' · 2K HD' : ''}). You can zoom, refine the prompt, or export as PNG/SVG below.`,
       route: 'image_generator',
       verificationStatus: 'image_artifact',
-      providerUsed: (generatedImg.modelUsed || '').startsWith('vesper-vector-studio')
+      providerUsed: usedVectorFallback
         ? 'kestrel-native'
         : 'gemini',
       modelUsed: generatedImg.modelUsed || 'vesper-vector-studio-v2',
@@ -593,13 +794,11 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
-  const hasWebsiteArtifactInHistory = history.some((m) => Boolean(m.artifact));
-  const isWebsiteFollowUpEdit =
-    hasWebsiteArtifactInHistory &&
-    !detectWebsiteAuditIntent(trimmed, activeProjects).isAudit &&
-    /\b(change|update|modify|edit|make it|darker|lighter|accent|color|hero|navbar|header|footer|section|button|font|layout|card|grid)\b/i.test(
-      trimmed,
-    );
+  const isWebsiteFollowUpEdit = shouldTreatAsWebsiteFollowUpEdit({
+    trimmed,
+    history,
+    isWebsiteAudit: detectWebsiteAuditIntent(trimmed, activeProjects).isAudit,
+  });
   const wantsWebsiteBuilderEarly =
     input.forceRoute === 'website_builder' ||
     detectWebsiteIntent(trimmed) ||
@@ -630,64 +829,9 @@ export async function executeKestrelChatTurn(input: {
     ? input.deps.hasGeminiKey()
     : hasGeminiApiKey();
 
-  // Use native engine if specialized local handler OR (offline chat non-website request)
-  if (isSpecialLocalHandled || (!geminiAvailable && !wantsWebsiteBuilderEarly)) {
-    const docMatches =
-      !isSpecialLocalHandled && !wantsWebsiteBuilderEarly
-        ? retrieveContextChunks({
-            query: trimmed,
-            verifiedFacts: [],
-            knowledgeChunks: authorizedDocChunks,
-            scopedDocumentIds: input.scopedDocumentIds,
-            topK: 4,
-            minScore: 0.3,
-          })
-        : [];
-    const docSources: GroundingSource[] = docMatches.map((c) => ({
-      title: `${c.title}${c.version ? ` (v${c.version})` : ''}`,
-      uri: c.sourceUrl || `kestrel://knowledge/${c.sourceId}`,
-      documentId: c.sourceId,
-      sourceType: 'knowledge_document',
-    }));
-
-    if (!wantsWebsiteBuilderEarly && docMatches.length > 0 && docMatches[0].score >= 0.45) {
-      const bullets = docMatches
-        .slice(0, 3)
-        .map(
-          (c) =>
-            `- **${c.title}**${c.heading ? ` (${c.heading})` : ''}${c.version ? ` v${c.version}` : ''}: ${c.text.slice(0, 420)}`,
-        )
-        .join('\n');
-      return finalizeTurn({
-        startedAt,
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        history,
-        replyText: `Based on Vesper's approved reference library:\n\n${bullets}\n\n${
-          docSources.length > 0
-            ? 'Verified document references are attached below.'
-            : 'Indexed privately under your workspace.'
-        }`,
-        route: 'verified_database',
-        verificationStatus: 'verified_database',
-        providerUsed: 'kestrel-native',
-        modelUsed: 'kestrel-knowledge-rag-v1',
-        retrievedFromInternet: false,
-        sources: docSources,
-        memoryNotesUsedCount: 0,
-        contextChunksUsed: docMatches,
-        extractedMemories: [],
-        detectedLanguage,
-        steps: [
-          {
-            label: 'Reference Library Retrieval',
-            detail: `Matched ${docMatches.length} authorized document chunk(s) cleanly.`,
-            status: 'done',
-          },
-        ],
-      });
-    }
+  // Use fast specialized handler ONLY for Audits, Fed Project Data, Pure Greetings & System Prompt inquiry.
+  // All normal questions flow cleanly through Memory Extraction, Task Planning, Learning Mode & Vesper Independent Adaptive Workspace.
+  if (isSpecialLocalHandled) {
     const result = runKestrelNativeEngine({
       ownerId: input.authUser.id,
       isAdmin,
@@ -737,59 +881,6 @@ export async function executeKestrelChatTurn(input: {
         detail: `Audited ${preFetchedAudits.map((a) => a.profile.domain).join(', ')} with your focus choices.`,
         status: 'done',
       });
-    }
-
-    // If local DB had no strong match (< 0.52) and the query isn't a specialized handler/greeting, check live web evidence
-    const nativeTopScore = result.contextChunksUsed[0]?.score ?? 0;
-    const isGenericOfflineReply =
-      Boolean(result.usedFallback) ||
-      /not sure about that specific topic yet|couldn't fetch a live answer/i.test(result.replyText);
-    const shouldQueryLiveWebOffline =
-      !isSpecialLocalHandled &&
-      internetLookupEnabled &&
-      !result.artifact &&
-      (isGenericOfflineReply || nativeTopScore < 0.52) &&
-      needsLiveWebEvidenceQuery(trimmed, nativeTopScore, {
-        shouldSearchLiveWeb: detectNewsOrTimeSensitiveIntent(trimmed),
-      });
-    if (shouldQueryLiveWebOffline) {
-      const fetchEvidence = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
-      const evidence = await fetchEvidence(trimmed).catch(() => ({
-        contextText: '',
-        sources: [] as GroundingSource[],
-      }));
-      const synthesized = formatLiveEvidenceAnswer(
-        trimmed,
-        evidence.contextText,
-        (result.detectedLanguage || detectedLanguage)?.code,
-      );
-      if (synthesized && evidence.sources.length > 0) {
-        steps.push({
-          label: 'Internet Lookup Pipeline',
-          detail: `Verified ${evidence.sources.length} live web source(s) for out-of-database query.`,
-          status: 'done',
-        });
-        return finalizeTurn({
-          startedAt,
-          authUser: input.authUser,
-          conversationId: input.conversationId,
-          userText: trimmed,
-          history,
-          replyText: synthesized,
-          route: 'google_search',
-          verificationStatus: 'verified_web',
-          providerUsed: 'kestrel-native',
-          modelUsed: 'vesper-internet-lookup-v1',
-          retrievedFromInternet: true,
-          sources: evidence.sources,
-          memoryNotesUsedCount: result.memoryNotesUsed.length,
-          contextChunksUsed: result.contextChunksUsed,
-          extractedMemories: result.extractedMemories.map((m) => m.content),
-          detectedLanguage: result.detectedLanguage || detectedLanguage,
-          attachments: input.attachments,
-          steps,
-        });
-      }
     }
 
     const auditSources: GroundingSource[] =
@@ -1228,86 +1319,13 @@ export async function executeKestrelChatTurn(input: {
     }
   }
 
-  // 5. Autonomous Hybrid Pipeline: 6-Layer Memory + Intent + Reasoning/Coding Intelligence + Hybrid RAG
+  // 5. Vesper Independent Adaptive Workspace Engine (zero Gemini API calls for normal answers)
   const layeredMemories = mapMemoryNotesToLayers(updatedOwnerMemories);
   const compressedMemories = compressMemoriesToBudget(layeredMemories, trimmed, 500);
   const memoryNotesUsed =
     compressedMemories.selected.length > 0
       ? selectMemoryNotesForTurn(updatedOwnerMemories, trimmed, 10)
       : [];
-  const rememberedName = extractRememberedUserName(updatedOwnerMemories);
-  const accountDisplayName = sanitizeAccountDisplayName(input.authUser.name);
-  const knownName = rememberedName || accountDisplayName;
-
-  const hydratedVerifiedFacts = hydrateFactsWithSqliteEmbeddings(combinedVerifiedFacts);
-  const hasStoredEmbeddings =
-    hydratedVerifiedFacts.some(
-      (f) => Array.isArray(f.embedding) && f.embedding.length > 0,
-    ) ||
-    authorizedDocChunks.some(
-      (d) => Array.isArray(d.embedding) && d.embedding.length > 0,
-    );
-
-  const retrievalStartMs = Date.now();
-  const queryEmbedding = input.deps?.embed
-    ? await input.deps.embed(trimmed)
-    : hasStoredEmbeddings
-      ? await Promise.race([
-          embedText(trimmed),
-          new Promise<undefined>((resolve) =>
-            setTimeout(() => resolve(undefined), 850),
-          ),
-        ])
-      : undefined;
-  const graphExpansion = expandQueryWithConceptGraph(trimmed, 6);
-  const queryTaxonomy = classifyKnowledgeTaxonomy({ title: trimmed });
-  const contextChunksUsed = retrieveContextChunks({
-    query: trimmed,
-    verifiedFacts: hydratedVerifiedFacts,
-    knowledgeChunks: authorizedDocChunks,
-    projectProfiles: activeProjects,
-    scopedDocumentIds: input.scopedDocumentIds,
-    queryEmbedding,
-    expandedTerms: graphExpansion.relatedConcepts,
-    preferredDomainId:
-      queryTaxonomy.confidence >= 0.6 ? queryTaxonomy.domainId : undefined,
-    topK: 5,
-    minScore: 0.24,
-  });
-  observability.recordRetrievalLatency(Date.now() - retrievalStartMs);
-
-  const reasoningPlan = buildReasoningPlan(trimmed, {
-    verifiedFactsCount: combinedVerifiedFacts.length,
-    knowledgeChunksCount: contextChunksUsed.length,
-    webSourcesCount: 0,
-    memoryNotesCount: compressedMemories.selected.length,
-    topRetrievalScore: contextChunksUsed[0]?.score,
-  });
-  const codingDirectiveBlock =
-    vesperIntent.intent === 'coding'
-      ? `[VESPER CODING INTELLIGENCE — ${classifyCodingTask(trimmed).toUpperCase()}]\n${CODING_AGENT_SYSTEM_PROMPT}\n\n[SAFE EDIT WORKFLOW]\n${buildSafeEditWorkflow(
-          vesperIntent.topic,
-        )
-          .slice(0, 4)
-          .map((s) => `${s.step}. ${s.action}`)
-          .join('\n')}`
-      : '';
-
-  const memoryBlock = [
-    knownName ? `- User's preferred name: ${knownName}` : '',
-    compressedMemories.formattedBlock || formatMemoryNotesBlock(memoryNotesUsed),
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const attachmentContext = input.attachments?.length
-    ? `\nUSER ATTACHMENTS (${input.attachments.length}):\n${input.attachments
-        .map(
-          (a) =>
-            `- ${a.name} (${a.mimeType}, ${a.kind})${a.extractedText ? `:\n${a.extractedText.slice(0, 8000)}` : ''}`,
-        )
-        .join('\n')}`
-    : '';
 
   const activeWindowIds = new Set(
     history.slice(-effectiveMaxTurns).map((m) => m.id),
@@ -1330,202 +1348,82 @@ export async function executeKestrelChatTurn(input: {
     projectContinuities,
     trimmed,
   );
-  const docSynthesis = synthesizeAcrossDocuments({
-    query: trimmed,
-    chunks: contextChunksUsed,
+
+  const reasoningPlan = buildReasoningPlan(trimmed, {
+    verifiedFactsCount: combinedVerifiedFacts.length,
+    knowledgeChunksCount: authorizedDocChunks.length,
+    webSourcesCount: 0,
+    memoryNotesCount: memoryNotesUsed.length,
   });
 
-  const contextBlock = [
-    formatContextBlock(contextChunksUsed),
-    docSynthesis ? docSynthesis.summaryBlock : '',
-    formatConceptGraphBlock(graphExpansion),
-    projectContinuityBlock ? `[PROJECT CONTINUITY STATE]\n${projectContinuityBlock}` : '',
-    pastHistoryBlock,
-    attachmentContext,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const retrievalStartMs = Date.now();
+  const independentRes = await runIndependentAdaptiveTurn({
+    authUser: input.authUser,
+    userText: trimmed,
+    history,
+    reasoningMode: effectiveReasoningMode,
+    detectedLanguage,
+    preferredLanguage: userPrefs.preferredLanguage,
+    verifiedFacts: combinedVerifiedFacts,
+    authorizedDocChunks,
+    activeProjects,
+    greetingQuotes: combinedGreetings,
+    memoryNotes: updatedOwnerMemories,
+    memoryNotesUsed,
+    pastTurnSummaryBlock: pastHistoryBlock,
+    projectContinuityBlock,
+    attachments: input.attachments,
+    scopedDocumentIds: input.scopedDocumentIds,
+    internetLookupEnabled,
+    vesperIntent,
+    reasoningPlan,
+    learningPlan,
+    fetchEvidence: input.deps?.fetchEvidence,
+    onDelta: input.onDelta,
+  });
+  observability.recordRetrievalLatency(Date.now() - retrievalStartMs);
 
-  const basePrompt = loadSystemPrompt();
+  const knowledgeFusion = fuseKnowledgeSources({
+    query: trimmed,
+    chunks: independentRes.contextChunksUsed,
+    webSources: independentRes.retrievedFromInternet ? independentRes.sources : [],
+    memoryNotesCount: memoryNotesUsed.length,
+    hasProjectContext: Boolean(projectContinuityBlock),
+    hasPastConversationContext: pastTurnMatches.length > 0,
+  });
 
-  const fullSystemInstruction = [
-    buildSystemInstructionWithContext({
-      systemPrompt: basePrompt,
-      memoryNotesBlock: memoryBlock,
-      contextBlock,
-    }),
-    `[VESPER INTENT]\n- ${vesperIntent.summary}\n- Tone: ${vesperIntent.tone}${
-      vesperIntent.subIntents.length > 0
-        ? `\n- Secondary Intents: ${vesperIntent.subIntents.join(', ')}`
-        : ''
-    }`,
-    reasoningPlan.directiveBlock,
-    learningPlan.isLearningMode ? learningPlan.directiveBlock : '',
-    taskPlanEval.activePlan ? formatTaskPlanSystemDirective(taskPlanEval.activePlan) : '',
-    codingDirectiveBlock,
-    detectedLanguage.code === 'hi'
-      ? 'LANGUAGE DIRECTIVE: Reply naturally in clear Hindi (Devanagari).'
-      : detectedLanguage.code === 'hi-Latn'
-        ? 'LANGUAGE DIRECTIVE: Reply naturally in conversational Hinglish.'
-        : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const docSynthesis = synthesizeAcrossDocuments({
+    query: trimmed,
+    chunks: independentRes.contextChunksUsed,
+  });
 
-  const datasetSources: GroundingSource[] = [];
-  const seenDatasetUris = new Set<string>();
-  const seenDatasetTitles = new Set<string>();
-  const addDatasetSource = (
-    title: string,
-    uri: string,
-    extra?: { documentId?: string; sourceType?: GroundingSource['sourceType'] },
-  ) => {
-    const cleanTitle = title.trim();
-    const normTitle = cleanTitle.toLowerCase();
-    if (!uri || seenDatasetUris.has(uri) || seenDatasetTitles.has(normTitle)) return;
-    seenDatasetUris.add(uri);
-    seenDatasetTitles.add(normTitle);
-    datasetSources.push({
-      title: cleanTitle,
-      uri,
-      ...(extra?.documentId ? { documentId: extra.documentId } : {}),
-      ...(extra?.sourceType ? { sourceType: extra.sourceType } : {}),
-    });
-  };
-
-  for (const chunk of contextChunksUsed.slice(0, 5)) {
-    if (chunk.sourceType === 'verified_fact' && chunk.score >= 0.46) {
-      const matchedFact = combinedVerifiedFacts.find((f) => f.id === chunk.sourceId);
-      if (matchedFact?.sourceUrls?.[0]) {
-        addDatasetSource(
-          matchedFact.sourceTitles?.[0] || matchedFact.topic,
-          matchedFact.sourceUrls[0],
-          { sourceType: 'verified_fact' },
-        );
-      }
-    } else if (chunk.sourceType === 'knowledge_document' && chunk.score >= 0.35) {
-      addDatasetSource(
-        `${chunk.title}${chunk.version ? ` (v${chunk.version})` : ''}`,
-        chunk.sourceUrl || `kestrel://knowledge/${chunk.sourceId}`,
-        { documentId: chunk.sourceId, sourceType: 'knowledge_document' },
-      );
-    }
-  }
-
-  const topRagScore = contextChunksUsed[0]?.score ?? 0;
-  const shouldSearchLiveWeb =
-    internetLookupEnabled && detectNewsOrTimeSensitiveIntent(trimmed);
-  const needsWebEvidence =
-    internetLookupEnabled &&
-    needsLiveWebEvidenceQuery(trimmed, topRagScore, {
-      shouldSearchLiveWeb,
-    });
-  const enableGoogleSearchForTurn =
-    internetLookupEnabled && (shouldSearchLiveWeb || needsWebEvidence);
-  const outerTimeoutMs = enableGoogleSearchForTurn ? 22000 : 18500;
-
-  const isAmbiguousRef =
-    /\b(meaning of this|what does this mean|what is this|explain this|about this)\b/i.test(
-      trimmed,
-    ) && trimmed.split(/\s+/).length <= 9;
-
-  // Proactively pre-fetch live web evidence whenever lookup is enabled & needed (feeds Gemini + fallback cleanly)
-  const fetchEvidenceFn = input.deps?.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
-  const webLookupQuery =
-    learningPlan.isLearningMode && learningPlan.topic && learningPlan.topic.length < trimmed.length
-      ? learningPlan.topic
-      : trimmed;
-  const preFetchedEvidence =
-    internetLookupEnabled && !isAmbiguousRef && (needsWebEvidence || enableGoogleSearchForTurn)
-      ? await Promise.race([
-          fetchEvidenceFn(webLookupQuery).catch(() => ({
-            contextText: '',
-            sources: [] as GroundingSource[],
-          })),
-          new Promise<{ contextText: string; sources: GroundingSource[] }>((resolve) =>
-            setTimeout(() => resolve({ contextText: '', sources: [] }), 4800),
-          ),
-        ])
-      : { contextText: '', sources: [] as GroundingSource[] };
-
-  const liveEvidenceInstructionBlock = preFetchedEvidence.contextText
-    ? `[LIVE INTERNET & REFERENCE EVIDENCE]\n${preFetchedEvidence.contextText}`
-    : '';
-
-  const enrichedFullSystemInstruction = [
-    fullSystemInstruction,
-    liveEvidenceInstructionBlock,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-
-  let streamedDeltaCount = 0;
-  try {
-    const generateReply = input.deps?.generateReply ?? generateChatGptStyleReply;
-    const onDeltaWrapper = input.onDelta
-      ? (delta: string) => {
-          streamedDeltaCount += 1;
-          input.onDelta!(delta);
-        }
-      : undefined;
-
-    const geminiReply = await Promise.race([
-      generateReply({
-        systemInstruction: enrichedFullSystemInstruction,
-        history,
-        userText: trimmed,
-        attachments: input.attachments,
-        enableGoogleSearch: enableGoogleSearchForTurn,
-        needsWebEvidence,
-        preFetchedEvidence,
-        reasoningMode: effectiveReasoningMode,
-        maxContextTurns: effectiveMaxTurns,
-        toolContext: {
-          ownerId: input.authUser.id,
-          isAdmin,
-          conversationId: input.conversationId,
-        },
-        onDelta: onDeltaWrapper,
-        abortSignal: input.abortSignal,
-      }),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () => reject(new Error('Upstream model timeout; falling back to Vesper Native Engine')),
-          outerTimeoutMs,
-        ),
-      ),
-    ]);
-
-    const mergedSourcesMap = new Map<string, GroundingSource>();
-    for (const s of [...geminiReply.sources, ...datasetSources, ...preFetchedEvidence.sources]) {
-      if (!mergedSourcesMap.has(s.uri)) {
-        mergedSourcesMap.set(s.uri, s);
-      }
-    }
-    const mergedSources = Array.from(mergedSourcesMap.values()).slice(0, 8);
-    const hasInternetGrounding =
-      geminiReply.groundedFromGoogle || preFetchedEvidence.sources.length > 0;
-
-    const route: RouteDecision = hasInternetGrounding
-      ? 'google_search'
-      : contextChunksUsed.length > 0
-        ? 'verified_database'
-        : 'conversational';
-
-    const verificationStatus: VerificationStatus = hasInternetGrounding
-      ? 'verified_web'
-      : contextChunksUsed.length > 0
-        ? 'verified_database'
-        : 'conversational';
-
-    const steps: PipelineStep[] = [
+  return finalizeTurn({
+    startedAt,
+    authUser: input.authUser,
+    conversationId: input.conversationId,
+    userText: trimmed,
+    history,
+    replyText: independentRes.replyText,
+    route: independentRes.route,
+    verificationStatus: independentRes.verificationStatus,
+    providerUsed: 'kestrel-native',
+    modelUsed: independentRes.modelUsed,
+    retrievedFromInternet: independentRes.retrievedFromInternet,
+    sources: independentRes.sources,
+    memoryNotesUsedCount: memoryNotesUsed.length,
+    contextChunksUsed: independentRes.contextChunksUsed,
+    extractedMemories: extractedMemories.map((m) => m.content),
+    detectedLanguage,
+    reasoningMode: effectiveReasoningMode,
+    attachments: input.attachments,
+    vesperIntent: intentTraceBase,
+    reasoningPlan,
+    learningPlan,
+    taskPlan: taskPlanEval.activePlan ?? undefined,
+    steps: [
+      ...independentRes.steps,
       {
-        label: 'System Prompt & History',
-        detail: `Loaded prompt with ${Math.min(history.length, effectiveMaxTurns)} recent turn(s) (${effectiveReasoningMode} mode).`,
-        status: 'done',
-      },
-      {
-        label: 'Memory Notes',
+        label: 'Memory & Continuity Context',
         detail:
           memoryNotesUsed.length > 0 || pastTurnMatches.length > 0
             ? `Injected ${memoryNotesUsed.length} memory note(s)${
@@ -1539,264 +1437,48 @@ export async function executeKestrelChatTurn(input: {
             ? 'done'
             : 'skipped',
       },
-      {
-        label: 'Verified Context Retrieval',
-        detail:
-          contextChunksUsed.length > 0
-            ? `Matched ${contextChunksUsed.length} authorized record(s) (${
-                queryEmbedding ? 'semantic + lexical' : 'lexical'
-              }).`
-            : 'No local dataset overlap; answering from live search & reasoning.',
-        status: contextChunksUsed.length > 0 ? 'done' : 'skipped',
-      },
-      ...(geminiReply.toolsExecuted?.length
+      ...(learningPlan.isLearningMode
         ? [
             {
-              label: 'Backend Tool Execution',
-              detail: `Executed ${geminiReply.toolsExecuted.join(', ')} with server-side authorization.`,
+              label: 'Interactive Learning Mode',
+              detail: `Adapted explanation for ${learningPlan.level} level on "${learningPlan.topic}".`,
               status: 'done' as const,
             },
           ]
         : []),
-      {
-        label: 'Internet Lookup Pipeline',
-        detail: hasInternetGrounding
-          ? `Verified live from authoritative web sources (${mergedSources.length} source${
-              mergedSources.length === 1 ? '' : 's'
-            }).`
-          : internetLookupEnabled
-            ? 'Answered directly from local database & model reasoning.'
-            : 'Internet lookup is disabled in Settings.',
-        status: hasInternetGrounding ? 'done' : 'skipped',
-      },
-    ];
-
-      return finalizeTurn({
-      startedAt,
-      authUser: input.authUser,
-      conversationId: input.conversationId,
-      userText: trimmed,
-      history,
-      replyText: geminiReply.text,
-      route,
-      verificationStatus,
-      providerUsed: geminiReply.providerUsed ?? 'gemini',
-      modelUsed: geminiReply.modelUsed,
-      retrievedFromInternet: hasInternetGrounding,
-      sources: mergedSources,
-      memoryNotesUsedCount: memoryNotesUsed.length,
-      contextChunksUsed,
-      extractedMemories: extractedMemories.map((m) => m.content),
-      detectedLanguage,
-      reasoningMode: effectiveReasoningMode,
-      attachments: input.attachments,
-      vesperIntent: intentTraceBase,
-      reasoningPlan,
-      learningPlan,
-      taskPlan: taskPlanEval.activePlan ?? undefined,
-      tokenUsage: geminiReply.usage,
-      steps: [
-        {
-          label: 'Vesper Intent & Reasoning Plan',
-          detail: `${vesperIntent.summary} · ${reasoningPlan.taskKind} (${reasoningPlan.complexity})`,
-          status: 'done',
-        },
-        ...(learningPlan.isLearningMode
-          ? [
-              {
-                label: 'Interactive Learning Mode',
-                detail: `Adapted explanation for ${learningPlan.level} level on "${learningPlan.topic}".`,
-                status: 'done' as const,
-              },
-            ]
-          : []),
-        ...(docSynthesis
-          ? [
-              {
-                label: 'Multi-Document Synthesis',
-                detail: `Synthesized across ${docSynthesis.documentCount} sources (${docSynthesis.contradictions.length} discrepancy alert(s)).`,
-                status: 'done' as const,
-              },
-            ]
-          : []),
-        ...(taskPlanEval.activePlan
-          ? [
-              {
-                label: 'Structured Task Planning',
-                detail: `${taskPlanEval.activePlan.planAction}: ${taskPlanEval.activePlan.progress.totalPhases} phases, ${taskPlanEval.activePlan.progress.totalTasks} tasks (${taskPlanEval.activePlan.complexity}).`,
-                status: 'done' as const,
-              },
-            ]
-          : []),
-        ...steps,
-      ],
-    });
-  } catch (err) {
-    if (input.abortSignal?.aborted || streamedDeltaCount > 0) {
-      throw err;
-    }
-    // Autonomous Database + Native Engine + Live Wikipedia/News Fallback (never surface 503/high-demand errors)
-    const nativeResult = runKestrelNativeEngine({
-      ownerId: input.authUser.id,
-      isAdmin,
-      userName: input.authUser.name,
-      userText: trimmed,
-      history,
-      verifiedFacts: combinedVerifiedFacts,
-      greetingQuotes: combinedGreetings,
-      memoryNotes: updatedOwnerMemories,
-      projectProfiles: activeProjects,
-      preferredLanguage: userPrefs.preferredLanguage,
-    });
-
-    const isGenericFallback =
-      Boolean(nativeResult.usedFallback) ||
-      /not sure about that specific topic yet|couldn't fetch a live answer/i.test(nativeResult.replyText);
-
-    const effectiveChunks =
-      nativeResult.contextChunksUsed.length > 0
-        ? nativeResult.contextChunksUsed
-        : contextChunksUsed;
-    const effectiveTopScore = effectiveChunks[0]?.score ?? 0;
-
-    // Only bypass live internet lookup when we have generated code/artifact OR a genuinely strong DB match (>= 0.54)
-    const isGeneratedCodeAnswer = nativeResult.replyText.includes('```');
-    const hasStrongNativeAnswer =
-      Boolean(nativeResult.artifact) ||
-      isGeneratedCodeAnswer ||
-      (!isGenericFallback &&
-        (nativeResult.verificationStatus !== 'verified_database' ||
-          effectiveChunks.length === 0 ||
-          effectiveTopScore >= 0.54));
-
-    if (hasStrongNativeAnswer && (!isGenericFallback || nativeResult.artifact)) {
-      return finalizeTurn({
-        startedAt,
-        authUser: input.authUser,
-        conversationId: input.conversationId,
-        userText: trimmed,
-        history,
-        replyText: nativeResult.replyText,
-        route: nativeResult.artifact
-          ? 'website_builder'
-          : effectiveChunks.length > 0 || nativeResult.verificationStatus === 'verified_database'
-            ? 'verified_database'
-            : 'conversational',
-        verificationStatus: nativeResult.verificationStatus,
-        providerUsed: 'kestrel-native',
-        modelUsed: nativeResult.modelUsed,
-        retrievedFromInternet: false,
-        sources: datasetSources,
-        memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
-        contextChunksUsed: effectiveChunks,
-        extractedMemories: extractedMemories.map((m) => m.content),
-        detectedLanguage: nativeResult.detectedLanguage || detectedLanguage,
-        attachments: input.attachments,
-        artifact: nativeResult.artifact,
-        taskPlan: taskPlanEval.activePlan ?? undefined,
-        vesperIntent: intentTraceBase,
-        reasoningPlan,
-        learningPlan,
-        steps: [
-          {
-            label: 'Vesper Intent Classification',
-            detail: vesperIntent.summary,
-            status: 'done',
-          },
-          {
-            label: 'Knowledge Base & Native Engine',
-            detail:
-              effectiveChunks.length > 0
-                ? `Answered directly from ${effectiveChunks.length} verified knowledge record(s).`
-                : 'Answered directly from Kestrel knowledge, coding, and memory engine.',
-            status: 'done',
-          },
-        ],
-      });
-    }
-
-    const evidence =
-      !internetLookupEnabled || isAmbiguousRef
-        ? { contextText: '', sources: [] as GroundingSource[] }
-        : preFetchedEvidence.contextText
-          ? preFetchedEvidence
-          : await fetchEvidenceFn(webLookupQuery).catch(() => ({
-              contextText: '',
-              sources: [] as GroundingSource[],
-            }));
-    const synthesized = formatLiveEvidenceAnswer(
-      trimmed,
-      evidence.contextText,
-      (nativeResult.detectedLanguage || detectedLanguage)?.code,
-    );
-
-    const hasWebEvidence = Boolean(synthesized && evidence.sources.length > 0);
-    // Combine authoritative database knowledge + live evidence when partial DB knowledge also matched strongly
-    const finalReply = hasWebEvidence
-      ? !isGenericFallback && effectiveChunks.length > 0 && effectiveTopScore >= 0.48
-        ? `${synthesized}\n\n### Related Local Knowledge (${effectiveChunks[0].title})\n${effectiveChunks[0].text}`
-        : synthesized
-      : nativeResult.replyText;
-
-    return finalizeTurn({
-      startedAt,
-      authUser: input.authUser,
-      conversationId: input.conversationId,
-      userText: trimmed,
-      history,
-      replyText: finalReply,
-      route: hasWebEvidence
-        ? 'google_search'
-        : effectiveChunks.length > 0
-          ? 'verified_database'
-          : 'conversational',
-      verificationStatus: hasWebEvidence
-        ? 'verified_web'
-        : effectiveChunks.length > 0
-          ? 'verified_database'
-          : nativeResult.verificationStatus,
-      providerUsed: 'kestrel-native',
-      modelUsed: hasWebEvidence ? 'kestrel-autonomous-evidence-v1' : nativeResult.modelUsed,
-      retrievedFromInternet: hasWebEvidence,
-      sources: hasWebEvidence
-        ? effectiveTopScore >= 0.48
-          ? [...evidence.sources, ...datasetSources].slice(0, 8)
-          : evidence.sources.slice(0, 8)
-        : datasetSources,
-      memoryNotesUsedCount: nativeResult.memoryNotesUsed.length,
-      contextChunksUsed: effectiveChunks,
-      extractedMemories: extractedMemories.map((m) => m.content),
-      detectedLanguage,
-      attachments: input.attachments,
-      taskPlan: taskPlanEval.activePlan ?? undefined,
-      vesperIntent: intentTraceBase,
-      reasoningPlan,
-      learningPlan,
-      steps: [
-        {
-          label: 'Vesper Intent Classification',
-          detail: vesperIntent.summary,
-          status: 'done',
-        },
-        ...(learningPlan.isLearningMode
-          ? [
-              {
-                label: 'Interactive Learning Mode',
-                detail: `Adapted tutoring flow for ${learningPlan.level} level on "${learningPlan.topic}".`,
-                status: 'done' as const,
-              },
-            ]
-          : []),
-        {
-          label: 'Internet Lookup Pipeline',
-          detail: hasWebEvidence
-            ? `Retrieved ${evidence.sources.length} live web & reference source(s).`
-            : 'Completed via Vesper autonomous fallback engine.',
-          status: 'done',
-        },
-      ],
-    });
-  }
+      ...(docSynthesis
+        ? [
+            {
+              label: 'Multi-Document Synthesis',
+              detail: `Synthesized across ${docSynthesis.documentCount} sources (${docSynthesis.contradictions.length} discrepancy alert(s)).`,
+              status: 'done' as const,
+            },
+          ]
+        : []),
+      ...(taskPlanEval.activePlan
+        ? [
+            {
+              label: 'Structured Task Planning',
+              detail: `${taskPlanEval.activePlan.planAction}: ${taskPlanEval.activePlan.progress.totalPhases} phases, ${taskPlanEval.activePlan.progress.totalTasks} tasks (${taskPlanEval.activePlan.complexity}).`,
+              status: 'done' as const,
+            },
+          ]
+        : []),
+      ...(knowledgeFusion.items.length > 0
+        ? [
+            {
+              label: 'Knowledge Fusion Engine',
+              detail: `Fused ${knowledgeFusion.items.length} weighted source(s) across ${knowledgeFusion.sourceKindsPresent.join(', ')}${
+                knowledgeFusion.contradictions.length > 0
+                  ? ` (${knowledgeFusion.contradictions.length} discrepancy noted)`
+                  : ''
+              }.`,
+              status: 'done' as const,
+            },
+          ]
+        : []),
+    ],
+  });
 }
 
 function deriveActivityMode(params: {
@@ -1848,6 +1530,7 @@ function finalizeTurn(params: {
   reasoningPlan?: ReasoningPlan;
   learningPlan?: LearningModePlan;
   taskPlan?: StructuredTaskPlan;
+  toolsExecuted?: string[];
   tokenUsage?: { promptTokens: number; completionTokens: number; totalTokens: number };
 }): ExecutedChatTurn {
   const isAdmin = params.authUser.role === 'admin';
@@ -1900,13 +1583,31 @@ function finalizeTurn(params: {
           ...params.steps,
           {
             label: 'Intelligence Mirror & Verification',
-            detail: `Tier ${mirror.confidenceTier} (${mirror.confidenceLabel}) · Score ${mirror.mirrorScore}/100 · ${mirror.verificationChecks.filter((c) => c.ran).length} check(s) run${
+            detail: `Tier ${mirror.confidenceTier} (${mirror.confidenceLabel}) · ${mirror.verificationChecks.filter((c) => c.ran).length} check(s) run${
               mirror.repairsApplied.length ? `, ${mirror.repairsApplied.length} self-repair(s)` : ''
             }.`,
             status: 'done',
           },
         ]
       : params.steps;
+
+  const activitySummary = buildTransparentActivitySummary({
+    route: params.route,
+    userText: params.userText,
+    reasoningPlan: params.reasoningPlan,
+    stepsExecutedLabels: enrichedSteps
+      .filter((s) => s.status === 'done')
+      .map((s) => `${s.label}: ${s.detail}`),
+    toolsExecuted: params.toolsExecuted,
+    sourcesCount: params.sources.length,
+    hasArtifact: Boolean(params.artifact || params.imageArtifact),
+    artifactTitle: params.artifact?.title || params.imageArtifact?.title,
+    exportFilesCount: generatedExports?.length ?? 0,
+    verificationChecks: mirror.verificationChecks,
+    epistemicBreakdown: mirror.epistemicBreakdown,
+    knowledgeGapMissingTopics: mirror.knowledgeGaps.missingTopics,
+    needsExternalResearch: mirror.knowledgeGaps.needsExternalResearch,
+  });
 
   const trace: PipelineTrace | undefined = isAdmin
     ? {
@@ -1935,7 +1636,7 @@ function finalizeTurn(params: {
         mirror: {
           confidenceTier: mirror.confidenceTier,
           confidenceLabel: mirror.confidenceLabel,
-          mirrorScore: mirror.mirrorScore,
+          epistemicBreakdown: mirror.epistemicBreakdown,
           issuesFound: mirror.issuesFound,
           repairsApplied: mirror.repairsApplied,
           verificationChecks: mirror.verificationChecks,
@@ -1966,7 +1667,8 @@ function finalizeTurn(params: {
     verificationStatus: params.verificationStatus,
     confidenceTier: mirror.confidenceTier,
     confidenceLabel: mirror.confidenceLabel,
-    mirrorScore: mirror.mirrorScore,
+    epistemicBreakdown: mirror.epistemicBreakdown,
+    ...(activitySummary ? { activitySummary } : {}),
     activityMode,
     ...(params.learningPlan?.isLearningMode
       ? {

@@ -9,19 +9,13 @@ import {
   isDailyQuotaError,
   isQuotaError,
 } from '../src/utils/modelRouter.ts';
-import {
-  embedText,
-  generateMoreTrainingTopics,
-  hasGeminiApiKey,
-  researchAndVerifyTopicFromGoogle,
-  type VerifiedResearchResult,
-} from './gemini.ts';
+import type { VerifiedResearchResult } from './gemini.ts';
 import { ingestKnowledgeDocument } from './knowledgeIngestion.ts';
 import {
   MAX_KNOWLEDGE_FOUNDATION_PACK,
   toVerifiedFactsFromMaxPack,
 } from './maxKnowledgePack.ts';
-import { fetchLiveConfirmedNews } from './newsSync.ts';
+import { fetchLiveConfirmedNews, fetchWikipediaAndGoogleEvidence } from './newsSync.ts';
 import {
   listAuthorizedKnowledgeChunks,
   listKnowledgeDocuments,
@@ -35,6 +29,7 @@ import {
   updateTrainingState,
   upsertVerifiedFact,
 } from './store.ts';
+import { initContinuousTrainingEngineOnBoot } from './training/continuousEngine.ts';
 
 export { getTrainingState };
 
@@ -143,23 +138,81 @@ export const BASELINE_VERIFIED_SEEDS: Omit<VerifiedFact, 'embedding'>[] = [
 ];
 
 export interface ParsedTrainingCommand {
-  action: 'start' | 'stop' | 'status' | 'max_train' | 'none';
+  action:
+    | 'start'
+    | 'pause'
+    | 'resume'
+    | 'stop'
+    | 'status'
+    | 'evaluate'
+    | 'show_datasets'
+    | 'show_versions'
+    | 'rollback'
+    | 'max_train'
+    | 'none';
   customTopics: string[];
   intervalSeconds?: number;
+  targetVersion?: string;
 }
 
 export function parseTrainingChatCommand(text: string): ParsedTrainingCommand {
   const clean = text.trim();
   const lower = clean.toLowerCase();
 
-  // Explicit stop commands (guarding against "until I say stop" which is a start duration condition)
+  // Canonical exact VESPER, ... owner commands
+  const vesperPrefixMatch = clean.match(/^vesper\s*[,:\-]\s*(.+)$/i);
+  if (vesperPrefixMatch?.[1]) {
+    const cmd = vesperPrefixMatch[1].trim().replace(/[.!]+$/, '').trim();
+    const cmdLower = cmd.toLowerCase();
+    if (cmdLower === 'stop training' || /^stop\s+training\b/.test(cmdLower)) {
+      return { action: 'stop', customTopics: [] };
+    }
+    if (cmdLower === 'pause training' || /^pause\s+training\b/.test(cmdLower)) {
+      return { action: 'pause', customTopics: [] };
+    }
+    if (cmdLower === 'resume training' || /^resume\s+training\b/.test(cmdLower)) {
+      return { action: 'resume', customTopics: [] };
+    }
+    if (cmdLower === 'start training' || /^start\s+training\b/.test(cmdLower)) {
+      return { action: 'start', customTopics: [] };
+    }
+    if (cmdLower === 'training status' || /^training\s+status\b/.test(cmdLower)) {
+      return { action: 'status', customTopics: [] };
+    }
+    if (cmdLower === 'evaluate model' || /^evaluate\s+model\b/.test(cmdLower)) {
+      const verMatch = cmd.match(/\b(vesper-adapter-v[\d.]+|v[\d.]+)\b/i);
+      return { action: 'evaluate', customTopics: [], targetVersion: verMatch?.[1] };
+    }
+    if (cmdLower === 'show datasets' || /^show\s+datasets?\b/.test(cmdLower)) {
+      return { action: 'show_datasets', customTopics: [] };
+    }
+    if (cmdLower === 'show model versions' || /^show\s+(?:model\s+)?versions?\b/.test(cmdLower)) {
+      return { action: 'show_versions', customTopics: [] };
+    }
+    if (/^rollback\b/i.test(cmdLower)) {
+      const verMatch = cmd.match(/^rollback(?:\s+to)?\s+([a-zA-Z0-9._-]+)$/i);
+      return {
+        action: 'rollback',
+        customTopics: [],
+        targetVersion: verMatch?.[1],
+      };
+    }
+  }
+
+  // Natural-language explicit pause vs stop (guarding against "until I say stop")
   const isUntilStopCondition = /\buntil\s+i\s+(?:say|tell)/i.test(lower);
+  if (!isUntilStopCondition && /^pause(?:\s+(?:the\s+)?training)?[.!]*$/i.test(lower)) {
+    return { action: 'pause', customTopics: [] };
+  }
+  if (!isUntilStopCondition && /^resume(?:\s+(?:the\s+)?training)?[.!]*$/i.test(lower)) {
+    return { action: 'resume', customTopics: [] };
+  }
   if (
     !isUntilStopCondition &&
-    (/^(?:stop|pause|halt)(?:\s+(?:the\s+)?(?:training|loop|trainer|learning|bot))?(?:\s+now)?[.!]*$/i.test(
+    (/^(?:stop|halt)(?:\s+(?:the\s+)?(?:training|loop|trainer|learning|bot))?(?:\s+now)?[.!]*$/i.test(
       lower,
     ) ||
-      /\b(?:stop|pause|halt|end|disable)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+)?(?:training|learning)(?:\s+loop)?\b/i.test(
+      /\b(?:stop|halt|end|disable)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+)?(?:training|learning)(?:\s+loop)?\b/i.test(
         lower,
       ))
   ) {
@@ -187,7 +240,7 @@ export function parseTrainingChatCommand(text: string): ParsedTrainingCommand {
 
   // Explicit start / train continuously command
   const isStartCommand =
-    /\b(?:start|resume|enable|run|begin)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+|llm\s+|ai\s+|model\s+)?training(?:\s+loop)?\b/i.test(
+    /\b(?:start|enable|run|begin)\s+(?:the\s+)?(?:continuous\s+)?(?:chatbot\s+|llm\s+|ai\s+|model\s+)?training(?:\s+loop)?\b/i.test(
       lower,
     ) ||
     /\btraining\s+(?:of\s+(?:the\s+|my\s+)?(?:llm|chatbot|ai|model|assistant|kestrel)\s+)?(?:should\s+be\s+|is\s+|to\s+be\s+)?(?:started|running|active|initiated|begun)\b/i.test(
@@ -293,9 +346,42 @@ export interface TrainingResearchDependencies {
   }) => Promise<{ topic: string; category: string }[]>;
 }
 
+async function researchTopicIndependently(input: {
+  topic: string;
+  category: string;
+  existingSummary?: string;
+  liveNewsContext?: string;
+}): Promise<VerifiedResearchResult> {
+  const evidence = await fetchWikipediaAndGoogleEvidence(input.topic);
+  const cleanSummary = evidence.contextText
+    .replace(/^(?:Wikipedia|DuckDuckGo Reference|DuckDuckGo|MDN Web Docs|StackOverflow|Live News)\s*(?:\([^)]+\)|—[^:]+)?:\s*/gim, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (evidence.sources.length === 0 || cleanSummary.length < 80) {
+    return {
+      verified: false,
+      topic: input.topic,
+      category: input.category,
+      summary: '',
+      confidence: 0,
+      sources: [],
+      rejectionReason: 'Authoritative Wikipedia/News search returned insufficient verifiable extracts.',
+    };
+  }
+
+  return {
+    verified: true,
+    topic: input.topic.trim().slice(0, 220),
+    category: input.category.trim().slice(0, 58),
+    summary: cleanSummary.slice(0, 1500),
+    confidence: 0.9,
+    sources: evidence.sources,
+  };
+}
+
 const DEFAULT_DEPS: TrainingResearchDependencies = {
-  researchTopic: researchAndVerifyTopicFromGoogle,
-  embed: embedText,
+  researchTopic: researchTopicIndependently,
   fetchNews: async (query: string) => {
     const items = await fetchLiveConfirmedNews(query);
     if (items.length === 0) return undefined;
@@ -304,7 +390,6 @@ const DEFAULT_DEPS: TrainingResearchDependencies = {
       .map((it) => `- ${it.title} (${it.publisher}, ${it.pubDate}): ${it.snippet}`)
       .join('\n');
   },
-  expandTopics: generateMoreTrainingTopics,
 };
 
 let loopTimer: ReturnType<typeof setTimeout> | null = null;
@@ -901,6 +986,9 @@ export function initTrainingLoopOnServerStart(): void {
 
   ensureBaselineVerifiedSeeds();
 
-  // Kick off background continuous training loop gently 3s after server boot
+  // Initialize & auto-resume Continuous LLM Training & Knowledge Engine (unless explicitly stopped)
+  initContinuousTrainingEngineOnBoot();
+
+  // Kick off background continuous research loop gently 3s after server boot
   startTrainingLoop({ delayMsOverride: 3000, intervalSeconds: 45, immediate: false });
 }

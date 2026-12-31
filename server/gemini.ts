@@ -556,8 +556,20 @@ export async function generateChatGptStyleReply(input: {
     Boolean(input.toolContext?.ownerId) &&
     shouldOfferFunctionTools(input.userText);
 
-  const searchTimeoutMs = input.voiceMode ? 4500 : requestedMode === 'deep' ? 12000 : 8500;
-  const directTimeoutMs = input.voiceMode ? 4000 : requestedMode === 'deep' ? 12000 : 8500;
+  const searchTimeoutMs = input.voiceMode
+    ? 5500
+    : requestedMode === 'deep'
+      ? 24000
+      : requestedMode === 'fast'
+        ? 9000
+        : 14000;
+  const directTimeoutMs = input.voiceMode
+    ? 5000
+    : requestedMode === 'deep'
+      ? 24000
+      : requestedMode === 'fast'
+        ? 9000
+        : 14000;
 
   const evidencePromise: Promise<{ contextText: string; sources: GroundingSource[] }> =
     input.preFetchedEvidence && input.preFetchedEvidence.contextText
@@ -852,7 +864,9 @@ export async function generateChatGptStyleReply(input: {
       }
       let emitted = false;
       const attemptTimeoutMs =
-        i === 0 && schedule.length > 1 ? Math.min(params.timeoutMs, 6500) : params.timeoutMs;
+        i === 0 && schedule.length > 1
+          ? Math.min(params.timeoutMs, requestedMode === 'deep' ? 20000 : 13000)
+          : params.timeoutMs;
       try {
         const res = await executeSingleInteractionAttempt({
           model: step.model,
@@ -888,7 +902,7 @@ export async function generateChatGptStyleReply(input: {
             recordQuotaAcrossKnownModels(probe);
             throw new Error(`Gemini ${probe} limit confirmed on ${step.model}; failing over quickly.`);
           }
-          recordModelCooldown(modelCooldowns, step.model, Date.now(), 10 * 60 * 1000);
+          recordModelCooldown(modelCooldowns, step.model, Date.now(), 60_000);
           continue;
         }
         if (isTransientOrQuotaError(err)) {
@@ -1107,7 +1121,7 @@ export async function generateWebsiteHtmlWithGemini(input: {
           recordQuotaAcrossKnownModels(probe);
           break;
         }
-        recordModelCooldown(modelCooldowns, model, Date.now(), 10 * 60 * 1000);
+        recordModelCooldown(modelCooldowns, model, Date.now(), 60_000);
       } else if (isTransientOrQuotaError(err)) {
         recordModelCooldown(modelCooldowns, model, Date.now(), Math.max(DEFAULT_COOLDOWN_MS, 90_000));
       }

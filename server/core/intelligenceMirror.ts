@@ -16,6 +16,7 @@
 
 import type {
   ChatProviderUsed,
+  EpistemicBreakdown,
   GroundingSource,
   VerificationStatus,
 } from '../../src/types/assistant.ts';
@@ -45,7 +46,8 @@ export interface KnowledgeGapReport {
 export interface IntelligenceMirrorEvaluation {
   confidenceTier: KnowledgeConfidenceTier;
   confidenceLabel: string;
-  mirrorScore: number; // 0..100
+  mirrorScore?: number;
+  epistemicBreakdown: EpistemicBreakdown;
   issuesFound: string[];
   repairsApplied: string[];
   verificationChecks: VerificationCheckResult[];
@@ -431,20 +433,42 @@ export function evaluateWithIntelligenceMirror(input: {
     repairsApplied.push('Attached transparent uncertainty & knowledge gap disclosure.');
   }
 
-  // Compute Mirror Quality Score (0..100)
-  let score = 88;
-  if (confidenceTier === 'A') score += 8;
-  if (confidenceTier === 'C') score -= 12;
-  if (confidenceTier === 'D') score -= 28;
-  score -= issuesFound.length * 9;
-  if (repairsApplied.length > 0) score += 4;
-  if (repaired.length < 40 && input.verificationStatus !== 'conversational') score -= 10;
-  const mirrorScore = Math.max(20, Math.min(99, Math.round(score)));
+  // Build explicit tested / untested / assumed breakdown strictly from real verification checks & evidence
+  const tested: string[] = checks
+    .filter((c) => c.ran && c.passed && c.kind !== 'source_urls')
+    .map((c) => `${c.label}: ${c.detail}`);
+  if (input.sources.length > 0 && urlCheck.passed) {
+    tested.push(`Verified ${input.sources.length} traceable source reference(s)`);
+  }
+  if (topScore >= 0.55) {
+    tested.push(`Matched ${input.contextChunks.length} verified knowledge record(s)`);
+  }
+  if (input.hasArtifact) {
+    tested.push('Validated generated artifact structure before delivery');
+  }
+
+  const untested: string[] = checks
+    .filter((c) => !c.passed)
+    .map((c) => `${c.label} flagged: ${c.detail}`);
+  if (tested.length === 0 && input.verificationStatus !== 'conversational') {
+    untested.push('No executable runtime test or primary citation ran in this turn');
+  }
+  for (const topic of knowledgeGaps.missingTopics) {
+    untested.push(`Unverified coverage: ${topic}`);
+  }
+
+  const assumed: string[] = [...knowledgeGaps.assumptionsOrUnverified];
+
+  const epistemicBreakdown: EpistemicBreakdown = {
+    tested: Array.from(new Set(tested)).slice(0, 5),
+    untested: Array.from(new Set(untested)).slice(0, 5),
+    assumed: Array.from(new Set(assumed)).slice(0, 5),
+  };
 
   return {
     confidenceTier,
     confidenceLabel: CONFIDENCE_TIER_LABELS[confidenceTier],
-    mirrorScore,
+    epistemicBreakdown,
     issuesFound,
     repairsApplied,
     verificationChecks: checks,

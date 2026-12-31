@@ -746,6 +746,25 @@ export function toggleMessagePin(
   return { conversation: conv, message: msg };
 }
 
+export function removeMessageArtifact(
+  ownerId: string,
+  conversationId: string,
+  messageId: string,
+): { conversation: Conversation; message: ChatMessage } | null {
+  const store = ensureLoaded();
+  const conv = store.conversations.find(
+    (c) => c.id === conversationId && c.ownerId === ownerId,
+  );
+  if (!conv) return null;
+  const msg = conv.messages.find((m) => m.id === messageId);
+  if (!msg) return null;
+
+  delete msg.artifact;
+  conv.updatedAt = new Date().toISOString();
+  persistStore();
+  return { conversation: conv, message: msg };
+}
+
 export function listMemoryNotesForOwner(ownerId: string): MemoryNote[] {
   const store = ensureLoaded();
   return store.memoryNotes.filter((n) => n.ownerId === ownerId);

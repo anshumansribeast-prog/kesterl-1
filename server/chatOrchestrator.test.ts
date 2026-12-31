@@ -167,9 +167,9 @@ test('chatOrchestrator answers general Computer Science questions in English & H
   assert.doesNotMatch(csHi.assistantMessage.content, /how can i help you/i);
 });
 
-test('chatOrchestrator enables live internet lookup for out-of-database general queries', async () => {
-  let receivedEnableGoogleSearch: boolean | undefined;
-  let receivedNeedsWeb: boolean | undefined;
+test('chatOrchestrator routes out-of-database queries independently with live web lookup and 0 Gemini chat calls', async () => {
+  let generateReplyCalls = 0;
+  let fetchEvidenceCalls = 0;
 
   const res = await executeKestrelChatTurn({
     authUser: TEST_USER,
@@ -178,13 +178,15 @@ test('chatOrchestrator enables live internet lookup for out-of-database general 
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
-      generateReply: async (input) => {
-        receivedEnableGoogleSearch = input.enableGoogleSearch;
-        receivedNeedsWeb = input.needsWebEvidence;
+      generateReply: async () => {
+        generateReplyCalls += 1;
+        return { text: 'should not be called' };
+      },
+      fetchEvidence: async () => {
+        fetchEvidenceCalls += 1;
         return {
-          text: 'An operating system manages CPU, memory, storage, and hardware devices so applications can run safely.',
-          modelUsed: 'gemini-2.5-flash',
-          groundedFromGoogle: true,
+          contextText:
+            'Wikipedia (Operating system): An operating system manages CPU, memory, storage, and hardware devices so applications can run safely.',
           sources: [
             {
               title: 'Operating System Overview',
@@ -196,8 +198,10 @@ test('chatOrchestrator enables live internet lookup for out-of-database general 
     },
   });
 
-  assert.equal(receivedEnableGoogleSearch, true);
-  assert.equal(receivedNeedsWeb, true);
+  assert.equal(generateReplyCalls, 0);
+  assert.ok(fetchEvidenceCalls >= 1);
+  assert.equal(res.assistantMessage.providerUsed, 'kestrel-native');
+  assert.equal(res.assistantMessage.verificationStatus, 'verified_web');
   assert.match(res.assistantMessage.content, /operating system/i);
 });
 
@@ -291,8 +295,9 @@ test('buildBilingualSearchQueries normalizes Hindi+English coding and localized 
   assert.equal(detectCodingQueryIntent('What is the capital of France?'), false);
 });
 
-test('chatOrchestrator enables needsWebEvidence when RAG score is weak on unknown technical queries', async () => {
-  let receivedNeedsWeb: boolean | undefined;
+test('chatOrchestrator triggers independent live web lookup when RAG score is weak on unknown technical queries', async () => {
+  let generateReplyCalls = 0;
+  let fetchEvidenceCalls = 0;
 
   const res = await executeKestrelChatTurn({
     authUser: TEST_USER,
@@ -301,12 +306,15 @@ test('chatOrchestrator enables needsWebEvidence when RAG score is weak on unknow
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
-      generateReply: async (input) => {
-        receivedNeedsWeb = input.needsWebEvidence;
+      generateReply: async () => {
+        generateReplyCalls += 1;
+        return { text: 'should not be called' };
+      },
+      fetchEvidence: async () => {
+        fetchEvidenceCalls += 1;
         return {
-          text: 'Raft elects a single leader per term using randomized election timeouts.',
-          modelUsed: 'gemini-3.5-flash-lite',
-          groundedFromGoogle: true,
+          contextText:
+            'Wikipedia (Raft (algorithm)): Raft elects a single leader per term using randomized election timeouts.',
           sources: [
             {
               title: 'Wikipedia — Raft (algorithm)',
@@ -318,7 +326,9 @@ test('chatOrchestrator enables needsWebEvidence when RAG score is weak on unknow
     },
   });
 
-  assert.equal(receivedNeedsWeb, true);
+  assert.equal(generateReplyCalls, 0);
+  assert.ok(fetchEvidenceCalls >= 1);
+  assert.equal(res.assistantMessage.providerUsed, 'kestrel-native');
   assert.equal(res.assistantMessage.verificationStatus, 'verified_web');
   assert.equal(res.assistantMessage.sources?.[0]?.title, 'Wikipedia — Raft (algorithm)');
 });
@@ -459,7 +469,7 @@ test('retrieveContextChunks deduplicates near-identical facts and honors scopedD
   assert.equal(scoped[0].sourceId, 'kdoc-pinned-a');
 });
 
-test('parseImageDataUrlPart validates safe raster images and forwards image attachments + onDelta streaming', async () => {
+test('parseImageDataUrlPart validates safe raster images and independent workspace handles attachments + onDelta streaming', async () => {
   const { parseImageDataUrlPart } = await import('./gemini.ts');
   const { rewindConversationMessages } = await import('./store.ts');
 
@@ -471,7 +481,7 @@ test('parseImageDataUrlPart validates safe raster images and forwards image atta
   assert.equal(parseImageDataUrlPart('https://example.com/img.png'), null);
 
   const streamedDeltas: string[] = [];
-  let capturedImageCount = 0;
+  let generateReplyCalls = 0;
   const convId = `conv-test-vision-${Date.now()}`;
 
   const turn = await executeKestrelChatTurn({
@@ -483,7 +493,7 @@ test('parseImageDataUrlPart validates safe raster images and forwards image atta
         id: 'att-img-1',
         name: 'screen.png',
         mimeType: 'image/png',
-        sizeBytes: 120,
+        sizeBytes: 2048,
         kind: 'image',
         dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
       },
@@ -492,22 +502,17 @@ test('parseImageDataUrlPart validates safe raster images and forwards image atta
     deps: {
       hasGeminiKey: () => true,
       embed: async () => undefined,
-      generateReply: async (input) => {
-        capturedImageCount = (input.attachments ?? []).filter((a) => a.kind === 'image' && Boolean(a.dataUrl)).length;
-        input.onDelta?.('Looks like ');
-        input.onDelta?.('a clean screenshot.');
-        return {
-          text: 'Looks like a clean screenshot.',
-          modelUsed: 'gemini-3.5-flash-lite',
-          groundedFromGoogle: false,
-          sources: [],
-        };
+      generateReply: async () => {
+        generateReplyCalls += 1;
+        return { text: 'should not be called' };
       },
     },
   });
 
-  assert.equal(capturedImageCount, 1);
-  assert.deepEqual(streamedDeltas, ['Looks like ', 'a clean screenshot.']);
+  assert.equal(generateReplyCalls, 0);
+  assert.equal(turn.assistantMessage.providerUsed, 'kestrel-native');
+  assert.match(turn.assistantMessage.content, /screen\.png/);
+  assert.ok(streamedDeltas.length >= 1);
   assert.equal(turn.conversation.messages.length, 2);
 
   const rewound = rewindConversationMessages(TEST_USER.id, convId, 0);
@@ -569,8 +574,8 @@ test('chatOrchestrator answers microorganism and human organ questions thoroughl
   assert.doesNotMatch(organTurn.assistantMessage.content, /day going so far|chat about that/i);
 });
 
-test('chatOrchestrator proactively injects live web evidence into Gemini prompt and falls back cleanly on weak RAG matches', async () => {
-  let capturedPrompt = '';
+test('chatOrchestrator synthesizes live web evidence autonomously without Gemini and falls back cleanly on weak RAG matches', async () => {
+  let generateReplyCalls = 0;
   const liveTurn = await executeKestrelChatTurn({
     authUser: TEST_USER,
     conversationId: `conv-test-live-inject-${Date.now()}`,
@@ -588,24 +593,20 @@ test('chatOrchestrator proactively injects live web evidence into Gemini prompt 
           },
         ],
       }),
-      generateReply: async (input) => {
-        capturedPrompt = input.systemInstruction;
-        return {
-          text: 'JADES-GS-z14-0 is one of the earliest and most distant galaxies ever confirmed by JWST.',
-          modelUsed: 'gemini-3.5-flash-lite',
-          groundedFromGoogle: false,
-          sources: [],
-        };
+      generateReply: async () => {
+        generateReplyCalls += 1;
+        return { text: 'should not be called' };
       },
     },
   });
 
-  assert.match(capturedPrompt, /LIVE INTERNET & REFERENCE EVIDENCE/);
-  assert.match(capturedPrompt, /high-redshift Lyman-break galaxy/);
+  assert.equal(generateReplyCalls, 0);
+  assert.equal(liveTurn.assistantMessage.providerUsed, 'kestrel-native');
+  assert.match(liveTurn.assistantMessage.content, /high-redshift Lyman-break galaxy/);
   assert.equal(liveTurn.assistantMessage.verificationStatus, 'verified_web');
   assert.equal(liveTurn.assistantMessage.sources?.[0]?.uri, 'https://en.wikipedia.org/wiki/JADES-GS-z14-0');
 
-  // Even when a weak partial fact exists (score < 0.54), live web lookup is NOT suppressed on Gemini failure
+  // Even when a weak partial fact exists (score < 0.56), live web lookup runs independently
   const weakPartialFact: VerifiedFact = {
     id: 'fact-weak-partial',
     topic: 'General Cellular Enzyme Overview',
@@ -648,6 +649,70 @@ test('chatOrchestrator proactively injects live web evidence into Gemini prompt 
   assert.equal(weakRagTurn.assistantMessage.verificationStatus, 'verified_web');
   assert.match(weakRagTurn.assistantMessage.content, /oxidative phosphorylation/i);
 });
+
+test('Independent Adaptive Workspace solves compound math + comparison without Gemini or Elo noise and keeps Gemini for Website Builder', async () => {
+  const { splitComparisonEntities } = await import('./newsSync.ts');
+  const entities = splitComparisonEntities(
+    'Calculate 18% of 2400 and compare SQLite vs PostgreSQL briefly',
+    'Calculate 18% of 2400 and compare SQLite vs PostgreSQL briefly',
+  );
+  assert.deepEqual(entities, ['SQLite', 'PostgreSQL']);
+
+  let generateReplyCalls = 0;
+  const compoundTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-compound-${Date.now()}`,
+    userText: 'Calculate 18% of 2400 and compare SQLite vs PostgreSQL briefly',
+    deps: {
+      hasGeminiKey: () => true,
+      generateReply: async () => {
+        generateReplyCalls += 1;
+        return { text: 'should not run' };
+      },
+      fetchEvidence: async () => ({
+        contextText:
+          'Wikipedia (SQLite): SQLite is an embedded serverless SQL database engine stored in a single cross-platform file.\n\nWikipedia (PostgreSQL): PostgreSQL is a client-server open-source object-relational database system built for concurrent ACID workloads.',
+        sources: [
+          { title: 'Wikipedia — SQLite', uri: 'https://en.wikipedia.org/wiki/SQLite' },
+          { title: 'Wikipedia — PostgreSQL', uri: 'https://en.wikipedia.org/wiki/PostgreSQL' },
+        ],
+      }),
+    },
+  });
+
+  assert.equal(generateReplyCalls, 0);
+  assert.equal(compoundTurn.assistantMessage.providerUsed, 'kestrel-native');
+  assert.match(compoundTurn.assistantMessage.content, /432/);
+  assert.match(compoundTurn.assistantMessage.content, /SQLite/);
+  assert.match(compoundTurn.assistantMessage.content, /PostgreSQL/);
+  assert.doesNotMatch(compoundTurn.assistantMessage.content, /Elo rating/i);
+
+  let siteGeminiCalled = false;
+  const siteTurn = await executeKestrelChatTurn({
+    authUser: TEST_USER,
+    conversationId: `conv-test-site-gemini-${Date.now()}`,
+    userText: 'Build a coffee shop website called Cedar Beans',
+    forceRoute: 'website_builder',
+    deps: {
+      hasGeminiKey: () => true,
+      generateWebsiteHtml: async () => {
+        siteGeminiCalled = true;
+        return {
+          title: 'Cedar Beans',
+          replyText: 'Built Cedar Beans website.',
+          modelUsed: 'gemini-helium',
+          html: '<!DOCTYPE html><html><head><title>Cedar Beans</title></head><body><main><h1>Cedar Beans Coffee Roasters</h1><p>Freshly roasted beans daily.</p></main></body></html>',
+        };
+      },
+    },
+  });
+
+  assert.equal(siteGeminiCalled, true);
+  assert.equal(siteTurn.assistantMessage.providerUsed, 'gemini');
+  assert.equal(siteTurn.assistantMessage.verificationStatus, 'website_artifact');
+  assert.ok(siteTurn.assistantMessage.artifact);
+});
+
 
 
 

@@ -251,6 +251,66 @@ export function compressMemoriesToBudget(
   };
 }
 
+export interface MemoryConflictAlert {
+  conflictKey: string;
+  newerNoteId: string;
+  newerContent: string;
+  olderNoteId: string;
+  olderContent: string;
+}
+
+export function detectMemoryConflicts(notes: MemoryNote[]): MemoryConflictAlert[] {
+  const sorted = [...notes].sort(
+    (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0),
+  );
+  const newestByKey = new Map<string, MemoryNote>();
+  const conflicts: MemoryConflictAlert[] = [];
+
+  for (const note of sorted) {
+    const key = inferConflictKey(note.content);
+    if (!key) continue;
+    const scopedKey = `${note.ownerId}::${key}`;
+    const existing = newestByKey.get(scopedKey);
+    if (!existing) {
+      newestByKey.set(scopedKey, note);
+      continue;
+    }
+    if (existing.content.trim().toLowerCase() !== note.content.trim().toLowerCase()) {
+      conflicts.push({
+        conflictKey: key,
+        newerNoteId: existing.id,
+        newerContent: existing.content,
+        olderNoteId: note.id,
+        olderContent: note.content,
+      });
+    }
+  }
+  return conflicts;
+}
+
+export function searchMemoryNotes(
+  notes: MemoryNote[],
+  query: string,
+  limit = 12,
+): MemoryNote[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return notes.slice(0, limit);
+  const layered = mapMemoryNotesToLayers(notes);
+  const byId = new Map(notes.map((n) => [n.id, n]));
+  return layered
+    .map((entry) => ({
+      id: entry.id,
+      score:
+        (entry.content.toLowerCase().includes(q) ? 1 : 0) +
+        scoreMemoryRelevance(entry, query),
+    }))
+    .filter((item) => item.score > 0.45)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((item) => byId.get(item.id)!)
+    .filter(Boolean);
+}
+
 export const memoryLayersModule: VesperCoreModule = {
   id: 'vesper-memory-engine',
   name: 'Vesper Multi-Layer Memory Engine',

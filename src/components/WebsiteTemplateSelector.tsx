@@ -1,22 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
   Eye,
   LayoutGrid,
+  Monitor,
   Play,
   Search,
+  Smartphone,
   Sparkles,
+  Tablet,
   X,
 } from 'lucide-react';
 import {
   filterWebsiteTemplates,
+  getTemplateCardBadgeSummary,
   WEBSITE_TEMPLATE_CATEGORIES,
   WEBSITE_TEMPLATES,
   type WebsiteTemplateCategoryId,
   type WebsiteTemplateLayoutStyle,
   type WebsiteTemplatePalette,
   type WebsiteTemplatePreset,
+  type WebsiteTemplatePreviewViewport,
 } from '../utils/websiteTemplates';
 
 interface WebsiteTemplateSelectorProps {
@@ -30,10 +35,12 @@ function TemplateWireframePreview({
   layoutStyle,
   palette,
   compact = false,
+  previewViewport = 'desktop',
 }: {
   layoutStyle: WebsiteTemplateLayoutStyle;
   palette: WebsiteTemplatePalette;
   compact?: boolean;
+  previewViewport?: WebsiteTemplatePreviewViewport;
 }) {
   const heightClass = compact ? 'h-14' : 'h-32';
   const pad = compact ? 'p-1.5' : 'p-2.5';
@@ -46,12 +53,25 @@ function TemplateWireframePreview({
     borderColor: `${palette.text}1f`,
   };
 
+  const frameWidthClass =
+    !compact && previewViewport === 'mobile'
+      ? 'mx-auto w-[42%] rounded-md border border-black/15 shadow-xs dark:border-white/15'
+      : !compact && previewViewport === 'tablet'
+        ? 'mx-auto w-[68%] rounded-md border border-black/15 shadow-xs dark:border-white/15'
+        : 'w-full';
+
   return (
     <div
-      className={`relative w-full overflow-hidden ${heightClass} ${pad} select-none`}
-      style={{ backgroundColor: palette.bg }}
+      className={`relative w-full overflow-hidden ${heightClass} ${
+        !compact && previewViewport !== 'desktop' ? 'bg-black/[0.04] px-2 pt-2 dark:bg-white/[0.03]' : ''
+      } select-none`}
+      style={!compact && previewViewport !== 'desktop' ? undefined : { backgroundColor: palette.bg }}
       aria-hidden="true"
     >
+      <div
+        className={`relative h-full overflow-hidden ${frameWidthClass} ${pad}`}
+        style={{ backgroundColor: palette.bg }}
+      >
       {/* Top chrome bar */}
       <div className={`flex items-center justify-between ${compact ? 'mb-1.5' : 'mb-2'}`}>
         <div className="flex items-center gap-1">
@@ -403,6 +423,7 @@ function TemplateWireframePreview({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -423,7 +444,7 @@ function PaletteSwatches({ palette }: { palette: WebsiteTemplatePalette }) {
   );
 }
 
-export function WebsiteTemplateSelector({
+export const WebsiteTemplateSelector = memo(function WebsiteTemplateSelector({
   selectedTemplateId,
   onSelectTemplate,
   onBuildTemplateNow,
@@ -432,6 +453,7 @@ export function WebsiteTemplateSelector({
   const [modalOpen, setModalOpen] = useState(false);
   const [activeCategory, setActiveCategory] = useState<WebsiteTemplateCategoryId>('all');
   const [toneFilter, setToneFilter] = useState<'all' | 'light' | 'dark'>('all');
+  const [previewViewport, setPreviewViewport] = useState<WebsiteTemplatePreviewViewport>('desktop');
   const [searchQuery, setSearchQuery] = useState('');
   const [previewTemplateId, setPreviewTemplateId] = useState<string | null>(
     selectedTemplateId,
@@ -531,6 +553,7 @@ export function WebsiteTemplateSelector({
         <div className="flex gap-2 overflow-x-auto pb-1">
           {quickStripTemplates.map((tmpl) => {
             const isSelected = tmpl.id === selectedTemplateId;
+            const badges = getTemplateCardBadgeSummary(tmpl);
             return (
               <button
                 key={tmpl.id}
@@ -538,7 +561,7 @@ export function WebsiteTemplateSelector({
                 aria-pressed={isSelected}
                 data-testid={`quick-template-${tmpl.id}`}
                 onClick={() => onSelectTemplate(isSelected ? null : tmpl)}
-                className={`group flex w-[176px] shrink-0 flex-col overflow-hidden rounded-lg border text-left transition-all ${
+                className={`group flex w-[224px] shrink-0 flex-col overflow-hidden rounded-lg border text-left transition-all ${
                   isSelected
                     ? 'border-[#8B5CF6] ring-1 ring-[#8B5CF6] bg-[#8B5CF6]/5 dark:bg-[#8B5CF6]/12'
                     : 'border-[#D8E0EE] bg-[#F6F8FC] hover:border-[#8B5CF6]/60 dark:border-[#252D40] dark:bg-[#090B12] dark:hover:border-[#8B5CF6]/60'
@@ -557,13 +580,36 @@ export function WebsiteTemplateSelector({
                     </span>
                   )}
                 </div>
-                <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-                  <span className="truncate text-[11px] font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
-                    {tmpl.name}
-                  </span>
-                  <span className="shrink-0 text-[10px] text-[#526079] dark:text-[#929AAF]">
-                    {tmpl.themeTone === 'light' ? 'Light' : 'Dark'}
-                  </span>
+                <div className="flex flex-col gap-1.5 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="truncate text-[11px] font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
+                      {tmpl.name}
+                    </span>
+                    <span className="shrink-0 text-[10px] text-[#526079] dark:text-[#929AAF]">
+                      {tmpl.themeTone === 'light' ? 'Light' : 'Dark'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span
+                      data-testid={`quick-template-category-${tmpl.id}`}
+                      className={`inline-flex min-w-0 items-center truncate rounded-md border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${badges.categoryBadgeClass}`}
+                    >
+                      {badges.categoryLabel}
+                    </span>
+                    <span
+                      data-testid={`quick-template-responsive-${tmpl.id}`}
+                      title="Desktop, tablet, and mobile responsive preview"
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap ${
+                        badges.hasInstantPreview
+                          ? 'border-[#22D3EE]/45 bg-[#22D3EE]/12 text-[#0E7490] dark:text-[#67E8F9]'
+                          : 'border-[#D8E0EE] bg-white text-[#475569] dark:border-[#252D40] dark:bg-[#141A2E] dark:text-[#CBD5E1]'
+                      }`}
+                    >
+                      <Monitor className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <Smartphone className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                      <span>{badges.responsiveShortLabel}</span>
+                    </span>
+                  </div>
                 </div>
               </button>
             );
@@ -610,7 +656,7 @@ export function WebsiteTemplateSelector({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm sm:p-5"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/72 p-3 lg:backdrop-blur-xs sm:p-5"
             role="dialog"
             aria-modal="true"
             aria-label="Choose a website template"
@@ -620,10 +666,10 @@ export function WebsiteTemplateSelector({
           >
           <div className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#D8E0EE] bg-[#F6F8FC] shadow-2xl dark:border-[#252D40] dark:bg-[#090B12]">
             {/* Modal header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D8E0EE] bg-white px-5 py-3.5 dark:border-[#252D40] dark:bg-[#101525]">
-              <div className="min-w-0">
+            <div className="flex items-start justify-between gap-3 border-b border-[#D8E0EE] bg-white px-4 py-3 sm:px-5 sm:py-3.5 dark:border-[#252D40] dark:bg-[#101525]">
+              <div className="min-w-0 flex-1">
                 <h2 className="flex items-center gap-2 text-base font-bold text-[#0F172A] dark:text-[#F5F7FF]">
-                  <Sparkles className="h-4 w-4 text-[#8B5CF6]" />
+                  <Sparkles className="h-4 w-4 shrink-0 text-[#8B5CF6]" />
                   <span>Choose a Website Template</span>
                 </h2>
                 <p className="mt-0.5 text-xs text-[#526079] dark:text-[#929AAF]">
@@ -668,6 +714,33 @@ export function WebsiteTemplateSelector({
                       }`}
                     >
                       {tone === 'all' ? 'All Tones' : tone === 'light' ? 'Light' : 'Dark'}
+                    </button>
+                  ))}
+                </div>
+                <div
+                  role="group"
+                  aria-label="Preview responsive viewport"
+                  className="flex shrink-0 items-center rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] p-0.5 dark:border-[#252D40] dark:bg-[#090B12]"
+                >
+                  {([
+                    { id: 'desktop', label: 'Desktop', Icon: Monitor },
+                    { id: 'tablet', label: 'Tablet', Icon: Tablet },
+                    { id: 'mobile', label: 'Mobile', Icon: Smartphone },
+                  ] as const).map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={`gallery-viewport-${id}`}
+                      aria-pressed={previewViewport === id}
+                      onClick={() => setPreviewViewport(id)}
+                      className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                        previewViewport === id
+                          ? 'bg-white text-[#0F172A] shadow-xs dark:bg-[#1A2238] dark:text-[#F5F7FF]'
+                          : 'text-[#526079] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]'
+                      }`}
+                    >
+                      <Icon className="h-3 w-3" aria-hidden="true" />
+                      <span className="hidden sm:inline">{label}</span>
                     </button>
                   ))}
                 </div>
@@ -735,6 +808,7 @@ export function WebsiteTemplateSelector({
                   {filteredTemplates.map((tmpl) => {
                     const isFocused = previewTemplate?.id === tmpl.id;
                     const isActiveSelected = selectedTemplateId === tmpl.id;
+                    const badges = getTemplateCardBadgeSummary(tmpl);
                     return (
                       <div
                         key={tmpl.id}
@@ -763,6 +837,7 @@ export function WebsiteTemplateSelector({
                           <TemplateWireframePreview
                             layoutStyle={tmpl.layoutStyle}
                             palette={tmpl.palette}
+                            previewViewport={previewViewport}
                           />
                           {isActiveSelected && (
                             <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-md bg-[#8B5CF6] px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm">
@@ -770,6 +845,20 @@ export function WebsiteTemplateSelector({
                               Selected
                             </span>
                           )}
+                          <span
+                            data-testid={`gallery-template-responsive-${tmpl.id}`}
+                            className={`absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold shadow-xs whitespace-nowrap ${
+                              badges.hasInstantPreview
+                                ? 'border-[#22D3EE]/55 bg-[#090B12]/92 text-[#67E8F9]'
+                                : 'border-white/20 bg-[#090B12]/90 text-[#F5F7FF]'
+                            }`}
+                          >
+                            <Monitor className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <Tablet className="hidden h-3 w-3 shrink-0 sm:inline" aria-hidden="true" />
+                            <Smartphone className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="sm:hidden">{badges.responsiveShortLabel}</span>
+                            <span className="hidden sm:inline">{badges.responsiveLabel}</span>
+                          </span>
                         </div>
                         <div className="flex flex-1 flex-col p-3.5">
                           <div className="flex items-start justify-between gap-2">
@@ -778,9 +867,17 @@ export function WebsiteTemplateSelector({
                             </h3>
                             <PaletteSwatches palette={tmpl.palette} />
                           </div>
-                          <p className="mt-0.5 text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
-                            {tmpl.category} · {tmpl.layoutLabel} · {tmpl.themeTone === 'light' ? 'Light' : 'Dark'}
-                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span
+                              data-testid={`gallery-template-category-${tmpl.id}`}
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${badges.categoryBadgeClass}`}
+                            >
+                              {badges.categoryLabel}
+                            </span>
+                            <span className="text-[11px] font-medium text-[#526079] dark:text-[#929AAF]">
+                              {tmpl.layoutLabel} · {tmpl.themeTone === 'light' ? 'Light' : 'Dark'}
+                            </span>
+                          </div>
                           <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#526079] dark:text-[#B4BED4]">
                             {tmpl.description}
                           </p>
@@ -797,8 +894,8 @@ export function WebsiteTemplateSelector({
 
             {/* Bottom preview & action bar */}
             {previewTemplate && (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#D8E0EE] bg-white px-5 py-3.5 dark:border-[#252D40] dark:bg-[#101525]">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-col gap-3 border-t border-[#D8E0EE] bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:py-3.5 dark:border-[#252D40] dark:bg-[#101525]">
+                <div className="min-w-0 sm:flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-[#0F172A] dark:text-[#F5F7FF]">
                       {previewTemplate.name}
@@ -812,7 +909,7 @@ export function WebsiteTemplateSelector({
                     Sections: {previewTemplate.sections.join(' → ')}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2 sm:shrink-0">
                   {previewTemplate.hasInstantPreview && onPreviewTemplate && (
                     <button
                       type="button"
@@ -862,4 +959,4 @@ export function WebsiteTemplateSelector({
       )}
     </>
   );
-}
+});

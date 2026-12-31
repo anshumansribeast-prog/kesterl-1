@@ -96,6 +96,7 @@ import {
   listProjectProfiles,
   persistStore,
   redeemAdminInvite,
+  removeMessageArtifact,
   revokeAdminAccessOrInvite,
   rewindConversationMessages,
   saveProjectAuditReport,
@@ -121,6 +122,18 @@ import {
   startTrainingLoop,
   stopTrainingLoop,
 } from './server/trainingLoop.ts';
+import {
+  acquireLabDatasetNow,
+  activateLabModelVersion,
+  evaluateLabModelNow,
+  getLabOverview,
+  pauseContinuousEngine,
+  resumeContinuousEngine,
+  rollbackLabModelVersion,
+  runSingleContinuousCycle,
+  startContinuousEngine,
+  stopContinuousEngine,
+} from './server/training/continuousEngine.ts';
 import { extractReadableError } from './src/utils/modelRouter.ts';
 import {
   reviewImprovementProposal,
@@ -152,8 +165,10 @@ import {
 } from './server/knowledge/refreshPipeline.ts';
 import {
   consumeDailyQuota,
+  refundDailyQuota,
   addPaymentMethod,
   deletePaymentMethod,
+  deleteSqlProject,
   getDailyUsage,
   getDatabaseDiagnostics,
   getEvaluationSummary,
@@ -310,9 +325,7 @@ async function requireAuth(
     res.status(401).json({ error: 'Session expired or invalid. Please sign in.' });
     return;
   }
-  const isOwnerSession =
-    verified.user.id === ADMIN_USER_ID ||
-    verified.user.email.toLowerCase() === HEAD_ADMIN_EMAIL;
+  const isOwnerSession = verified.user.id === ADMIN_USER_ID;
 
   if (!isOwnerSession) {
     const dbUser = findUserById(verified.user.id);
@@ -327,7 +340,7 @@ async function requireAuth(
       email: dbUser.email,
       role: syncedRole,
       adminTier: syncedRole === 'admin' ? dbUser.adminTier || 'granted' : undefined,
-      isHeadAdmin: false,
+      isHeadAdmin: syncedRole === 'admin' && dbUser.adminTier === 'head',
       ...(dbUser.isGuest ? { isGuest: true } : {}),
     };
   } else if (verified.user.role === 'admin') {
@@ -506,13 +519,14 @@ async function createApp() {
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self';",
+      "default-src 'self'; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; frame-src 'self' blob: data:; frame-ancestors 'self'; object-src 'none'; base-uri 'self';",
     );
     if (req.path.startsWith('/api')) {
       res.setHeader('Cache-Control', 'no-store');
@@ -571,15 +585,16 @@ async function createApp() {
 
   // Sliding-window rate limiters for sensitive routes
   const authLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 40, keyPrefix: 'auth' });
+  const adminAuthLimiter = createRateLimiter({ windowMs: 5 * 60_000, maxRequests: 10, keyPrefix: 'admin-auth' });
   const chatLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60, keyPrefix: 'chat' });
   const uploadLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 25, keyPrefix: 'upload' });
   const modelTestLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 15, keyPrefix: 'model-test' });
   const apiV1Limiter = createRateLimiter({ windowMs: 60_000, maxRequests: 60, keyPrefix: 'api-v1' });
   app.use('/api/auth/login', authLimiter);
   app.use('/api/auth/register', authLimiter);
-  app.use('/api/auth/admin-login', authLimiter);
-  app.use('/api/auth/admin-claim', authLimiter);
-  app.use('/api/auth/redeem-admin-code', authLimiter);
+  app.use('/api/auth/admin-login', adminAuthLimiter);
+  app.use('/api/auth/admin-claim', adminAuthLimiter);
+  app.use('/api/auth/redeem-admin-code', adminAuthLimiter);
   app.use('/api/auth/request-admin-access', authLimiter);
   app.use('/api/auth/guest', authLimiter);
   app.use('/api/auth/firebase', authLimiter);
@@ -779,21 +794,44 @@ async function createApp() {
   });
 
   app.post('/api/v1/files', requireV1Scope('files:write'), async (req: AuthenticatedRequest, res) => {
-    const { name, mimeType, base64Data, projectId } = req.body ?? {};
-    if (typeof name !== 'string' || typeof mimeType !== 'string' || typeof base64Data !== 'string') {
-      res.status(400).json({ error: 'name, mimeType, and base64Data are required.' });
+    const { name, filename, title, content, mimeType, base64Data, projectId } = req.body ?? {};
+    const resolvedTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 140) : '';
+    const resolvedName =
+      typeof name === 'string' && name.trim()
+        ? name.trim().slice(0, 140)
+        : typeof filename === 'string' && filename.trim()
+          ? filename.trim().slice(0, 140)
+          : resolvedTitle
+            ? `${resolvedTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80) || 'document'}.md`
+            : '';
+
+    let resolvedMimeType = typeof mimeType === 'string' && mimeType.trim() ? mimeType.trim() : '';
+    let resolvedBase64Data = typeof base64Data === 'string' ? base64Data : '';
+
+    if (!resolvedBase64Data && typeof content === 'string' && content.trim()) {
+      const normalizedText = resolvedTitle && !content.trim().startsWith('#')
+        ? `# ${resolvedTitle}\n\n${content}`
+        : content;
+      resolvedBase64Data = Buffer.from(normalizedText, 'utf8').toString('base64');
+      if (!resolvedMimeType) {
+        resolvedMimeType = resolvedName.toLowerCase().endsWith('.md') ? 'text/markdown' : 'text/plain';
+      }
+    }
+
+    if (!resolvedName || !resolvedMimeType || !resolvedBase64Data) {
+      res.status(400).json({ error: 'Provide either (name, mimeType, base64Data) or (filename/title, content).' });
       return;
     }
-    if (base64Data.length > 14_000_000) {
+    if (resolvedBase64Data.length > 14_000_000) {
       res.status(413).json({ error: 'Encoded file payload exceeds the API upload limit.' });
       return;
     }
     try {
       const file = await saveUserUploadedFile({
         ownerId: req.authUser!.id,
-        originalName: name,
-        mimeType,
-        base64Data,
+        originalName: resolvedName,
+        mimeType: resolvedMimeType,
+        base64Data: resolvedBase64Data,
         projectId: typeof projectId === 'string' ? projectId : null,
       });
       res.status(201).json({
@@ -1012,6 +1050,7 @@ async function createApp() {
         success: false,
         errorMessage: error instanceof Error ? error.message : 'provider request failed',
       });
+      refundDailyQuota(user.id, 'message');
       logger.error('api-v1-chat', 'Chat completion request failed.', { requestId, userId: user.id });
       if (res.headersSent) {
         if (!res.writableEnded && !res.destroyed) {
@@ -1259,10 +1298,15 @@ async function createApp() {
       res.status(404).json({ error: 'Export file not found or expired.' });
       return;
     }
+    const safeFilename = path
+      .basename(file.filename || 'vesper-export.txt')
+      .replace(/[^\w.\- ]+/g, '_')
+      .slice(0, 120);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', file.mimeType);
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${file.filename.replace(/"/g, '')}"`,
+      `attachment; filename="${safeFilename}"`,
     );
     res.send(file.buffer);
   });
@@ -1467,6 +1511,11 @@ async function createApp() {
     const validation = validateRegistrationInput(name, email, password);
     if (!validation.valid || !validation.name || !validation.email) {
       res.status(400).json({ error: validation.error || 'Invalid account details.' });
+      return;
+    }
+
+    if (validation.email.toLowerCase() === HEAD_ADMIN_EMAIL.toLowerCase()) {
+      res.status(409).json({ error: 'This email is reserved for the workspace administrator.' });
       return;
     }
 
@@ -1906,6 +1955,7 @@ async function createApp() {
         snapshot: outcome.snapshot,
       });
     } catch (err) {
+      refundDailyQuota(authUser.id, isImageRequest ? 'image' : 'message');
       const messageText = extractReadableError(err) || 'Chat generation failed.';
       broadcastToUser(
         authUser.id,
@@ -2149,6 +2199,7 @@ async function createApp() {
         res.end();
       }
     } catch (err) {
+      refundDailyQuota(authUser.id, isImageRequest ? 'image' : 'message');
       if (clientDisconnected || abortController.signal.aborted) {
         return;
       }
@@ -2530,6 +2581,28 @@ async function createApp() {
     },
   );
 
+  app.delete(
+    '/api/conversations/:id/messages/:messageId/artifact',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const authUser = req.authUser!;
+      const result = removeMessageArtifact(
+        authUser.id,
+        req.params.id,
+        req.params.messageId,
+      );
+      if (!result) {
+        res.status(404).json({ error: 'Conversation or message not found.' });
+        return;
+      }
+      res.json({
+        conversation: result.conversation,
+        message: result.message,
+        snapshot: getSnapshotForUser(authUser),
+      });
+    },
+  );
+
   app.get('/api/ai-database', requireAuth, (_req, res) => {
     const store = getStore();
     res.json({
@@ -2853,6 +2926,88 @@ async function createApp() {
     });
   });
 
+  // -------------------------------------------------------------------------
+  // Vesper Intelligence Lab — Continuous LLM Training & Versioning Endpoints
+  // -------------------------------------------------------------------------
+
+  app.get('/api/training/lab/overview', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const refreshHardware = req.query.refreshHardware === '1';
+    const overview = await getLabOverview({ refreshHardware });
+    res.json({ overview });
+  });
+
+  app.post('/api/training/lab/start', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const runImmediate = Boolean(req.body?.runImmediate);
+    const result = await startContinuousEngine({ runImmediate });
+    startTrainingLoop({ immediate: false, intervalSeconds: 45 });
+    const overview = await getLabOverview();
+    res.json({ ...result, overview });
+  });
+
+  app.post('/api/training/lab/pause', requireAdmin, async (_req: AuthenticatedRequest, res) => {
+    const run = pauseContinuousEngine('Paused via Vesper Intelligence Lab');
+    const overview = await getLabOverview();
+    res.json({ ok: true, run, overview });
+  });
+
+  app.post('/api/training/lab/resume', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const runImmediate = Boolean(req.body?.runImmediate);
+    const result = await resumeContinuousEngine('Resumed via Vesper Intelligence Lab', {
+      runImmediate,
+    });
+    startTrainingLoop({ immediate: false, intervalSeconds: 45 });
+    const overview = await getLabOverview();
+    res.json({ ...result, overview });
+  });
+
+  app.post('/api/training/lab/stop', requireAdmin, async (_req: AuthenticatedRequest, res) => {
+    const run = stopContinuousEngine('VESPER, STOP TRAINING via Intelligence Lab');
+    stopTrainingLoop('Stopped via Vesper Intelligence Lab');
+    const overview = await getLabOverview();
+    res.json({ ok: true, run, overview });
+  });
+
+  app.post('/api/training/lab/cycle', requireAdmin, async (_req: AuthenticatedRequest, res) => {
+    const cycleResult = await runSingleContinuousCycle();
+    const overview = await getLabOverview();
+    res.json({ ...cycleResult, overview });
+  });
+
+  app.post('/api/training/lab/acquire', requireAdmin, async (_req: AuthenticatedRequest, res) => {
+    const acquired = await acquireLabDatasetNow();
+    const overview = await getLabOverview();
+    res.json({ ...acquired, overview });
+  });
+
+  app.post('/api/training/lab/evaluate', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : undefined;
+    const evaluation = await evaluateLabModelNow(version || undefined);
+    const overview = await getLabOverview();
+    res.json({ ...evaluation, overview });
+  });
+
+  app.post('/api/training/lab/rollback', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : undefined;
+    const rollback = rollbackLabModelVersion(version || undefined);
+    const overview = await getLabOverview();
+    res.status(rollback.ok ? 200 : 400).json({ ...rollback, overview });
+  });
+
+  app.post('/api/training/lab/activate', requireAdmin, async (req: AuthenticatedRequest, res) => {
+    const versionId = typeof req.body?.versionId === 'string' ? req.body.versionId.trim() : '';
+    if (!versionId) {
+      res.status(400).json({ error: 'versionId is required.' });
+      return;
+    }
+    const activated = activateLabModelVersion(versionId);
+    if (!activated) {
+      res.status(404).json({ error: 'Model version not found.' });
+      return;
+    }
+    const overview = await getLabOverview();
+    res.json({ ok: true, activated, overview });
+  });
+
   app.get(
     '/api/admin/access',
     requireAdmin,
@@ -3117,6 +3272,7 @@ async function createApp() {
         snapshot: getSnapshotForUser(authUser),
       });
     } catch (err) {
+      refundDailyQuota(authUser.id, 'image');
       res.status(502).json({
         error: extractReadableError(err) || 'Image generation failed.',
       });
@@ -3580,6 +3736,24 @@ async function createApp() {
       const sqlProjects = listSqlProjects(req.authUser!.id);
       res.status(201).json({
         project: saved,
+        sqlProjects,
+        projectContinuity: sqlProjects.map(extractProjectContinuityFromRecord),
+      });
+    },
+  );
+
+  app.delete(
+    '/api/projects/sql/:id',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      const removed = deleteSqlProject(req.authUser!.id, String(req.params.id));
+      if (!removed) {
+        res.status(404).json({ error: 'Project not found.' });
+        return;
+      }
+      const sqlProjects = listSqlProjects(req.authUser!.id);
+      res.json({
+        deleted: true,
         sqlProjects,
         projectContinuity: sqlProjects.map(extractProjectContinuityFromRecord),
       });

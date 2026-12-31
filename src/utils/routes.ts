@@ -6,6 +6,7 @@ export const VIEW_PATHS: Record<WorkspaceView, string> = {
   memory: '/memory',
   audits: '/audits',
   greetings: '/greetings',
+  lab: '/lab',
   studio: '/studio',
   settings: '/settings',
   backend: '/backend',
@@ -38,6 +39,7 @@ export function resolveViewFromPathname(
   if (normalized === '/studio' || normalized === '/video') return 'studio';
   if (normalized === '/audits') return isAdmin ? 'audits' : 'chat';
   if (normalized === '/greetings') return isAdmin ? 'greetings' : 'chat';
+  if (normalized === '/lab') return isAdmin ? 'lab' : 'chat';
   return 'chat';
 }
 
@@ -66,6 +68,7 @@ export function normalizeLegacyPathnameToHash(
     trimmed === '/memory' ||
     trimmed === '/audits' ||
     trimmed === '/greetings' ||
+    trimmed === '/lab' ||
     trimmed === '/studio' ||
     trimmed === '/settings' ||
     trimmed === '/backend' ||

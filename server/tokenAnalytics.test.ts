@@ -7,6 +7,7 @@ import {
 } from '../src/utils/tokenAnalytics.ts';
 import {
   consumeDailyQuota,
+  refundDailyQuota,
   getDailyUsage,
   initSqliteDb,
   listUserTokenEventsSince,
@@ -130,6 +131,26 @@ test('sqlite persists and retrieves user-scoped token breakdown events', () => {
 
   const usage = getDailyUsage('u_pro', 'pro', false);
   assert.equal(usage.tokensUsed, 1000);
+
+  resetSqliteDbForTests();
+});
+
+test('refundDailyQuota restores message and image quota without dropping below zero', () => {
+  resetSqliteDbForTests();
+  initSqliteDb(':memory:');
+
+  consumeDailyQuota('u_free', 'free', false, 'message');
+  consumeDailyQuota('u_free', 'free', false, 'image');
+  assert.equal(getDailyUsage('u_free', 'free', false).messagesUsed, 1);
+  assert.equal(getDailyUsage('u_free', 'free', false).imagesUsed, 1);
+
+  refundDailyQuota('u_free', 'message');
+  refundDailyQuota('u_free', 'message');
+  refundDailyQuota('u_free', 'image');
+
+  const after = getDailyUsage('u_free', 'free', false);
+  assert.equal(after.messagesUsed, 0);
+  assert.equal(after.imagesUsed, 0);
 
   resetSqliteDbForTests();
 });

@@ -23,6 +23,7 @@ import { SettingsView } from './components/SettingsView';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { VideoStudioView } from './components/VideoStudioView';
+import { VesperIntelligenceLabView } from './components/VesperIntelligenceLabView';
 import { BackendConsoleView } from './components/BackendConsoleView';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
 import {
@@ -113,6 +114,8 @@ export default function App() {
 
   const location = useLocation();
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const pathnameRef = useRef(location.pathname);
   pathnameRef.current = location.pathname;
 
@@ -203,6 +206,9 @@ export default function App() {
     saveVoiceSettings(next);
   }, []);
 
+  const lastSyncedOfflineSnapRef = useRef<AssistantStateSnapshot | null>(null);
+  const offlineSyncIdleTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     try {
       window.localStorage.removeItem('kestrel_session_start_time');
@@ -210,17 +216,44 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    if (isFirebaseConfigured && !isNavigatorOffline()) {
-      testFirestoreConnection();
-    }
+  }, []);
+
+  const scheduleOfflineCacheSync = useCallback(
+    (token: string, nextSnapshot: AssistantStateSnapshot, immediate = false) => {
+      lastSyncedOfflineSnapRef.current = nextSnapshot;
+      if (offlineSyncIdleTimerRef.current !== null) {
+        window.clearTimeout(offlineSyncIdleTimerRef.current);
+        offlineSyncIdleTimerRef.current = null;
+      }
+      if (immediate) {
+        syncSnapshotToOfflineCache(
+          toOfflineCacheHandle(token, nextSnapshot.user.id),
+          nextSnapshot,
+        );
+        return;
+      }
+      offlineSyncIdleTimerRef.current = window.setTimeout(() => {
+        offlineSyncIdleTimerRef.current = null;
+        syncSnapshotToOfflineCache(
+          toOfflineCacheHandle(token, nextSnapshot.user.id),
+          nextSnapshot,
+        );
+      }, 120);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (offlineSyncIdleTimerRef.current !== null) {
+        window.clearTimeout(offlineSyncIdleTimerRef.current);
+      }
+    };
   }, []);
 
   const applyAuthenticatedSnapshot = useCallback(
     (token: string, nextSnapshot: AssistantStateSnapshot) => {
-      syncSnapshotToOfflineCache(
-        toOfflineCacheHandle(token, nextSnapshot.user.id),
-        nextSnapshot,
-      );
+      scheduleOfflineCacheSync(token, nextSnapshot);
       setAuthToken(token);
       setSnapshot(nextSnapshot);
       const currentPath = pathnameRef.current.toLowerCase();
@@ -241,12 +274,12 @@ export default function App() {
         currentPath === '/auth' ||
         currentPath === '/login'
       ) {
-        navigate(pathForView('chat', resolvedConvId), { replace: true });
+        navigateRef.current(pathForView('chat', resolvedConvId), { replace: true });
       }
       setChatError(null);
       setChatErrorCode(null);
     },
-    [navigate],
+    [scheduleOfflineCacheSync],
   );
 
   const clearLocalSession = useCallback(() => {
@@ -264,8 +297,8 @@ export default function App() {
     setLastFailedSend(null);
     setChatError(null);
     setChatErrorCode(null);
-    navigate(AUTH_PATH, { replace: true });
-  }, [navigate]);
+    navigateRef.current(AUTH_PATH, { replace: true });
+  }, []);
 
   const renewFirebaseSession = useCallback(async (): Promise<{
     token: string;
@@ -286,10 +319,7 @@ export default function App() {
         snapshot?: AssistantStateSnapshot;
       }>(res);
       if (typeof data.token === 'string' && data.snapshot) {
-        syncSnapshotToOfflineCache(
-          toOfflineCacheHandle(data.token, data.snapshot.user.id),
-          data.snapshot,
-        );
+        scheduleOfflineCacheSync(data.token, data.snapshot);
         setAuthToken(data.token);
         setSnapshot(data.snapshot);
         return {
@@ -301,7 +331,7 @@ export default function App() {
       // Renewal failed; caller handles sign-out fallback
     }
     return null;
-  }, []);
+  }, [scheduleOfflineCacheSync]);
 
   const fetchAuthStatus = useCallback(async () => {
     try {
@@ -338,18 +368,18 @@ export default function App() {
     }
   }, [applyAuthenticatedSnapshot, renewFirebaseSession]);
 
+  const didInitAuthRef = useRef(false);
   useEffect(() => {
+    if (didInitAuthRef.current) return;
+    didInitAuthRef.current = true;
     fetchAuthStatus();
   }, [fetchAuthStatus]);
 
   useEffect(() => {
-    if (authToken && snapshot) {
-      syncSnapshotToOfflineCache(
-        toOfflineCacheHandle(authToken, snapshot.user.id),
-        snapshot,
-      );
+    if (authToken && snapshot && lastSyncedOfflineSnapRef.current !== snapshot) {
+      scheduleOfflineCacheSync(authToken, snapshot);
     }
-  }, [authToken, snapshot]);
+  }, [authToken, snapshot, scheduleOfflineCacheSync]);
 
   useEffect(() => {
     if (authToken) {
@@ -380,9 +410,17 @@ export default function App() {
     [authToken, renewFirebaseSession, clearLocalSession],
   );
 
-  // Sync subscription ledger, saved payment methods & Stripe status when authenticated
+  // Sync subscription ledger, saved payment methods & Stripe status once per active auth session
+  const lastFetchedSubUserIdRef = useRef<string | null>(null);
+  const currentUserId = snapshot?.user?.id ?? null;
   useEffect(() => {
-    if (!authToken) return;
+    if (!authToken || !currentUserId) {
+      lastFetchedSubUserIdRef.current = null;
+      return;
+    }
+    const sessionKey = `${authToken}:${currentUserId}`;
+    if (lastFetchedSubUserIdRef.current === sessionKey) return;
+    lastFetchedSubUserIdRef.current = sessionKey;
     authFetch('/api/subscription')
       .then((res) =>
         res.ok
@@ -400,7 +438,7 @@ export default function App() {
         if (data.stripeStatus) setStripeStatus(data.stripeStatus);
       })
       .catch(() => {});
-  }, [authToken, authFetch]);
+  }, [authToken, currentUserId, authFetch]);
 
   // Verify returning Stripe Checkout sessions (?stripe=success&session_id=cs_...)
   const stripeVerifyHandledRef = useRef(false);
@@ -686,6 +724,10 @@ export default function App() {
     }
     if (hydratedFirebaseUidRef.current === uid) return;
     hydratedFirebaseUidRef.current = uid;
+
+    if (isFirebaseConfigured && !isNavigatorOffline()) {
+      testFirestoreConnection();
+    }
 
     Promise.all([
       fetchFirestoreFacts(),
@@ -1068,12 +1110,10 @@ export default function App() {
     };
 
     try {
-      const resolvedRoute =
-        forceRoute === 'image'
-          ? 'image'
-          : isAdmin
-            ? forceRoute
-            : 'auto';
+      const resolvedRoute: ForceRouteMode =
+        forceRoute === 'image' || forceRoute === 'website_builder'
+          ? forceRoute
+          : 'auto';
 
       const res = await authFetch('/api/chat/stream', {
         method: 'POST',
@@ -1320,6 +1360,54 @@ export default function App() {
     } catch {
       if (previousSnapshot) setSnapshot(previousSnapshot);
       setChatError('Could not update pinned message. Please try again.');
+    }
+  };
+
+  const handleRemoveMessageArtifact = async (messageId: string) => {
+    if (!activeConversation) return;
+    const convId = activeConversation.id;
+
+    let nextLocalSnapshot: AssistantStateSnapshot | null = null;
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      const updated: AssistantStateSnapshot = {
+        ...prev,
+        conversations: prev.conversations.map((conv) =>
+          conv.id !== convId
+            ? conv
+            : {
+                ...conv,
+                messages: conv.messages.map((m) =>
+                  m.id !== messageId ? m : { ...m, artifact: undefined },
+                ),
+              },
+        ),
+      };
+      nextLocalSnapshot = updated;
+      return updated;
+    });
+
+    if (nextLocalSnapshot && authToken) {
+      scheduleOfflineCacheSync(authToken, nextLocalSnapshot, true);
+    }
+
+    try {
+      const res = await authFetch(
+        `/api/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(messageId)}/artifact`,
+        {
+          method: 'DELETE',
+        },
+      );
+      if (res.ok) {
+        const data = await safeParseJsonResponse<{
+          snapshot?: AssistantStateSnapshot;
+        }>(res, 'Could not remove HTML file.');
+        if (data.snapshot) {
+          setSnapshot(data.snapshot);
+        }
+      }
+    } catch {
+      // Local removal stays intact when offline
     }
   };
 
@@ -1728,7 +1816,7 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#F6F8FC] text-sm text-[#526079] dark:bg-[#090B12] dark:text-[#929AAF]">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 bg-[#F6F8FC] text-sm text-[#526079] dark:bg-[#090B12] dark:text-[#929AAF]">
         <div className="flex items-center gap-1.5" aria-hidden="true">
           <span className="vesper-dot-1 h-2 w-2 rounded-full bg-[#8B5CF6]" />
           <span className="vesper-dot-2 h-2 w-2 rounded-full bg-[#B9A2FF]" />
@@ -1743,7 +1831,7 @@ export default function App() {
 
   if (loadError) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-[#F6F8FC] px-4 text-center dark:bg-[#090B12]">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 bg-[#F6F8FC] px-4 text-center dark:bg-[#090B12]">
         <p className="text-sm font-medium text-[#0F172A] dark:text-[#F5F7FF]">
           {loadError}
         </p>
@@ -1835,6 +1923,8 @@ export default function App() {
       onRegenerateLast={handleRegenerateLast}
       onEditAndResend={handleEditAndResend}
       onTogglePinMessage={handleTogglePinMessage}
+      conversationId={activeConversation?.id}
+      onRemoveArtifact={handleRemoveMessageArtifact}
       onStopTraining={isAdmin ? handleStopTraining : undefined}
       onSendMessage={handleSendMessage}
       verifiedFacts={snapshot.verifiedFacts ?? []}
@@ -1879,7 +1969,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-[#F6F8FC] text-[#0F172A] dark:bg-[#090B12] dark:text-[#F5F7FF]">
+    <div className="flex h-dvh w-full overflow-hidden bg-[#F6F8FC] text-[#0F172A] dark:bg-[#090B12] dark:text-[#F5F7FF]">
       <Sidebar
         user={snapshot.user}
         activeView={effectiveView}
@@ -1981,6 +2071,16 @@ export default function App() {
               path="/greetings"
               element={
                 isAdmin ? greetingsViewElement : <Navigate to={chatPath} replace />
+              }
+            />
+            <Route
+              path="/lab"
+              element={
+                isAdmin ? (
+                  <VesperIntelligenceLabView authFetch={authFetch} />
+                ) : (
+                  <Navigate to={chatPath} replace />
+                )
               }
             />
             <Route

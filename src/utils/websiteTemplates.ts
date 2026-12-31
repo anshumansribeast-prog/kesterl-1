@@ -472,3 +472,48 @@ export function buildPromptWithTemplate(
   ];
   return `${baseRequest}\n\n${directiveLines.join('\n')}`;
 }
+
+export type WebsiteTemplatePreviewViewport = 'desktop' | 'tablet' | 'mobile';
+
+export const TEMPLATE_CATEGORY_BADGE_CLASSES: Record<
+  Exclude<WebsiteTemplateCategoryId, 'all'>,
+  string
+> = {
+  saas: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:border-indigo-400/35 dark:bg-indigo-500/15 dark:text-indigo-200',
+  portfolio:
+    'border-teal-500/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:bg-teal-500/15 dark:text-teal-200',
+  commerce:
+    'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:bg-amber-500/15 dark:text-amber-200',
+  software:
+    'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:border-blue-400/35 dark:bg-blue-500/15 dark:text-blue-200',
+  editorial:
+    'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/35 dark:bg-rose-500/15 dark:text-rose-200',
+  wellness:
+    'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/35 dark:bg-emerald-500/15 dark:text-emerald-200',
+  interactive:
+    'border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-700 dark:border-fuchsia-400/35 dark:bg-fuchsia-500/15 dark:text-fuchsia-200',
+};
+
+export interface TemplateCardBadgeSummary {
+  categoryLabel: string;
+  categoryBadgeClass: string;
+  responsiveLabel: string;
+  responsiveShortLabel: string;
+  breakpoints: readonly WebsiteTemplatePreviewViewport[];
+  hasInstantPreview: boolean;
+}
+
+export function getTemplateCardBadgeSummary(
+  template: WebsiteTemplatePreset,
+): TemplateCardBadgeSummary {
+  return {
+    categoryLabel: template.category,
+    categoryBadgeClass: TEMPLATE_CATEGORY_BADGE_CLASSES[template.categoryId],
+    responsiveLabel: template.hasInstantPreview
+      ? 'Responsive · Live Preview'
+      : 'Responsive Preview',
+    responsiveShortLabel: template.hasInstantPreview ? 'Live · Resp.' : 'Responsive',
+    breakpoints: ['desktop', 'tablet', 'mobile'],
+    hasInstantPreview: Boolean(template.hasInstantPreview),
+  };
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Brain,
   Check,
   GitBranch,
@@ -135,6 +136,33 @@ export function MemoryNotesView({
       return true;
     });
   }, [notes, searchQuery, filterCategory]);
+
+  const memoryConflicts = useMemo(() => {
+    const inferKey = (content: string): string | undefined => {
+      const lower = content.trim().toLowerCase();
+      if (lower.startsWith("user's name is ")) return 'identity:name';
+      if (lower.startsWith('user is based in ')) return 'identity:location';
+      const fav = lower.match(/^user's favorite\s+([a-z ]{2,24})\s+is\s+/);
+      if (fav?.[1]) return `preference:favorite:${fav[1].trim()}`;
+      return undefined;
+    };
+    const sorted = [...notes].sort(
+      (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0),
+    );
+    const seen = new Map<string, MemoryNote>();
+    const found: Array<{ key: string; newer: MemoryNote; older: MemoryNote }> = [];
+    for (const note of sorted) {
+      const key = inferKey(note.content);
+      if (!key) continue;
+      const existing = seen.get(key);
+      if (!existing) {
+        seen.set(key, note);
+      } else if (existing.content.trim().toLowerCase() !== note.content.trim().toLowerCase()) {
+        found.push({ key, newer: existing, older: note });
+      }
+    }
+    return found;
+  }, [notes]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -437,6 +465,39 @@ export function MemoryNotesView({
             ))}
           </div>
         </div>
+
+        {memoryConflicts.length > 0 && (
+          <div
+            role="status"
+            data-testid="memory-conflicts-banner"
+            className="rounded-2xl border border-amber-400/50 bg-amber-50/80 p-4 text-xs text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/35 dark:text-amber-100"
+          >
+            <div className="flex items-center gap-2 font-semibold">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <span>Conflicting Memory Notes Detected ({memoryConflicts.length})</span>
+            </div>
+            <p className="mt-1 text-[11px] text-amber-800 dark:text-amber-200">
+              Vesper treats the most recently updated entry as active. Review or remove older superseded notes below:
+            </p>
+            <ul className="mt-2 space-y-1.5 text-[11px]">
+              {memoryConflicts.map((c) => (
+                <li key={c.older.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-2.5 py-1.5 dark:bg-zinc-900/60">
+                  <span>
+                    <span className="line-through opacity-75">{c.older.content}</span>{' '}
+                    <span className="font-medium">→ Active: {c.newer.content}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void onDeleteNote(c.older.id)}
+                    className="rounded-md bg-amber-600/15 px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-600/25 dark:text-amber-200"
+                  >
+                    Remove Older
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {filteredNotes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-zinc-300 bg-white p-10 text-center dark:border-zinc-800 dark:bg-zinc-900/50">

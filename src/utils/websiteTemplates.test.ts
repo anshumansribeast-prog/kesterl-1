@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   buildPromptWithTemplate,
   filterWebsiteTemplates,
+  getTemplateCardBadgeSummary,
   getWebsiteTemplateById,
+  TEMPLATE_CATEGORY_BADGE_CLASSES,
   WEBSITE_TEMPLATE_CATEGORIES,
   WEBSITE_TEMPLATES,
 } from './websiteTemplates.ts';
@@ -87,4 +89,22 @@ test('buildPromptWithTemplate preserves custom user topic and appends design blu
   const starter = buildPromptWithTemplate(tmpl, '   ');
   assert.ok(starter.startsWith(tmpl.prompt));
   assert.ok(starter.includes(tmpl.styleDirective));
+});
+
+test('getTemplateCardBadgeSummary returns category tag styles and responsive preview badge metadata', () => {
+  for (const cat of WEBSITE_TEMPLATE_CATEGORIES) {
+    assert.ok(TEMPLATE_CATEGORY_BADGE_CLASSES[cat.id], `missing badge class for ${cat.id}`);
+  }
+  for (const tmpl of WEBSITE_TEMPLATES) {
+    const summary = getTemplateCardBadgeSummary(tmpl);
+    assert.equal(summary.categoryLabel, tmpl.category);
+    assert.ok(summary.categoryBadgeClass.includes('dark:'));
+    assert.deepEqual(summary.breakpoints, ['desktop', 'tablet', 'mobile']);
+    assert.equal(summary.hasInstantPreview, Boolean(tmpl.hasInstantPreview));
+    if (tmpl.id === 'cmms-ops') {
+      assert.equal(summary.responsiveLabel, 'Responsive · Live Preview');
+    } else {
+      assert.equal(summary.responsiveLabel, 'Responsive Preview');
+    }
+  }
 });

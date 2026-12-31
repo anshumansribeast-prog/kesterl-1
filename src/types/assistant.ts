@@ -4,6 +4,7 @@ export type WorkspaceView =
   | 'memory'
   | 'audits'
   | 'greetings'
+  | 'lab'
   | 'studio'
   | 'settings'
   | 'backend';
@@ -599,10 +600,24 @@ export type VesperActivityMode =
 
 export type KnowledgeConfidenceTier = 'A' | 'B' | 'C' | 'D';
 
+export interface EpistemicBreakdown {
+  tested: string[];
+  untested: string[];
+  assumed: string[];
+}
+
+export interface TransparentActivitySummary {
+  understood: string;
+  planned: string;
+  executed: string[];
+  verified: string[];
+  remaining: string[];
+}
+
 export interface IntelligenceMirrorTrace {
   confidenceTier: KnowledgeConfidenceTier;
   confidenceLabel: string;
-  mirrorScore: number;
+  mirrorScore?: number;
   issuesFound: string[];
   repairsApplied: string[];
   verificationChecks: Array<{
@@ -612,6 +627,7 @@ export interface IntelligenceMirrorTrace {
     passed: boolean;
     detail: string;
   }>;
+  epistemicBreakdown?: EpistemicBreakdown;
   knowledgeGaps: {
     hasGap: boolean;
     missingTopics: string[];
@@ -744,6 +760,8 @@ export interface ChatMessage {
   confidenceTier?: KnowledgeConfidenceTier;
   confidenceLabel?: string;
   mirrorScore?: number;
+  epistemicBreakdown?: EpistemicBreakdown;
+  activitySummary?: TransparentActivitySummary;
   activityMode?: VesperActivityMode;
   learningTopic?: string;
   learningLevel?: 'beginner' | 'intermediate' | 'advanced';

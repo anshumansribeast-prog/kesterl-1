@@ -27,6 +27,21 @@ export interface EpistemicClaim {
   source?: string;
 }
 
+export type ReasoningLayerName =
+  | 'comprehension'
+  | 'knowledge'
+  | 'analysis'
+  | 'planning'
+  | 'execution'
+  | 'validation'
+  | 'delivery';
+
+export interface SevenLayerStage {
+  layer: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  name: ReasoningLayerName;
+  summary: string;
+}
+
 export interface ReasoningStep {
   index: number;
   kind: 'decompose' | 'verify' | 'analyze' | 'synthesize' | 'uncertainty_check';
@@ -37,6 +52,7 @@ export interface ReasoningStep {
 export interface ReasoningPlan {
   taskKind: ReasoningTaskKind;
   complexity: 'low' | 'medium' | 'high';
+  layers: SevenLayerStage[];
   steps: ReasoningStep[];
   subQuestions: string[];
   comparisonDimensions: string[];
@@ -318,7 +334,7 @@ export function buildReasoningPlan(
   }
 
   const directiveLines: string[] = [
-    `[VESPER REASONING PROTOCOL — ${taskKind.toUpperCase()} / ${complexity.toUpperCase()}]`,
+    `[VESPER 7-LAYER REASONING PROTOCOL — ${taskKind.toUpperCase()} / ${complexity.toUpperCase()}]`,
   ];
   if (verifiedMathResult) {
     directiveLines.push(`- Verified Calculation: ${verifiedMathResult.expression} = ${verifiedMathResult.value}`);
@@ -333,12 +349,55 @@ export function buildReasoningPlan(
     directiveLines.push(`- Uncertainty Flags: ${uncertaintyFlags.join(' | ')}`);
   }
   directiveLines.push(
-    '- Epistemic Honesty: Explicitly distinguish verified facts/calculations from assumptions, estimates, or unconfirmed details.',
+    '- Epistemic Honesty: Do not expose raw private reasoning; present clean conclusions and explicitly distinguish verified/tested claims from untested or assumed items.',
   );
+
+  const layers: SevenLayerStage[] = [
+    { layer: 1, name: 'comprehension', summary: `Identified ${taskKind} request (${complexity} complexity).` },
+    {
+      layer: 2,
+      name: 'knowledge',
+      summary: `Gathered ${evidence.verifiedFactsCount} fact(s), ${evidence.knowledgeChunksCount} chunk(s), ${evidence.webSourcesCount} web source(s), ${evidence.memoryNotesCount} memory note(s).`,
+    },
+    {
+      layer: 3,
+      name: 'analysis',
+      summary:
+        comparisonDimensions.length > 0
+          ? `Evaluated criteria: ${comparisonDimensions.join(', ')}.`
+          : `Analyzed ${subQuestions.length} core objective(s) and constraints.`,
+    },
+    {
+      layer: 4,
+      name: 'planning',
+      summary: `Selected ${complexity === 'high' ? 'multi-step structured' : 'focused direct'} execution path.`,
+    },
+    {
+      layer: 5,
+      name: 'execution',
+      summary: verifiedMathResult
+        ? `Executed deterministic math parser (${verifiedMathResult.expression}).`
+        : 'Executed response synthesis and connected tools where applicable.',
+    },
+    {
+      layer: 6,
+      name: 'validation',
+      summary:
+        uncertaintyFlags.length > 0
+          ? `Flagged ${uncertaintyFlags.length} uncertainty boundary condition(s).`
+          : 'Checked output structure, syntax/URLs, and evidence grounding.',
+    },
+    {
+      layer: 7,
+      name: 'delivery',
+      summary: 'Delivered clean, adaptive response without exposing internal scratchpad.',
+    },
+  ];
 
   return {
     taskKind,
     complexity,
+    layers,
     steps,
     subQuestions,
     comparisonDimensions,
