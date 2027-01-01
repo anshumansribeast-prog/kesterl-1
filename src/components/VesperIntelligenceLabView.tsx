@@ -288,7 +288,7 @@ export function VesperIntelligenceLabView({ authFetch }: VesperIntelligenceLabVi
                 </span>
               </div>
               <p className="text-xs text-[#526079] dark:text-[#929AAF]">
-                Continuous open-corpus dataset acquisition, 18-domain knowledge indexing, neural adapter fine-tuning, regression gating, and versioned checkpoints.
+                Continuous open-corpus dataset acquisition, 18-domain knowledge indexing, statistical n-gram adapter training (optional GPU LoRA script ready), regression gating, and versioned checkpoints.
               </p>
             </div>
 

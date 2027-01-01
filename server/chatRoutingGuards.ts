@@ -23,7 +23,14 @@ export function shouldTreatAsWebsiteFollowUpEdit(input: {
   const text = input.trimmed.trim();
   if (!text) return false;
 
-  const hasWebsiteArtifactInHistory = input.history.some((m) => Boolean(m.artifact));
+  const isWebsiteArtifact = (msg: ChatMessage | undefined): boolean =>
+    Boolean(
+      msg?.artifact?.html &&
+        !msg.artifact.id?.startsWith('video-') &&
+        !msg.artifact.html.includes('data-kestrel-artifact="video"'),
+    );
+
+  const hasWebsiteArtifactInHistory = input.history.some((m) => isWebsiteArtifact(m));
   if (!hasWebsiteArtifactInHistory) return false;
 
   if (!WEBSITE_EDIT_VERBS_OR_TOKENS_PATTERN.test(text)) {
@@ -44,10 +51,10 @@ export function shouldTreatAsWebsiteFollowUpEdit(input: {
   }
 
   // Only treat generic styling/edit phrases ("make it darker", "change the button")
-  // as a website edit when the most recent assistant turn actually produced an artifact.
+  // as a website edit when the most recent assistant turn actually produced a website artifact.
   const assistantMessages = input.history.filter((m) => m.role === 'assistant');
   const lastAssistant = assistantMessages[assistantMessages.length - 1];
-  return Boolean(lastAssistant?.artifact);
+  return isWebsiteArtifact(lastAssistant);
 }
 
 /**

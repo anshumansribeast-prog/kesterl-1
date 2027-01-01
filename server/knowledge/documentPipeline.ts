@@ -250,12 +250,13 @@ export async function retrieveKnowledgeContext(input: {
   const minSimilarity = input.minSimilarity ?? 0.35;
   const db = getSqliteDb();
 
-  // Retrieve user-owned and public chunks
-  const rows = db.prepare(`
+  // Prioritize user-owned chunks so public reference documents never crowd out user uploads
+  const ownerRows = db.prepare(`
     SELECT c.id as chunk_id, c.document_id, c.heading, c.content, c.embedding_json, d.title as doc_title
     FROM knowledge_chunks c
     JOIN knowledge_documents d ON c.document_id = d.id
-    WHERE (c.owner_id = ? OR c.access_scope = 'public_reference')
+    WHERE c.owner_id = ?
+    ORDER BY c.created_at DESC
     LIMIT 200
   `).all(input.ownerId) as Array<{
     chunk_id: string;
@@ -265,6 +266,24 @@ export async function retrieveKnowledgeContext(input: {
     embedding_json: string | null;
     doc_title: string;
   }>;
+
+  const publicRows = db.prepare(`
+    SELECT c.id as chunk_id, c.document_id, c.heading, c.content, c.embedding_json, d.title as doc_title
+    FROM knowledge_chunks c
+    JOIN knowledge_documents d ON c.document_id = d.id
+    WHERE c.access_scope = 'public_reference' AND c.owner_id != ?
+    ORDER BY c.created_at DESC
+    LIMIT 200
+  `).all(input.ownerId) as Array<{
+    chunk_id: string;
+    document_id: string;
+    heading: string;
+    content: string;
+    embedding_json: string | null;
+    doc_title: string;
+  }>;
+
+  const rows = [...ownerRows, ...publicRows];
 
   if (rows.length === 0) return [];
 

@@ -34,7 +34,8 @@ import {
   detectWebsiteIntent,
   needsLiveWebEvidenceQuery,
 } from '../src/utils/knowledgeEngine.ts';
-import { generateImageWithGemini } from './imageGenerator.ts';
+import { generateVectorArtwork } from './imageGenerator.ts';
+import { resolveTurnRoutePrecedence } from './intentPrecedence.ts';
 import { getSubscriptionPlanById } from '../src/utils/subscriptionPlans.ts';
 import { getUserSubscription } from './sqliteDb.ts';
 import {
@@ -742,18 +743,23 @@ export async function executeKestrelChatTurn(input: {
     }
   }
 
-  // 1D. Route Image Generation requests directly when forced or detected cleanly
-  const imgIntent = detectImageGenerationIntent(trimmed);
-  const wantsImageGeneration =
-    input.forceRoute === 'image' || imgIntent.isImage;
+  // 1D. Unified Intent Precedence Resolver (prevents Website/Video/Image cross-hijacking)
+  const routeDecision = resolveTurnRoutePrecedence({
+    trimmed,
+    history,
+    forceRoute: input.forceRoute,
+    isWebsiteAudit: detectWebsiteAuditIntent(trimmed, activeProjects).isAudit,
+  });
+  const wantsImageGeneration = routeDecision.route === 'image_generation';
   if (wantsImageGeneration) {
+    const imgIntent = detectImageGenerationIntent(trimmed);
     const chosenRatio =
       input.imageAspectRatio || imgIntent.aspectRatio || '1:1';
     const promptForImage =
-      (imgIntent.prompt || trimmed).slice(0, 600);
+      (routeDecision.imagePrompt || imgIntent.prompt || trimmed).slice(0, 600);
     const quality: 'standard' | 'hd' =
       isAdmin || plan.allowHdExport ? 'hd' : 'standard';
-    const generatedImg = await generateImageWithGemini({
+    const generatedImg = await generateVectorArtwork({
       prompt: promptForImage,
       aspectRatio: chosenRatio,
       quality,
@@ -792,16 +798,8 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
-  const isWebsiteFollowUpEdit = shouldTreatAsWebsiteFollowUpEdit({
-    trimmed,
-    history,
-    isWebsiteAudit: detectWebsiteAuditIntent(trimmed, activeProjects).isAudit,
-  });
-  const wantsWebsiteBuilderEarly =
-    input.forceRoute === 'website_builder' ||
-    detectWebsiteIntent(trimmed) ||
-    hasWebsiteBuildOrCopySignal(trimmed) ||
-    isWebsiteFollowUpEdit;
+  const isWebsiteFollowUpEdit = routeDecision.isFollowUpWebsiteEdit;
+  const wantsWebsiteBuilderEarly = routeDecision.route === 'website_builder';
   const allConfiguredProjects = listProjectProfiles();
   const mentionsRestrictedProjectDomain =
     !isAdmin &&
@@ -1018,8 +1016,8 @@ export async function executeKestrelChatTurn(input: {
     });
   }
 
-  // 3.9 Route Animated Video requests to live auto-playing Motion Studio player artifact
-  if (detectAnimatedVideoIntent(trimmed)) {
+  // 3.9 Route standalone Animated Video requests via unified precedence resolver
+  if (routeDecision.route === 'animated_video') {
     let project = buildDeterministicStoryboard(trimmed, { sceneCount: 4 });
     let mode: 'ai' | 'built-in' = 'built-in';
     try {

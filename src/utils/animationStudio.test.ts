@@ -121,6 +121,15 @@ test('animationStudio: detects English and Hindi animated video chat requests', 
   assert.equal(detectAnimatedVideoIntent('Create a motion graphic explainer for CMMS'), true);
   assert.equal(detectAnimatedVideoIntent('अंतरिक्ष पर एक एनिमेटेड वीडियो बनाओ'), true);
   assert.equal(detectAnimatedVideoIntent('Build a CMMS software for my factory'), false);
+  // Website Builder prompts mentioning video/short/reel/intro/promo/animation must stay webpages
+  assert.equal(detectAnimatedVideoIntent('Create a video streaming website'), false);
+  assert.equal(detectAnimatedVideoIntent('Build a video editing agency landing page'), false);
+  assert.equal(detectAnimatedVideoIntent('Make a clothing store website with a short description'), false);
+  assert.equal(detectAnimatedVideoIntent('Create a creator portfolio website with reel showcase'), false);
+  assert.equal(detectAnimatedVideoIntent('Build a SaaS homepage with an intro section and smooth animation'), false);
+  assert.equal(detectAnimatedVideoIntent('Build a video editing app'), false);
+  assert.equal(detectAnimatedVideoIntent('Create a video gallery page'), false);
+  assert.equal(detectAnimatedVideoIntent('Make a reel downloader tool'), false);
 });
 
 test('animationStudio: builds self-contained auto-playing HTML5 video player with valid script', () => {

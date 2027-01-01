@@ -63,15 +63,15 @@ const SHOWCASE_TABS: Array<{
 }> = [
   {
     id: 'image',
-    label: 'Image Studio',
+    label: 'Vector Studio',
     caption:
-      'Generate custom posters, editorial illustrations, architectural scenes, and abstract light artwork directly in chat.',
+      'Compose bespoke vector posters, geometric illustrations, architectural scenes, and SVG/PNG exports directly in chat.',
     prompt:
       '/imagine Futuristic obsidian observatory beneath an electric violet aurora sky, minimal geometric style',
-    replyTitle: 'Vesper Image Studio',
+    replyTitle: 'Vesper Vector Studio',
     replyBody:
-      'Composes high-contrast scenes across 1:1, 16:9, 9:16, 4:3, and 3:4 ratios with instant zoom lightbox, one-click Refine prefill, vector SVG, and 2K HD PNG export.',
-    meta: 'Image Mode & /imagine · 5 aspect ratios · 1K & 2K PNG export',
+      'Composes layered vector SVG artwork locally across 1:1, 16:9, 9:16, 4:3, and 3:4 ratios with instant zoom lightbox, SVG download, and 2K HD PNG export.',
+    meta: 'Image Mode & /imagine · Vector SVG · 5 aspect ratios · 1K & 2K PNG',
   },
   {
     id: 'reasoning',
@@ -138,9 +138,9 @@ const SHOWCASE_TABS: Array<{
 const CORE_BENEFITS = [
   {
     num: '01.',
-    title: 'Inline Image Studio',
+    title: 'Vector Image & Motion Studios',
     description:
-      'Turn /imagine prompts or Image Mode toggled messages into custom scenes with aspect-ratio control, fullscreen zoom, and PNG/SVG download.',
+      'Compose crisp vector SVG/PNG artwork via /imagine and build interactive animated motion storyboards with .webm export — no external API keys required.',
     icon: ImageIcon,
   },
   {
@@ -392,16 +392,16 @@ export function AuthView({
                   Think, write, code, and generate artwork in one intelligent workspace.
                 </h1>
                 <p className="max-w-2xl text-base leading-relaxed text-[#526079] sm:text-lg dark:text-[#929AAF]">
-                  Built for futuristic clarity and precision. Converse in Hindi or English, create
-                  inline visuals with Image Studio, switch into Deep Think reasoning, and ship live
-                  websites cleanly.
+                  Built independently with zero external LLM API keys. Converse in Hindi or English,
+                  fetch live web answers with automatic failover, compose vector visuals, and ship
+                  interactive HTML5 websites cleanly.
                 </p>
                 <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs text-[#526079] dark:text-[#929AAF]">
-                  <span>01. Free 5-hour starter tier ($0)</span>
+                  <span>01. Free starter workspace ($0)</span>
                   <span aria-hidden="true">·</span>
-                  <span>02. Inline Image Studio (/imagine)</span>
+                  <span>02. Live Web &amp; Vector Studio (/imagine)</span>
                   <span aria-hidden="true">·</span>
-                  <span>03. Single Pro upgrade ($9/mo) with Deep Think</span>
+                  <span>03. Pro ($9/mo) with higher quotas &amp; HD exports</span>
                 </div>
               </div>
 

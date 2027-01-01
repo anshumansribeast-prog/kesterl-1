@@ -359,11 +359,17 @@ export function inferStyleFromPrompt(prompt: string): AnimationStyleId {
   return 'editorial';
 }
 
+const WEBSITE_EXCLUSION_PATTERN =
+  /\b(website|web\s*site|webpage|web\s*page|landing\s*page|homepage|home\s*page|portfolio|web\s*app|mobile\s*app|app|application|software|tool|clone|gallery|page|storefront|online\s*store|store|shop|e-?commerce|ecommerce|dashboard|portal|html|css|saas|marketplace|blog|newsletter|platform|site|game|downloader|editor|showcase)\b|(?:वेबसाइट|वेब\s*पेज|वेबपेज|पोर्टफोलियो|वेब\s*ऐप|ऐप|सॉफ्टवेयर)/i;
+
 export function detectAnimatedVideoIntent(query: string): boolean {
   const q = query.toLowerCase().trim();
   if (!q) return false;
+  // Never hijack website, webpage, landing page, portfolio, app, dashboard, or game prompts into video generation
+  if (WEBSITE_EXCLUSION_PATTERN.test(query)) return false;
+
   const hasVideoWord =
-    /\b(animated\s*video|animation\s*video|motion\s*graphic|motion\s*video|explainer\s*video|video\s*animation|animate\s*this|animated\s*clip|animated\s*explainer|short\s*animation|video\s*storyboard|create\s*video|make\s*video|generate\s*video|build\s*video|webm\s*video|mp4\s*video|gif\s*animation|cartoon\s*video)\b/i.test(
+    /\b(animated\s*video|animation\s*video|motion\s*graphic|motion\s*video|explainer\s*video|video\s*animation|animate\s*this|animated\s*clip|animated\s*explainer|short\s*animation|video\s*storyboard|create\s*(?:a\s+|an\s+)?video|make\s*(?:a\s+|an\s+)?video|generate\s*(?:a\s+|an\s+)?video|build\s*(?:a\s+|an\s+)?video|webm\s*video|mp4\s*video|gif\s*animation|cartoon\s*video)\b/i.test(
       q,
     ) ||
     /(एनिमेटेड\s*वीडियो|एनीमेशन\s*वीडियो|वीडियो\s*बनाओ|वीडियो\s*बनाइए|एनिमेशन\s*बनाओ)/.test(
@@ -375,7 +381,7 @@ export function detectAnimatedVideoIntent(query: string): boolean {
       q,
     );
   const hasAnimTarget =
-    /\b(video|animation|reel|short|clip|trailer|intro|promo|storyboard|gif)\b|(वीडियो|एनीमेशन|एनिमेशन)/i.test(
+    /\b(video|animation|reel|shorts|short\s+film|short\s+video|clip|trailer|promo\s+video|storyboard|gif)\b|(वीडियो|एनीमेशन|एनिमेशन)/i.test(
       q,
     );
   return hasVerb && hasAnimTarget;

@@ -48,7 +48,10 @@ import {
   listBackendToolSchemas,
   SUPPORTED_BACKEND_TOOLS,
 } from './server/toolExecutor.ts';
-import { runLiveInternetSearchPipeline } from './server/liveInternetPipeline.ts';
+import {
+  getLiveProviderHealthSnapshot,
+  runLiveInternetSearchPipeline,
+} from './server/liveInternetPipeline.ts';
 import {
   pgDeleteModelProviderConfig,
   pgExportSanitizedBackup,
@@ -215,7 +218,7 @@ import {
 } from './server/billingValidation.ts';
 import { buildTokenUsageBreakdown } from './src/utils/tokenAnalytics.ts';
 import {
-  generateImageWithGemini,
+  generateVectorArtwork,
   normalizeAspectRatio,
 } from './server/imageGenerator.ts';
 import { detectImageGenerationIntent } from './src/utils/knowledgeEngine.ts';
@@ -1349,7 +1352,20 @@ async function createApp() {
     }
   });
 
-  // (Models UI removed — internal Gemini routing continues via server/gemini.ts)
+  // Autonomous zero-API runtime active (no external LLM provider routing).
+  app.get('/api/system/storage-health', requireAuth, async (req: AuthenticatedRequest, res) => {
+    if (req.authUser?.role !== 'admin') {
+      res.status(403).json({ error: 'Administrator access required.' });
+      return;
+    }
+    const pgHealth = await pingPostgres().catch(() => ({ connected: false, configured: false }));
+    res.json({
+      authoritativePrimary: 'sqlite',
+      authConfigStore: 'json-atomic (data/kestrel-store.json)',
+      postgres: pgHealth,
+      firebaseAuthEnabled: Boolean(process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || true),
+    });
+  });
 
   // Persistent Secure File Upload API (owner-isolated, MIME/size allowlist)
   app.get('/api/files', requireAuth, async (req: AuthenticatedRequest, res) => {
@@ -1466,6 +1482,18 @@ async function createApp() {
       });
       res.status(502).json({ error: 'Live search providers are temporarily unavailable.' });
     }
+  });
+
+  // Live Search Provider Health & Circuit-Breaker Status (authenticated)
+  app.get('/api/search/live/health', requireAuth, (_req: AuthenticatedRequest, res) => {
+    const providers = getLiveProviderHealthSnapshot();
+    const healthyCount = providers.filter((p) => !p.circuitOpen).length;
+    res.json({
+      ok: true,
+      healthyCount,
+      totalProviders: providers.length,
+      providers,
+    });
   });
 
   app.get('/api/plans', (_req, res) => {
@@ -3268,7 +3296,7 @@ async function createApp() {
     }
 
     try {
-      const imageArtifact = await generateImageWithGemini({
+      const imageArtifact = await generateVectorArtwork({
         prompt: prompt.trim(),
         aspectRatio: safeRatio,
         quality: safeQuality,

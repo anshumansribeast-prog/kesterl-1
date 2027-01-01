@@ -164,8 +164,10 @@ export function classifyVesperIntent(
     !hasBuildOrCopy &&
     /\b(audit|inspect|seo check|lighthouse|review|check\s+karo|jaanch)\b/i.test(lower) &&
     /(https?:\/\/|\.[a-z]{2,}\b|website|site|page|वेबसाइट)/i.test(lower);
-  const isVideo = /\b(animate|animation|storyboard|short video|promo video|reel|motion clip|video\s+banao)\b/i.test(lower) ||
-    /(?:वीडियो|एनिमेशन)\s*बना/i.test(q);
+  const isVideo =
+    (/\b(animate|animation|storyboard|short video|promo video|reel|motion clip|video\s+banao)\b/i.test(lower) ||
+      /(?:वीडियो|एनिमेशन)\s*बना/i.test(q)) &&
+    !/\b(website|web\s*site|webpage|web\s*page|landing\s*page|homepage|portfolio|web\s*app|app|application|software|tool|clone|gallery|page|dashboard|portal|storefront|store|shop|e-?commerce|ecommerce|html|css|saas|game|downloader|editor|showcase)\b/i.test(lower);
   const isImage =
     (/\b(generate|create|draw|make|render|design|banao|banaye|chitra|tasveer)\b/i.test(lower) || /(?:बनाओ|बनाइए|ड्रॉ)/.test(q)) &&
     (/\b(image|picture|photo|illustration|logo|poster|icon|banner|wallpaper|artwork)\b/i.test(lower) || /(?:इमेज|फोटो|तस्वीर|चित्र|लोगो|पोस्टर)/.test(q)) &&

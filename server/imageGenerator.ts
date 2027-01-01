@@ -18,7 +18,7 @@ export {
  * Generates bespoke vector artwork locally via Vesper Vector Studio
  * with zero external AI API calls.
  */
-export async function generateImageWithGemini(input: {
+export async function generateVectorArtwork(input: {
   prompt: string;
   aspectRatio?: ImageAspectRatio;
   quality?: 'standard' | 'hd';
@@ -44,3 +44,6 @@ export async function generateImageWithGemini(input: {
     createdAt: new Date().toISOString(),
   };
 }
+
+/** @deprecated Use generateVectorArtwork instead. */
+export const generateImageWithGemini = generateVectorArtwork;

@@ -99,25 +99,25 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
     ],
     topic: 'Vesper AI Capabilities & Core Benefits',
     summary:
-      'Vesper combines grounded reasoning, Image Studio, autonomous coding, interactive Website Builder, and persistent per-user Memory Notes — with daily Free access and Pro/Max deep-reasoning tiers.',
+      'Vesper is an independent workspace combining live public web grounding, Vector Image Studio, Motion Video Studio, interactive HTML5 Website Builder, and persistent per-user Memory Notes — with zero external LLM API dependency.',
     details:
-      'Key benefits include: (1) Verified Reference & Live Search Grounding; (2) Image Studio for bespoke vector artwork & PNG exports; (3) Multi-Language Coding in TypeScript, JavaScript, Python, SQL, React, and HTML/CSS with Deep Think reasoning on Pro/Max; (4) Instant Website Builder that creates self-contained HTML5/CSS/JS pages with live preview; and (5) Private Account Memory Notes + Full Hindi, Hinglish & English conversation.',
+      'Key benefits include: (1) Multi-provider Live Web Pipeline (weather, FX, crypto, news, Wikipedia, MDN, StackOverflow) with automatic failover; (2) Vector Image Studio (SVG/PNG) & Motion Video Studio (.webm); (3) Interactive HTML5 Website & Game Builder with live preview and ZIP export; and (4) Private Account Memory Notes + English, Hindi & Hinglish support.',
     summaryHi:
-      'मैं वेस्पर (Vesper) हूँ — आपका स्वायत्त AI असिस्टेंट, जो इमेज जेनरेशन, कोडिंग इंजन, लाइव वेबसाइट बिल्डर और स्थायी मेमोरी नोट्स के साथ काम करता है।',
+      'मैं वेस्पर (Vesper) हूँ — आपका स्वतंत्र AI वर्कस्पेस, जो लाइव इंटरनेट सर्च, वेक्टर इमेज स्टूडियो, मोशन वीडियो स्टूडियो, इंटरैक्टिव वेबसाइट बिल्डर और स्थायी मेमोरी नोट्स के साथ बिना किसी बाहरी API कुंजी के काम करता है।',
     detailsHi:
-      'मुख्य विशेषताएँ: (1) हिंदी, हिंग्लिश, अंग्रेज़ी सहित 20+ भाषाओं में सहज बातचीत; (2) Python, JavaScript, TypeScript, React और SQL में साफ़ मल्टी-लाइन कोड लिखना; (3) तुरंत कस्टम आर्टवर्क इमेज और इंटरैक्टिव HTML5 वेबसाइट बनाना; और (4) आपकी व्यक्तिगत मेमोरी व प्रोजेक्ट्स को सुरक्षित सहेजना।',
+      'मुख्य विशेषताएँ: (1) हिंदी, हिंग्लिश और अंग्रेज़ी में सहज बातचीत; (2) लाइव मौसम, मुद्रा विनिमय दर, क्रिप्टो और ताज़ा समाचार; (3) वेक्टर SVG/PNG इमेज और इंटरैक्टिव HTML5 वेबसाइट बनाना; और (4) आपकी व्यक्तिगत मेमोरी व प्रोजेक्ट्स को सुरक्षित सहेजना।',
   },
   {
-    keywords: ['gemini', 'google genai', 'flash', 'pro', 'multimodal', 'llm', 'जेमिनी'],
-    topic: 'Gemini Architecture & Model Capabilities',
+    keywords: ['vesper architecture', 'independent engine', 'how vesper works', 'llm', 'model'],
+    topic: 'Vesper Independent Architecture',
     summary:
-      'Gemini is a multimodal model family trained across text, code, audio, image, and video, with Deep Think reasoning tuned for hard synthesis and Flash tiers tuned for low latency.',
+      'Vesper operates independently with zero external LLM API keys, pairing a deterministic reasoning & coding engine with real-time public web search, verified local datasets, and per-user Memory Notes.',
     details:
-      'Gemini handles long-context reasoning and complex synthesis, while Vesper automatically pairs verified datasets, Memory Notes, and its local native engine so answers remain reliable even offline.',
+      'Its built-in continuous training lab uses statistical n-gram adapter weights locally, with an optional GPU LoRA script (scripts/train_lora.py) available if you want to fine-tune neural weights on dedicated hardware.',
     summaryHi:
-      'जेमिनी (Gemini) गूगल का मल्टीमॉडल AI मॉडल परिवार है जो टेक्स्ट, कोड, इमेज, ऑडियो और वीडियो को एक साथ समझता है — और वेस्पर इसके साथ अपना सत्यापित डेटाबेस और ऑफलाइन इंजन जोड़कर भरोसेमंद जवाब देता है।',
+      'वेस्पर बिना किसी बाहरी LLM API कुंजी के स्वतंत्र रूप से काम करता है — यह अपने स्थानीय रीज़निंग और कोडिंग इंजन को लाइव वेब सर्च, सत्यापित डेटाबेस और व्यक्तिगत मेमोरी के साथ जोड़ता है।',
     detailsHi:
-      'मॉडल राउटर आपकी ज़रूरत के हिसाब से तेज़ या गहन रीज़निंग मॉडल चुनता है, और नेटवर्क न होने पर भी वेस्पर का नेटिव इंजन काम करता रहता है।',
+      'इसका इनबिल्ट ट्रेनिंग लैब स्थानीय स्टैटिस्टिकल n-gram एडॉप्टर वेट्स बनाता है, और असली न्यूरल फाइन-ट्यूनिंग के लिए वैकल्पिक GPU LoRA स्क्रिप्ट भी उपलब्ध है।',
   },
   {
     keywords: ['https', 'tls', 'ssl', 'certificate', 'encryption', 'सुरक्षा'],
@@ -167,7 +167,7 @@ const BUILTIN_CORPUS: CorpusEntry[] = [
     keywords: ['free chat', 'guest', 'free plan', 'daily limit', 'फ्री चैट'],
     topic: 'Free Tier & Daily Access',
     summary:
-      'Vesper supports instant Free Chat (15 messages & 2 generated images per day) with zero sign-in friction, and a single Pro plan ($9/mo) for Deep Think reasoning, all image aspect ratios, HD exports, and Live Voice.',
+      'Vesper supports instant Free Chat (15 messages & 2 vector images per 5-hour window) with zero sign-in friction, and a Pro plan ($9/mo) for 250 messages, 40 vector scenes, Deep Think structured breakdowns, and 2K HD exports.',
     details:
       'Start chatting anytime from the landing screen, or click Upgrade in the sidebar for Pro ($9/mo).',
     summaryHi:
@@ -1416,7 +1416,7 @@ export function runKestrelNativeEngine(input: {
     };
   }
 
-  if (detectAnimatedVideoIntent(userQuery)) {
+  if (!hasWebsiteBuildOrCopySignal(userQuery) && detectAnimatedVideoIntent(userQuery)) {
     const project = buildDeterministicStoryboard(userQuery, { sceneCount: 4 });
     const html = buildAnimatedVideoPlayerHtml(project);
     return {

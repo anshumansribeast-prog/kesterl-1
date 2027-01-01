@@ -59,10 +59,17 @@ function getLatestArtifactFromHistory(
 ): { title: string; html: string } | null {
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const msg = history[i];
-    if (msg.role === 'assistant' && msg.artifact?.html && msg.artifact.html.trim().length > 100) {
+    const artifact = msg.artifact;
+    if (
+      msg.role === 'assistant' &&
+      artifact?.html &&
+      artifact.html.trim().length > 100 &&
+      !artifact.id?.startsWith('video-') &&
+      !artifact.html.includes('data-kestrel-artifact="video"')
+    ) {
       return {
-        title: msg.artifact.title || 'Project Site',
-        html: msg.artifact.html,
+        title: artifact.title || 'Project Site',
+        html: artifact.html,
       };
     }
   }
