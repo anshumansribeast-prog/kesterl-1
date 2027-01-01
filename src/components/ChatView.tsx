@@ -4,7 +4,6 @@ import remarkGfm from 'remark-gfm';
 import {
   ArrowDown,
   ArrowUp,
-  BookmarkPlus,
   Brain,
   Check,
   ChevronDown,
@@ -12,8 +11,6 @@ import {
   Code2,
   Copy,
   Download,
-  ExternalLink,
-  FileDown,
   FileSpreadsheet,
   FileText,
   Globe,
@@ -28,30 +25,23 @@ import {
   Pencil,
   Pin,
   PinOff,
-  RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Sparkles,
   Square,
   Unlock,
-  Volume2,
-  VolumeX,
   Wand2,
   X,
 } from 'lucide-react';
 import type {
   ChatMessage,
-  ExecutionFileArtifact,
   ImageArtifact,
   ImageAspectRatio,
-  KnowledgeConfidenceTier,
   LanguageCode,
   MultimodalAttachment,
   PipelineTrace,
   ReasoningEffort,
   SubscriptionTierId,
   TrainingLoopState,
-  TransparentActivitySummary,
   VerifiedFact,
   VesperActivityMode,
   WebsiteArtifact,
@@ -567,13 +557,6 @@ const ACTIVITY_MODE_META: Record<
   },
 };
 
-const CONFIDENCE_TIER_STYLES: Record<KnowledgeConfidenceTier, string> = {
-  A: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-  B: 'border-[#0891B2]/40 bg-[#0891B2]/10 text-[#0891B2] dark:text-[#22D3EE]',
-  C: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
-  D: 'border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300',
-};
-
 const TraceBanner = memo(function TraceBanner({ trace }: { trace: PipelineTrace }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -707,73 +690,6 @@ const TraceBanner = memo(function TraceBanner({ trace }: { trace: PipelineTrace 
   );
 });
 
-const ActivitySummaryCard = memo(function ActivitySummaryCard({
-  summary,
-}: {
-  summary: TransparentActivitySummary;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div
-      data-testid="activity-summary-card"
-      className="rounded-xl border border-[#D8E0EE] bg-[#F6F8FC]/85 px-3 py-2 text-xs dark:border-[#252D40] dark:bg-[#0E1322]/90"
-    >
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 text-left text-[11px] font-medium text-[#526079] transition-colors hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:text-[#F5F7FF]"
-      >
-        <span className="inline-flex items-center gap-1.5">
-          <Sparkles className="h-3 w-3 text-[#7C3AED] dark:text-[#B9A2FF]" />
-          <span className="font-semibold text-[#0F172A] dark:text-[#F5F7FF]">
-            Activity Summary
-          </span>
-          <span className="hidden truncate text-[#526079] sm:inline dark:text-[#929AAF]">
-            · {summary.verified.length} verified check(s)
-            {summary.remaining.length > 0 ? ` · ${summary.remaining.length} open item(s)` : ''}
-          </span>
-        </span>
-        {open ? <ChevronUp className="h-3.5 w-3.5 shrink-0" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
-      </button>
-
-      {open && (
-        <dl className="mt-2.5 grid gap-2 border-t border-[#D8E0EE] pt-2.5 text-[11px] dark:border-[#252D40]">
-          <div>
-            <dt className="font-semibold uppercase tracking-wide text-[#7C3AED] dark:text-[#B9A2FF]">Understood</dt>
-            <dd className="mt-0.5 text-[#0F172A] dark:text-[#F5F7FF]">{summary.understood}</dd>
-          </div>
-          <div>
-            <dt className="font-semibold uppercase tracking-wide text-[#0891B2] dark:text-[#22D3EE]">Planned</dt>
-            <dd className="mt-0.5 text-[#0F172A] dark:text-[#F5F7FF]">{summary.planned}</dd>
-          </div>
-          <div>
-            <dt className="font-semibold uppercase tracking-wide text-[#526079] dark:text-[#929AAF]">Executed</dt>
-            <dd className="mt-0.5 text-[#0F172A] dark:text-[#F5F7FF]">
-              {summary.executed.join(' · ')}
-            </dd>
-          </div>
-          <div>
-            <dt className="font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Verified</dt>
-            <dd className="mt-0.5 text-emerald-800 dark:text-emerald-200">
-              {summary.verified.join(' · ')}
-            </dd>
-          </div>
-          {summary.remaining.length > 0 && (
-            <div>
-              <dt className="font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Remaining</dt>
-              <dd className="mt-0.5 text-amber-800 dark:text-amber-200">
-                {summary.remaining.join(' · ')}
-              </dd>
-            </div>
-          )}
-        </dl>
-      )}
-    </div>
-  );
-});
-
 export function ChatView({
   isAdmin,
   userName,
@@ -809,9 +725,6 @@ export function ChatView({
   );
   const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>('1:1');
   const [attachments, setAttachments] = useState<MultimodalAttachment[]>([]);
-  const [savingNoteId, setSavingNoteId] = useState<string | null>(null);
-  const [savedNoteId, setSavedNoteId] = useState<string | null>(null);
-  const [saveNoteError, setSaveNoteError] = useState<string | null>(null);
   const [editingMsgIndex, setEditingMsgIndex] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [activeArtifact, setActiveArtifact] = useState<WebsiteArtifact | null>(null);
@@ -827,11 +740,6 @@ export function ChatView({
   const [proHint, setProHint] = useState<string | null>(null);
   const [pinsExpanded, setPinsExpanded] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
-  const [exportMenuMsgId, setExportMenuMsgId] = useState<string | null>(null);
-  const [exportingFormat, setExportingFormat] = useState<string | null>(null);
-  const [localExportsByMsg, setLocalExportsByMsg] = useState<
-    Record<string, ExecutionFileArtifact[]>
-  >({});
   const highlightTimerRef = useRef<number | null>(null);
 
   // Real Web Speech API state
@@ -1451,83 +1359,10 @@ export function ChatView({
     }
   };
 
-  const handleExportMarkdown = () => {
-    if (!isPaidOrAdmin) {
-      setProHint('Markdown export is included in Pro — use Upgrade in the sidebar to unlock it.');
-      return;
-    }
-    if (messages.length === 0) return;
-    const mdLines = messages.map(
-      (m) => `### ${m.role === 'user' ? 'You' : 'Vesper'}\n\n${m.content}\n`,
-    );
-    const blob = new Blob([mdLines.join('\n---\n\n')], {
-      type: 'text/markdown;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vesper-conversation-${Date.now()}.md`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleGenerateAndDownloadExport = async (
-    msg: ChatMessage,
-    format: 'xlsx' | 'pdf' | 'docx' | 'pptx' | 'csv' | 'json',
-  ) => {
-    if (!authFetch || exportingFormat) return;
-    setExportingFormat(`${msg.id}:${format}`);
-    setExportMenuMsgId(null);
-    try {
-      const titleLine =
-        msg.content
-          .split('\n')[0]
-          ?.replace(/[#*`]/g, '')
-          .trim()
-          .slice(0, 72) || 'Vesper Export';
-      const genRes = await authFetch('/api/exports/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: titleLine,
-          content: msg.content,
-          format,
-        }),
-      });
-      const payload = await safeParseJsonResponse<{
-        artifact?: ExecutionFileArtifact;
-      }>(genRes);
-      const artifact = payload.artifact;
-      if (!genRes.ok || !artifact) return;
-
-      setLocalExportsByMsg((prev) => ({
-        ...prev,
-        [msg.id]: [...(prev[msg.id] ?? []).filter((f) => f.filename !== artifact.filename), artifact],
-      }));
-
-      const dlRes = await authFetch(artifact.downloadUrl);
-      if (!dlRes.ok) return;
-      const blob = await dlRes.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = artifact.filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } finally {
-      setExportingFormat(null);
-    }
-  };
-
   const cleanDisplayName = sanitizeAccountDisplayName(userName);
   const firstName = cleanDisplayName ? cleanDisplayName.split(/\s+/)[0] : '';
   const starterPrompts = isAdmin ? ADMIN_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
   const hasMessages = messages.length > 0 || Boolean(pendingUserText);
-  const lastMessage = messages[messages.length - 1];
   const lastAssistantMode: VesperActivityMode = useMemo(() => {
     const rev = [...messages].reverse().find((m) => m.role === 'assistant');
     return rev?.activityMode ?? 'general';
@@ -1540,29 +1375,6 @@ export function ChatView({
       ? { topic: rev.learningTopic, level: rev.learningLevel }
       : null;
   }, [messages]);
-
-  const followUpSuggestions =
-    !isSending && lastMessage?.role === 'assistant'
-      ? lastMessage.imageArtifact
-        ? [
-            `/imagine ${lastMessage.imageArtifact.prompt}, golden hour sunset lighting`,
-            `/imagine ${lastMessage.imageArtifact.prompt}, minimalist line-art variation`,
-          ]
-        : lastMessage.artifact
-          ? [
-              'Refine the layout spacing and typography',
-              'Add an interactive FAQ section to the webpage',
-            ]
-          : /```/.test(lastMessage.content)
-            ? [
-                'Explain time and space complexity briefly',
-                'Write clean edge-case unit tests for this code',
-              ]
-            : [
-                'Summarize that in 3 crisp bullet points',
-                'Show practical real-world examples for this',
-              ]
-      : [];
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden bg-[#F6F8FC] dark:bg-[#090B12]">
@@ -1775,14 +1587,6 @@ export function ChatView({
                       Independent · Live Web
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleExportMarkdown}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/50 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] dark:hover:text-[#B9A2FF]"
-                  >
-                    <FileDown className="h-3 w-3" />
-                    <span>Export .md</span>
-                  </button>
                 </div>
 
                 {messages.map((msg, msgIdx) => {
@@ -1917,11 +1721,6 @@ export function ChatView({
                     (isAdmin || msg.trace?.route === 'image_generator') &&
                     msg.trace!.route !== 'conversational';
 
-                  const validSources = (msg.sources ?? []).filter((s) =>
-                    Boolean(safeExternalUrl(s.uri)),
-                  );
-
-                  const isLastAssistantMsg = msgIdx === messages.length - 1;
                   const isHighlighted = highlightedMsgId === msg.id;
 
                   return (
@@ -1965,97 +1764,8 @@ export function ChatView({
                             />
                           )}
 
-                          {validSources.length > 0 && (
-                            <div className="rounded-xl border border-[#D8E0EE] bg-[#EEF2F9]/60 px-3 py-2.5 dark:border-[#252D40] dark:bg-[#101525]">
-                              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#526079] uppercase dark:text-[#929AAF]">
-                                <Globe className="h-3 w-3 text-[#0891B2] dark:text-[#22D3EE]" />
-                                <span>Verified Web Sources</span>
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {validSources.slice(0, 6).map((src, idx) => {
-                                  const validHref = safeExternalUrl(src.uri);
-                                  if (!validHref) return null;
-                                  const dateStamp = src.publishedAt || src.fetchedAt;
-                                  const formattedDate = dateStamp
-                                    ? new Date(dateStamp).toLocaleDateString(undefined, {
-                                        month: 'short',
-                                        day: 'numeric',
-                                      })
-                                    : '';
-                                  return (
-                                    <a
-                                      key={`${msg.id}-src-${idx}`}
-                                      href={validHref}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex max-w-[280px] items-center gap-1 rounded-lg border border-[#D8E0EE] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0891B2] transition-colors hover:border-[#22D3EE] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#22D3EE]"
-                                    >
-                                      <span className="truncate">{src.title}</span>
-                                      {formattedDate && (
-                                        <span className="shrink-0 font-mono text-[10px] text-[#526079] dark:text-[#929AAF]">
-                                          ({formattedDate})
-                                        </span>
-                                      )}
-                                      <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                                    </a>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-
-                          {msg.knowledgeGaps?.hasGap &&
-                            msg.knowledgeGaps.assumptionsOrUnverified.length > 0 && (
-                              <div className="rounded-xl border border-amber-400/40 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
-                                <span className="font-semibold">Uncertainty &amp; Gap Notice:</span>{' '}
-                                {msg.knowledgeGaps.assumptionsOrUnverified[0]}
-                              </div>
-                            )}
-
-                          {msg.activitySummary && (
-                            <ActivitySummaryCard summary={msg.activitySummary} />
-                          )}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              {msg.confidenceTier && (
-                                <span
-                                  data-testid="confidence-badge"
-                                  title={
-                                    msg.epistemicBreakdown?.tested?.[0] ||
-                                    `Confidence Tier ${msg.confidenceTier} calibrated from real verification checks & sources`
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap ${
-                                    CONFIDENCE_TIER_STYLES[msg.confidenceTier]
-                                  }`}
-                                >
-                                  <ShieldCheck className="h-3 w-3" />
-                                  <span>
-                                    Tier {msg.confidenceTier} ·{' '}
-                                    {msg.confidenceLabel || 'Verified'}
-                                  </span>
-                                </span>
-                              )}
-
-                              {msg.providerUsed === 'kestrel-native' && (
-                                <span
-                                  data-testid="independent-engine-badge"
-                                  title="Generated autonomously by Vesper with zero external LLM API calls"
-                                  className="inline-flex items-center gap-1 rounded-lg border border-[#D8E0EE] bg-[#F6F8FC] px-2 py-1 font-mono text-[10px] font-medium text-[#526079] dark:border-[#252D40] dark:bg-[#090B12] dark:text-[#929AAF] whitespace-nowrap"
-                                >
-                                  <span>{msg.artifact ? 'Independent Coder' : 'Adaptive · Independent'}</span>
-                                </span>
-                              )}
-
-                              {msg.activityMode === 'learning' && msg.learningTopic && (
-                                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                                  <GraduationCap className="h-3 w-3" />
-                                  <span>
-                                    {msg.learningLevel || 'adaptive'} · {msg.learningTopic}
-                                  </span>
-                                </span>
-                              )}
-
+                          {(msg.artifact || (msg.fileArtifacts && msg.fileArtifacts.length > 0)) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
                               {msg.artifact && (
                                 <button
                                   type="button"
@@ -2066,270 +1776,45 @@ export function ChatView({
                                   <span>Open Live Preview: {msg.artifact.title}</span>
                                 </button>
                               )}
-                              {[...(msg.fileArtifacts ?? []), ...(localExportsByMsg[msg.id] ?? [])].map(
-                                (fileArt) => (
-                                  <button
-                                    key={fileArt.id}
-                                    type="button"
-                                    onClick={async () => {
-                                      try {
-                                        const res = authFetch
-                                          ? await authFetch(fileArt.downloadUrl)
-                                          : await fetch(fileArt.downloadUrl);
-                                        if (!res.ok) return;
-                                        const blob = await res.blob();
-                                        const url = URL.createObjectURL(blob);
-                                        const a = document.createElement('a');
-                                        a.href = url;
-                                        a.download = fileArt.filename;
-                                        document.body.appendChild(a);
-                                        a.click();
-                                        a.remove();
-                                        URL.revokeObjectURL(url);
-                                      } catch {
-                                        // ignore download error gracefully
-                                      }
-                                    }}
-                                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/60 dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] whitespace-nowrap"
-                                  >
-                                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#22D3EE]" />
-                                    <span>
-                                      Download {fileArt.filename} ({fileArt.rowCount} rows)
-                                    </span>
-                                    <Download className="h-3 w-3" />
-                                  </button>
-                                ),
-                              )}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1">
-                              {authFetch && !msg.artifact && msg.content.trim().length > 20 && (
-                                <div className="relative">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setExportMenuMsgId((curr) =>
-                                        curr === msg.id ? null : msg.id,
-                                      )
-                                    }
-                                    aria-expanded={exportMenuMsgId === msg.id}
-                                    aria-label="Export response as Excel, PDF, Word, or PowerPoint"
-                                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
-                                  >
-                                    <FileDown className="h-3.5 w-3.5" />
-                                    <span>
-                                      {exportingFormat?.startsWith(`${msg.id}:`)
-                                        ? 'Exporting...'
-                                        : 'Export'}
-                                    </span>
-                                  </button>
-                                  {exportMenuMsgId === msg.id && (
-                                    <div
-                                      role="menu"
-                                      className="absolute right-0 bottom-full z-30 mb-1.5 flex min-w-[160px] flex-col rounded-xl border border-[#D8E0EE] bg-white p-1 shadow-lg dark:border-[#252D40] dark:bg-[#101525]"
-                                    >
-                                      {(
-                                        [
-                                          { fmt: 'xlsx', label: 'Excel (.xlsx)' },
-                                          { fmt: 'pdf', label: 'PDF Document (.pdf)' },
-                                          { fmt: 'docx', label: 'Word Doc (.docx)' },
-                                          { fmt: 'pptx', label: 'PowerPoint (.pptx)' },
-                                          { fmt: 'csv', label: 'CSV Table (.csv)' },
-                                          { fmt: 'json', label: 'Structured JSON (.json)' },
-                                        ] as const
-                                      ).map((item) => (
-                                        <button
-                                          key={item.fmt}
-                                          type="button"
-                                          role="menuitem"
-                                          onClick={() =>
-                                            void handleGenerateAndDownloadExport(msg, item.fmt)
-                                          }
-                                          className="rounded-lg px-2.5 py-1.5 text-left text-xs text-[#0F172A] transition-colors hover:bg-[#EEF2F9] dark:text-[#F5F7FF] dark:hover:bg-[#1A2136]"
-                                        >
-                                          {item.label}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                              {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                              {(msg.fileArtifacts ?? []).map((fileArt) => (
                                 <button
+                                  key={fileArt.id}
                                   type="button"
-                                  onClick={() => speakText(msg.id, msg.content)}
-                                  aria-label={
-                                    speakingMessageId === msg.id
-                                      ? 'Stop reading response'
-                                      : 'Read response aloud'
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
-                                >
-                                  {speakingMessageId === msg.id ? (
-                                    <>
-                                      <VolumeX className="h-3.5 w-3.5 text-[#22D3EE]" />
-                                      <span className="text-[#22D3EE]">Stop</span>
-                                    </>
-                                  ) : (
-                                    <Volume2 className="h-3.5 w-3.5" />
-                                  )}
-                                </button>
-                              )}
-
-                              {isLastAssistantMsg && !isSending && onRegenerateLast && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void onRegenerateLast({ reasoningMode })
-                                  }
-                                  aria-label="Regenerate response"
-                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
-                                >
-                                  <RefreshCw className="h-3.5 w-3.5" />
-                                  <span>Regenerate</span>
-                                </button>
-                              )}
-
-                              {authFetch && (
-                                <button
-                                  type="button"
-                                  disabled={savingNoteId === msg.id}
                                   onClick={async () => {
-                                    if (!authFetch) return;
-                                    setSavingNoteId(msg.id);
-                                    setSaveNoteError(null);
                                     try {
-                                      const snippet = msg.content
-                                        .replace(/[#*_`>]/g, '')
-                                        .trim()
-                                        .slice(0, 290);
-                                      const res = await authFetch('/api/memory-notes', {
-                                        method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({
-                                          content: snippet || 'Saved assistant insight',
-                                          category: 'note',
-                                        }),
-                                      });
-                                      const payload = await safeParseJsonResponse<{ error?: string }>(
-                                        res,
-                                      ).catch(() => ({ error: undefined }));
-                                      if (!res.ok) {
-                                        setSaveNoteError(
-                                          payload.error || 'Could not save memory note.',
-                                        );
-                                        return;
-                                      }
-                                      setSavedNoteId(msg.id);
-                                      setTimeout(() => setSavedNoteId(null), 2400);
+                                      const res = authFetch
+                                        ? await authFetch(fileArt.downloadUrl)
+                                        : await fetch(fileArt.downloadUrl);
+                                      if (!res.ok) return;
+                                      const blob = await res.blob();
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = fileArt.filename;
+                                      document.body.appendChild(a);
+                                      a.click();
+                                      a.remove();
+                                      URL.revokeObjectURL(url);
                                     } catch {
-                                      setSaveNoteError('Could not save note right now.');
-                                    } finally {
-                                      setSavingNoteId(null);
+                                      // ignore download error gracefully
                                     }
                                   }}
-                                  aria-label="Save response to Memory Notes"
-                                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] disabled:opacity-50 dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8E0EE] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#8B5CF6]/60 dark:border-[#252D40] dark:bg-[#101525] dark:text-[#F5F7FF] whitespace-nowrap"
                                 >
-                                  {savedNoteId === msg.id ? (
-                                    <>
-                                      <Check className="h-3.5 w-3.5 text-[#22D3EE]" />
-                                      <span className="text-[#22D3EE]">Saved</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <BookmarkPlus className="h-3.5 w-3.5" />
-                                      <span>
-                                        {savingNoteId === msg.id ? 'Saving...' : 'Save Note'}
-                                      </span>
-                                    </>
-                                  )}
+                                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#22D3EE]" />
+                                  <span>
+                                    Download {fileArt.filename} ({fileArt.rowCount} rows)
+                                  </span>
+                                  <Download className="h-3 w-3" />
                                 </button>
-                              )}
-
-                              {onTogglePinMessage && (
-                                <button
-                                  type="button"
-                                  onClick={() => void onTogglePinMessage(msg.id, !msg.pinned)}
-                                  aria-label={msg.pinned ? 'Unpin answer' : 'Pin answer'}
-                                  aria-pressed={Boolean(msg.pinned)}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs transition-colors whitespace-nowrap ${
-                                    msg.pinned
-                                      ? 'bg-[#8B5CF6]/12 font-medium text-[#7C3AED] hover:bg-[#8B5CF6]/20 dark:text-[#B9A2FF]'
-                                      : 'text-[#526079] hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF]'
-                                  }`}
-                                >
-                                  {msg.pinned ? (
-                                    <>
-                                      <PinOff className="h-3.5 w-3.5" />
-                                      <span>Pinned</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Pin className="h-3.5 w-3.5" />
-                                      <span>Pin</span>
-                                    </>
-                                  )}
-                                </button>
-                              )}
-
-                              <button
-                                type="button"
-                                onClick={() => handleCopyMessage(msg.id, msg.content)}
-                                aria-label="Copy response"
-                                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[#526079] transition-colors hover:bg-[#EEF2F9] hover:text-[#0F172A] dark:text-[#929AAF] dark:hover:bg-[#171E30] dark:hover:text-[#F5F7FF] whitespace-nowrap"
-                              >
-                                {copiedMessageId === msg.id ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5 text-[#22D3EE]" />
-                                    <span className="text-[#22D3EE]">Copied</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="h-3.5 w-3.5" />
-                                    <span>Copy</span>
-                                  </>
-                                )}
-                              </button>
+                              ))}
                             </div>
-                          </div>
+                          )}
                         </div>
                       </div>
                     </article>
                   );
                 })}
-
-                {saveNoteError && (
-                  <div
-                    role="status"
-                    className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/50 bg-amber-50 px-3.5 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200"
-                  >
-                    <span>{saveNoteError}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSaveNoteError(null)}
-                      aria-label="Dismiss note save error"
-                      className="text-amber-700 hover:text-amber-900 dark:text-amber-300"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                {followUpSuggestions.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {followUpSuggestions.map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => handleSubmit(suggestion)}
-                        className="rounded-xl border border-[#D8E0EE] bg-white px-3 py-1.5 text-xs font-medium text-[#526079] transition-all hover:border-[#8B5CF6]/60 hover:text-[#7C3AED] dark:border-[#252D40] dark:bg-[#101525] dark:text-[#929AAF] dark:hover:text-[#B9A2FF]"
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
-                )}
 
                 {pendingUserText && (
                   <div className="flex justify-end">

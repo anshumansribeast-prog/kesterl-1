@@ -14,6 +14,7 @@ import type {
   PipelineStep,
   PipelineTrace,
   ProjectWebsiteProfile,
+  ProvenanceOriginKind,
   ReasoningEffort,
   RouteDecision,
   StructuredTaskPlan,
@@ -114,13 +115,16 @@ import {
   analyzeLearningRequest,
   applyWebsiteBuildExecutionOutcome,
   buildReasoningPlan,
+  buildKnowledgeTimeMachineReport,
   buildSafeEditWorkflow,
   buildTransparentActivitySummary,
   classifyCodingTask,
+  classifyDomainId,
   classifyVesperIntent,
   classifyWebsiteAndGenerateIdeas,
   compressMemoriesToBudget,
   detectRequestedExportFormat,
+  detectTimeMachineQuery,
   evaluateTaskPlanForTurn,
   evaluateWithIntelligenceMirror,
   extractProjectContinuityFromRecord,
@@ -128,6 +132,7 @@ import {
   formatProjectContinuityContext,
   formatTaskPlanProgressReport,
   formatTaskPlanSystemDirective,
+  formatTimeMachineMarkdown,
   fuseKnowledgeSources,
   generateStructuredExport,
   mapMemoryNotesToLayers,
@@ -139,6 +144,8 @@ import {
   type ReasoningPlan,
   type VesperIntentResult,
 } from './core/index.ts';
+import { listKnowledgeTimelineSnapshots, recordKnowledgeGap } from './sqliteDb.ts';
+import { runLiveInternetSearchPipeline } from './liveInternetPipeline.ts';
 import {
   parseTrainingChatCommand,
   runMaxKnowledgeTrainingSession,
@@ -1248,6 +1255,119 @@ export async function executeKestrelChatTurn(input: {
     memoryNotesCount: memoryNotesUsed.length,
   });
 
+  // 1E. Knowledge Time Machine — handles evolution & dated-source comparison queries natively
+  const tmQuery = detectTimeMachineQuery(trimmed);
+  if (tmQuery.matched && !isPureGreeting && !input.attachments?.length) {
+    const normalizeOrigin = (raw: string): ProvenanceOriginKind =>
+      raw === 'historical_record' ||
+      raw === 'external_website' ||
+      raw === 'uploaded_document' ||
+      raw === 'verified_information' ||
+      raw === 'internal_knowledge' ||
+      raw === 'calculated_result'
+        ? raw
+        : 'verified_information';
+    const ownerSnapshots = listKnowledgeTimelineSnapshots(input.authUser.id, tmQuery.topic, 60);
+    const mappedSnapshots = ownerSnapshots.map((s) => ({
+      ...s,
+      originKind: normalizeOrigin(s.originKind),
+    }));
+    const localReport = buildKnowledgeTimeMachineReport({
+      topic: trimmed,
+      snapshots: mappedSnapshots,
+      facts: combinedVerifiedFacts,
+    });
+
+    let externalDatedItems: Array<{
+      title: string;
+      snippet: string;
+      uri: string;
+      publishedAt?: string;
+      fetchedAt: string;
+    }> = [];
+    const needsWebForTimeline =
+      internetLookupEnabled &&
+      (localReport.entries.length < 3 || Boolean(tmQuery.toYear && tmQuery.toYear >= 2024));
+    if (needsWebForTimeline) {
+      try {
+        const web = await runLiveInternetSearchPipeline(
+          `${tmQuery.topic} history timeline specification evolution`,
+          { maxResults: 5 },
+        );
+        externalDatedItems = web.results.slice(0, 4).map((item) => ({
+          title: item.title,
+          snippet: item.snippet,
+          uri: item.uri,
+          publishedAt: item.publishedAt,
+          fetchedAt: item.fetchedAt,
+        }));
+      } catch {
+        externalDatedItems = [];
+      }
+    }
+
+    const finalReport =
+      externalDatedItems.length > 0
+        ? buildKnowledgeTimeMachineReport({
+            topic: trimmed,
+            snapshots: mappedSnapshots,
+            facts: combinedVerifiedFacts,
+            externalDatedItems,
+          })
+        : localReport;
+
+    const citedSources: GroundingSource[] = [];
+    const seenUrls = new Set<string>();
+    for (const entry of finalReport.entries) {
+      if (entry.sourceUrl && !seenUrls.has(entry.sourceUrl)) {
+        seenUrls.add(entry.sourceUrl);
+        citedSources.push({
+          title: entry.sourceTitle,
+          uri: entry.sourceUrl,
+          publishedAt: entry.effectiveDate,
+        });
+      }
+    }
+
+    return finalizeTurn({
+      startedAt,
+      authUser: input.authUser,
+      conversationId: input.conversationId,
+      userText: trimmed,
+      history,
+      replyText: formatTimeMachineMarkdown(finalReport),
+      route: externalDatedItems.length > 0 ? 'google_search' : 'verified_database',
+      verificationStatus: externalDatedItems.length > 0 ? 'verified_web' : 'verified_database',
+      providerUsed: 'kestrel-native',
+      modelUsed: 'vesper-time-machine-v2',
+      retrievedFromInternet: externalDatedItems.length > 0,
+      sources: citedSources,
+      memoryNotesUsedCount: memoryNotesUsed.length,
+      contextChunksUsed: [],
+      extractedMemories: [],
+      detectedLanguage,
+      reasoningMode: effectiveReasoningMode,
+      vesperIntent: intentTraceBase,
+      reasoningPlan,
+      steps: [
+        {
+          label: 'Knowledge Time Machine',
+          detail: `Compared ${finalReport.entries.length} dated record(s) for "${finalReport.topic}" (${finalReport.historicalCount} historical, ${finalReport.transitionalCount} transitional, ${finalReport.currentCount} current, ${finalReport.shifts.length} shift(s)).`,
+          status: 'done',
+        },
+        ...(externalDatedItems.length > 0
+          ? [
+              {
+                label: 'Dated Web Enrichment',
+                detail: `Merged ${externalDatedItems.length} dated external source(s).`,
+                status: 'done' as const,
+              },
+            ]
+          : []),
+      ],
+    });
+  }
+
   const retrievalStartMs = Date.now();
   const independentRes = await runIndependentAdaptiveTurn({
     authUser: input.authUser,
@@ -1439,6 +1559,21 @@ function finalizeTurn(params: {
 
   const finalReplyText = mirror.repairedReplyText || params.replyText;
   const activityMode = deriveActivityMode(params);
+
+  // Feed real detected knowledge gaps into SQLite for the Knowledge Gap Radar
+  if (mirror.knowledgeGaps.hasGap && mirror.confidenceTier === 'D' && params.userText.trim().length >= 5) {
+    try {
+      recordKnowledgeGap({
+        ownerId: params.authUser.id,
+        domainId: classifyDomainId(params.userText),
+        topic: params.userText.trim().slice(0, 120),
+        reason: mirror.knowledgeGaps.assumptionsOrUnverified[0] || 'Insufficient verified knowledge during chat turn.',
+        severity: 'high',
+      });
+    } catch {
+      // Never break chat response delivery if gap telemetry write fails
+    }
+  }
 
   // Automatic Structured Export Engine when user requests Excel/Word/PPTX/PDF/CSV export
   let generatedExports: ExecutionFileArtifact[] | undefined = params.fileArtifacts;

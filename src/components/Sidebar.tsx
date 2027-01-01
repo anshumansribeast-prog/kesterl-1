@@ -13,6 +13,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Radar,
   Search,
   Settings,
   ShieldCheck,
@@ -257,6 +258,7 @@ export function Sidebar({
     { id: 'studio', label: 'Video Studio', icon: Film },
     ...(isAdmin
       ? [
+          { id: 'control' as WorkspaceView, label: 'Control Centre', icon: Radar },
           { id: 'lab' as WorkspaceView, label: 'Intelligence Lab', icon: FlaskConical },
           { id: 'greetings' as WorkspaceView, label: 'Training & Facts', icon: Sparkles },
           { id: 'audits' as WorkspaceView, label: 'Website Audits', icon: Globe },

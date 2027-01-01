@@ -11,17 +11,20 @@ import {
   getRegisteredExtensionsManifest,
   vesperExtensionRegistry,
 } from './contracts.ts';
+import { answerIntelligenceModule } from './answerIntelligence.ts';
 import { codingIntelligenceModule } from './codingIntelligence.ts';
 import { databaseAdapter, databaseAdapterModule } from './databaseAdapter.ts';
 import { intelligenceMirrorModule } from './intelligenceMirror.ts';
 import { intentEngineModule } from './intentEngine.ts';
 import { knowledgeFusionModule } from './knowledgeFusion.ts';
+import { knowledgeTimeMachineModule } from './knowledgeTimeMachine.ts';
 import { learningEngineModule } from './learningEngine.ts';
 import { learningModeModule } from './learningMode.ts';
 import { memoryGraphModule } from './memoryGraph.ts';
 import { memoryLayersModule } from './memoryLayers.ts';
 import { listRegisteredModels, modelRegistryModule } from './modelRegistry.ts';
 import { observability, observabilityModule } from './observability.ts';
+import { predictiveProblemModule } from './predictiveProblemEngine.ts';
 import { reasoningEngineModule } from './reasoningEngine.ts';
 import { taskPlannerModule } from './taskPlanner.ts';
 
@@ -35,6 +38,9 @@ export function ensureVesperCoreBootstrapped(): void {
   vesperExtensionRegistry.register(memoryLayersModule);
   vesperExtensionRegistry.register(memoryGraphModule);
   vesperExtensionRegistry.register(knowledgeFusionModule);
+  vesperExtensionRegistry.register(knowledgeTimeMachineModule);
+  vesperExtensionRegistry.register(predictiveProblemModule);
+  vesperExtensionRegistry.register(answerIntelligenceModule);
   vesperExtensionRegistry.register(learningEngineModule);
   vesperExtensionRegistry.register(learningModeModule);
   vesperExtensionRegistry.register(intelligenceMirrorModule);
@@ -78,6 +84,9 @@ export * from './reasoningEngine.ts';
 export * from './memoryLayers.ts';
 export * from './memoryGraph.ts';
 export * from './knowledgeFusion.ts';
+export * from './knowledgeTimeMachine.ts';
+export * from './predictiveProblemEngine.ts';
+export * from './answerIntelligence.ts';
 export * from './learningEngine.ts';
 export * from './learningMode.ts';
 export * from './intelligenceMirror.ts';

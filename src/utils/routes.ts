@@ -10,6 +10,8 @@ export const VIEW_PATHS: Record<WorkspaceView, string> = {
   studio: '/studio',
   settings: '/settings',
   backend: '/backend',
+  control: '/control',
+  timeMachine: '/time-machine',
 };
 
 export const AUTH_PATH = '/auth';
@@ -36,6 +38,8 @@ export function resolveViewFromPathname(
   if (normalized === '/projects') return 'projects';
   if (normalized === '/memory') return 'memory';
   if (normalized === '/settings') return 'settings';
+  if (normalized === '/control' || normalized === '/control-centre') return isAdmin ? 'control' : 'chat';
+  if (normalized === '/time-machine' || normalized === '/timeline') return 'timeMachine';
   if (normalized === '/studio' || normalized === '/video') return 'studio';
   if (normalized === '/audits') return isAdmin ? 'audits' : 'chat';
   if (normalized === '/greetings') return isAdmin ? 'greetings' : 'chat';
@@ -71,6 +75,10 @@ export function normalizeLegacyPathnameToHash(
     trimmed === '/lab' ||
     trimmed === '/studio' ||
     trimmed === '/settings' ||
+    trimmed === '/control' ||
+    trimmed === '/control-centre' ||
+    trimmed === '/time-machine' ||
+    trimmed === '/timeline' ||
     trimmed === '/backend' ||
     trimmed === '/api' ||
     trimmed === '/auth' ||

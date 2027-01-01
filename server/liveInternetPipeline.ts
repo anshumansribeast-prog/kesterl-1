@@ -362,7 +362,7 @@ export async function fetchLiveWeatherAnswer(query: string): Promise<LiveDirectA
 
   const geoRes = await fetchWithTimeout(
     `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`,
-    3200,
+    1500,
     undefined,
     'open_meteo_weather',
   );
@@ -385,7 +385,7 @@ export async function fetchLiveWeatherAnswer(query: string): Promise<LiveDirectA
 
   const wxRes = await fetchWithTimeout(
     `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=${encodeURIComponent(place.timezone || 'auto')}&forecast_days=1`,
-    3200,
+    1500,
     undefined,
     'open_meteo_weather',
   );
@@ -458,15 +458,18 @@ export async function fetchLiveCryptoAnswer(query: string): Promise<LiveDirectAn
     `${sym}${n.toLocaleString('en-US', { maximumFractionDigits: n >= 10 ? 2 : 4 })}`;
 
   const vsCurrencies = ['usd', 'inr', 'eur', 'gbp'];
-  const res = await fetchWithTimeout(
-    `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(
-      matchedCrypto.id,
-    )}&vs_currencies=${vsCurrencies.join(',')}&include_24hr_change=true`,
-    3000,
-    undefined,
-    'coingecko_crypto',
-  );
-  if (res) {
+  const cryptoTarget = matchedCrypto;
+
+  const fetchCoinGecko = async (): Promise<LiveDirectAnswer | null> => {
+    const res = await fetchWithTimeout(
+      `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(
+        cryptoTarget.id,
+      )}&vs_currencies=${vsCurrencies.join(',')}&include_24hr_change=true`,
+      1700,
+      undefined,
+      'coingecko_crypto',
+    );
+    if (!res) return null;
     const json = (await res.json().catch(() => null)) as Record<
       string,
       {
@@ -477,54 +480,60 @@ export async function fetchLiveCryptoAnswer(query: string): Promise<LiveDirectAn
         usd_24h_change?: number;
       }
     > | null;
-    const entry = json?.[matchedCrypto.id];
-    if (entry && typeof entry.usd === 'number') {
-      const fetchedAt = new Date().toISOString();
-      const chg =
-        typeof entry.usd_24h_change === 'number'
-          ? `${entry.usd_24h_change >= 0 ? '+' : ''}${entry.usd_24h_change.toFixed(2)}% (24h)`
-          : '';
-      const details = [
-        `**USD:** ${fmt(entry.usd, '$')}${chg ? ` (${chg})` : ''}`,
-        ...(typeof entry.inr === 'number' ? [`**INR:** ${fmt(entry.inr, '₹')}`] : []),
-        ...(typeof entry.eur === 'number' ? [`**EUR:** ${fmt(entry.eur, '€')}`] : []),
-        ...(typeof entry.gbp === 'number' ? [`**GBP:** ${fmt(entry.gbp, '£')}`] : []),
-      ];
-      return {
-        kind: 'crypto_price',
-        headline: `Live ${matchedCrypto.name} (${matchedCrypto.symbol}) Price`,
-        summary: `**${matchedCrypto.name} (${matchedCrypto.symbol})** is currently trading at **${fmt(entry.usd, '$')} USD**${chg ? ` (${chg})` : ''} as of ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC.`,
-        details,
-        sourceTitle: `CoinGecko Live Price — ${matchedCrypto.name} (${matchedCrypto.symbol})`,
-        sourceUri: `https://www.coingecko.com/en/coins/${matchedCrypto.id}`,
-        fetchedAt,
-      };
-    }
-  }
-
-  // Backup zero-key provider: Coinbase Spot API (avoids CoinGecko 429 downtime)
-  const cbRes = await fetchWithTimeout(
-    `https://api.coinbase.com/v2/prices/${encodeURIComponent(matchedCrypto.symbol)}-USD/spot`,
-    2800,
-    undefined,
-    'coinbase_crypto',
-  );
-  if (!cbRes) return null;
-  const cbJson = (await cbRes.json().catch(() => null)) as {
-    data?: { amount?: string; currency?: string };
-  } | null;
-  const usdPrice = cbJson?.data?.amount ? Number(cbJson.data.amount) : NaN;
-  if (!Number.isFinite(usdPrice) || usdPrice <= 0) return null;
-  const fetchedAt = new Date().toISOString();
-  return {
-    kind: 'crypto_price',
-    headline: `Live ${matchedCrypto.name} (${matchedCrypto.symbol}) Price`,
-    summary: `**${matchedCrypto.name} (${matchedCrypto.symbol})** is currently trading at **${fmt(usdPrice, '$')} USD** as of ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC.`,
-    details: [`**USD Spot:** ${fmt(usdPrice, '$')} (via Coinbase backup feed)`],
-    sourceTitle: `Coinbase Live Spot — ${matchedCrypto.name} (${matchedCrypto.symbol})`,
-    sourceUri: `https://www.coinbase.com/price/${matchedCrypto.id}`,
-    fetchedAt,
+    const entry = json?.[cryptoTarget.id];
+    if (!entry || typeof entry.usd !== 'number') return null;
+    const fetchedAt = new Date().toISOString();
+    const chg =
+      typeof entry.usd_24h_change === 'number'
+        ? `${entry.usd_24h_change >= 0 ? '+' : ''}${entry.usd_24h_change.toFixed(2)}% (24h)`
+        : '';
+    const details = [
+      `**USD:** ${fmt(entry.usd, '$')}${chg ? ` (${chg})` : ''}`,
+      ...(typeof entry.inr === 'number' ? [`**INR:** ${fmt(entry.inr, '₹')}`] : []),
+      ...(typeof entry.eur === 'number' ? [`**EUR:** ${fmt(entry.eur, '€')}`] : []),
+      ...(typeof entry.gbp === 'number' ? [`**GBP:** ${fmt(entry.gbp, '£')}`] : []),
+    ];
+    return {
+      kind: 'crypto_price',
+      headline: `Live ${cryptoTarget.name} (${cryptoTarget.symbol}) Price`,
+      summary: `**${cryptoTarget.name} (${cryptoTarget.symbol})** is currently trading at **${fmt(entry.usd, '$')} USD**${chg ? ` (${chg})` : ''} as of ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC.`,
+      details,
+      sourceTitle: `CoinGecko Live Price — ${cryptoTarget.name} (${cryptoTarget.symbol})`,
+      sourceUri: `https://www.coingecko.com/en/coins/${cryptoTarget.id}`,
+      fetchedAt,
+    };
   };
+
+  const fetchCoinbase = async (): Promise<LiveDirectAnswer | null> => {
+    const cbRes = await fetchWithTimeout(
+      `https://api.coinbase.com/v2/prices/${encodeURIComponent(cryptoTarget.symbol)}-USD/spot`,
+      1700,
+      undefined,
+      'coinbase_crypto',
+    );
+    if (!cbRes) return null;
+    const cbJson = (await cbRes.json().catch(() => null)) as {
+      data?: { amount?: string; currency?: string };
+    } | null;
+    const usdPrice = cbJson?.data?.amount ? Number(cbJson.data.amount) : NaN;
+    if (!Number.isFinite(usdPrice) || usdPrice <= 0) return null;
+    const fetchedAt = new Date().toISOString();
+    return {
+      kind: 'crypto_price',
+      headline: `Live ${cryptoTarget.name} (${cryptoTarget.symbol}) Price`,
+      summary: `**${cryptoTarget.name} (${cryptoTarget.symbol})** is currently trading at **${fmt(usdPrice, '$')} USD** as of ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC.`,
+      details: [`**USD Spot:** ${fmt(usdPrice, '$')} (via Coinbase spot feed)`],
+      sourceTitle: `Coinbase Live Spot — ${cryptoTarget.name} (${cryptoTarget.symbol})`,
+      sourceUri: `https://www.coinbase.com/price/${cryptoTarget.id}`,
+      fetchedAt,
+    };
+  };
+
+  const [cgAns, cbAns] = await Promise.all([
+    fetchCoinGecko().catch(() => null),
+    fetchCoinbase().catch(() => null),
+  ]);
+  return cgAns || cbAns;
 }
 
 export async function fetchLiveCurrencyAnswer(query: string): Promise<LiveDirectAnswer | null> {
@@ -548,67 +557,74 @@ export async function fetchLiveCurrencyAnswer(query: string): Promise<LiveDirect
 
   const fmtVal = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 });
 
-  const res = await fetchWithTimeout(
-    `https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`,
-    3000,
-    undefined,
-    'exchange_rate_fx',
-  );
-  if (res) {
+  const fetchExchangeRateApi = async (): Promise<LiveDirectAnswer | null> => {
+    const res = await fetchWithTimeout(
+      `https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`,
+      1700,
+      undefined,
+      'exchange_rate_fx',
+    );
+    if (!res) return null;
     const data = (await res.json().catch(() => null)) as {
       result?: string;
       time_last_update_utc?: string;
       rates?: Record<string, number>;
     } | null;
     const rate = data?.rates?.[to];
-    if (data?.result === 'success' && typeof rate === 'number') {
-      const converted = amount * rate;
-      const fetchedAt = new Date().toISOString();
-      return {
-        kind: 'currency_fx',
-        headline: `Live Exchange Rate — ${from} to ${to}`,
-        summary: `**${fmtVal(amount)} ${from} = ${fmtVal(converted)} ${to}** (1 ${from} = ${rate.toFixed(4)} ${to}).`,
-        details: [
-          `**Unit Rate:** 1 ${from} = ${rate.toFixed(4)} ${to}`,
-          `**Inverse Rate:** 1 ${to} = ${(1 / rate).toFixed(4)} ${from}`,
-          ...(data.time_last_update_utc ? [`**Last Feed Update:** ${data.time_last_update_utc}`] : []),
-        ],
-        sourceTitle: `ExchangeRate-API Live FX (${from}/${to})`,
-        sourceUri: 'https://www.exchangerate-api.com/',
-        fetchedAt,
-      };
-    }
-  }
-
-  // Backup zero-key FX provider: Frankfurter (ECB reference rates)
-  const fkRes = await fetchWithTimeout(
-    `https://api.frankfurter.app/latest?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
-    2800,
-    undefined,
-    'frankfurter_fx',
-  );
-  if (!fkRes) return null;
-  const fkData = (await fkRes.json().catch(() => null)) as {
-    date?: string;
-    rates?: Record<string, number>;
-  } | null;
-  const fkRate = fkData?.rates?.[to];
-  if (typeof fkRate !== 'number' || !Number.isFinite(fkRate)) return null;
-  const converted = amount * fkRate;
-  const fetchedAt = new Date().toISOString();
-  return {
-    kind: 'currency_fx',
-    headline: `Live Exchange Rate — ${from} to ${to}`,
-    summary: `**${fmtVal(amount)} ${from} = ${fmtVal(converted)} ${to}** (1 ${from} = ${fkRate.toFixed(4)} ${to}).`,
-    details: [
-      `**Unit Rate:** 1 ${from} = ${fkRate.toFixed(4)} ${to}`,
-      `**Inverse Rate:** 1 ${to} = ${(1 / fkRate).toFixed(4)} ${from}`,
-      ...(fkData?.date ? [`**ECB Reference Date:** ${fkData.date}`] : []),
-    ],
-    sourceTitle: `Frankfurter Live FX Backup (${from}/${to})`,
-    sourceUri: 'https://www.frankfurter.app/',
-    fetchedAt,
+    if (data?.result !== 'success' || typeof rate !== 'number') return null;
+    const converted = amount * rate;
+    const fetchedAt = new Date().toISOString();
+    return {
+      kind: 'currency_fx',
+      headline: `Live Exchange Rate — ${from} to ${to}`,
+      summary: `**${fmtVal(amount)} ${from} = ${fmtVal(converted)} ${to}** (1 ${from} = ${rate.toFixed(4)} ${to}).`,
+      details: [
+        `**Unit Rate:** 1 ${from} = ${rate.toFixed(4)} ${to}`,
+        `**Inverse Rate:** 1 ${to} = ${(1 / rate).toFixed(4)} ${from}`,
+        ...(data.time_last_update_utc ? [`**Last Feed Update:** ${data.time_last_update_utc}`] : []),
+      ],
+      sourceTitle: `ExchangeRate-API Live FX (${from}/${to})`,
+      sourceUri: 'https://www.exchangerate-api.com/',
+      fetchedAt,
+    };
   };
+
+  const fetchFrankfurter = async (): Promise<LiveDirectAnswer | null> => {
+    const fkRes = await fetchWithTimeout(
+      `https://api.frankfurter.app/latest?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+      1700,
+      undefined,
+      'frankfurter_fx',
+    );
+    if (!fkRes) return null;
+    const fkData = (await fkRes.json().catch(() => null)) as {
+      date?: string;
+      rates?: Record<string, number>;
+    } | null;
+    const fkRate = fkData?.rates?.[to];
+    if (typeof fkRate !== 'number' || !Number.isFinite(fkRate)) return null;
+    const converted = amount * fkRate;
+    const fetchedAt = new Date().toISOString();
+    return {
+      kind: 'currency_fx',
+      headline: `Live Exchange Rate — ${from} to ${to}`,
+      summary: `**${fmtVal(amount)} ${from} = ${fmtVal(converted)} ${to}** (1 ${from} = ${fkRate.toFixed(4)} ${to}).`,
+      details: [
+        `**Unit Rate:** 1 ${from} = ${fkRate.toFixed(4)} ${to}`,
+        `**Inverse Rate:** 1 ${to} = ${(1 / fkRate).toFixed(4)} ${from}`,
+        ...(fkData?.date ? [`**ECB Reference Date:** ${fkData.date}`] : []),
+      ],
+      sourceTitle: `Frankfurter Live FX Backup (${from}/${to})`,
+      sourceUri: 'https://www.frankfurter.app/',
+      fetchedAt,
+    };
+  };
+
+  const [erAns, fkAns] = await Promise.all([
+    fetchExchangeRateApi().catch(() => null),
+    fetchFrankfurter().catch(() => null),
+  ]);
+  return erAns || fkAns;
 }
 
 export async function fetchBingWebSearchRss(
@@ -622,7 +638,7 @@ export async function fetchBingWebSearchRss(
   const url = `https://www.bing.com/search?q=${encodeURIComponent(clean)}&format=rss&setlang=${setlang}&cc=${cc}`;
   const res = await fetchWithTimeout(
     url,
-    3400,
+    1800,
     { Accept: 'application/rss+xml, application/xml, text/xml;q=0.9' },
     'bing_web',
   );
@@ -669,7 +685,7 @@ export async function fetchBingNewsSearchRss(
   const url = `https://www.bing.com/news/search?q=${encodeURIComponent(clean)}&format=rss&setlang=${setlang}&cc=${cc}`;
   const res = await fetchWithTimeout(
     url,
-    3400,
+    1800,
     { Accept: 'application/rss+xml, application/xml, text/xml;q=0.9' },
     'bing_news',
   );
@@ -714,7 +730,7 @@ export async function fetchHackerNewsLive(
   const clean = searchQuery.trim();
   if (clean.length < 2) return [];
   const url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(clean)}&tags=story&hitsPerPage=${maxItems}`;
-  const res = await fetchWithTimeout(url, 3000, undefined, 'hacker_news');
+  const res = await fetchWithTimeout(url, 1600, undefined, 'hacker_news');
   if (!res) return [];
   const data = (await res.json().catch(() => null)) as {
     hits?: Array<{
@@ -736,9 +752,9 @@ export async function fetchHackerNewsLive(
         (h.url && extractRealDestinationUrl(h.url)) ||
         `https://news.ycombinator.com/item?id=${encodeURIComponent(h.objectID || '')}`;
       return {
-        title: stripHtmlAndEntities(h.title!),
+        title: stripHtmlAndDecode(h.title!),
         uri: dest,
-        snippet: `Hacker News live story (${h.points ?? 0} points, ${h.num_comments ?? 0} comments${h.created_at ? `, posted ${h.created_at.slice(0, 10)}` : ''}): ${stripHtmlAndEntities(h.title!)}.`,
+        snippet: `Hacker News live story (${h.points ?? 0} points, ${h.num_comments ?? 0} comments${h.created_at ? `, posted ${h.created_at.slice(0, 10)}` : ''}): ${stripHtmlAndDecode(h.title!)}.`,
         publisher: 'Hacker News',
         provider: 'hacker_news' as const,
         publishedAt: h.created_at || undefined,
@@ -748,7 +764,11 @@ export async function fetchHackerNewsLive(
     });
 }
 
-const GENERAL_CACHE_TTL_MS = 45_000;
+function stripHtmlAndDecode(raw: string): string {
+  return stripHtmlAndEntities(raw);
+}
+
+const GENERAL_CACHE_TTL_MS = 300_000;
 const GENERAL_CACHE_MAX = 120;
 const livePipelineCache = new Map<
   string,
@@ -814,6 +834,12 @@ export async function runLiveInternetSearchPipeline(
   const cleanWebQuery = buildCleanWebQuery(cleanQuery);
   const queryHasCjk = CJK_SCRIPT_RE.test(cleanQuery);
 
+  const withBudget = <T,>(promise: Promise<T>, budgetMs: number, fallback: T): Promise<T> =>
+    Promise.race([
+      promise.catch(() => fallback),
+      new Promise<T>((resolve) => setTimeout(() => resolve(fallback), budgetMs)),
+    ]);
+
   const [
     weatherAns,
     cryptoAns,
@@ -822,16 +848,22 @@ export async function runLiveInternetSearchPipeline(
     bingNewsItems,
     hnItems,
   ] = await Promise.all([
-    wantsWeather ? fetchLiveWeatherAnswer(cleanQuery).catch(() => null) : Promise.resolve(null),
-    wantsCrypto ? fetchLiveCryptoAnswer(cleanQuery).catch(() => null) : Promise.resolve(null),
-    wantsFx ? fetchLiveCurrencyAnswer(cleanQuery).catch(() => null) : Promise.resolve(null),
-    fetchBingWebSearchRss(cleanWebQuery, { isHindi: options?.isHindi, maxItems: 6 }).catch(() => []),
-    fetchBingNewsSearchRss(cleanWebQuery, {
-      isHindi: options?.isHindi,
-      isIndiaRegional: options?.isIndiaRegional,
-      maxItems: isTimeSensitive ? 6 : 4,
-    }).catch(() => []),
-    wantsTechHn ? fetchHackerNewsLive(cleanWebQuery, 3).catch(() => []) : Promise.resolve([]),
+    wantsWeather ? withBudget(fetchLiveWeatherAnswer(cleanQuery), 2200, null) : Promise.resolve(null),
+    wantsCrypto ? withBudget(fetchLiveCryptoAnswer(cleanQuery), 2000, null) : Promise.resolve(null),
+    wantsFx ? withBudget(fetchLiveCurrencyAnswer(cleanQuery), 2000, null) : Promise.resolve(null),
+    withBudget(fetchBingWebSearchRss(cleanWebQuery, { isHindi: options?.isHindi, maxItems: 6 }), 1950, []),
+    isTimeSensitive
+      ? withBudget(
+          fetchBingNewsSearchRss(cleanWebQuery, {
+            isHindi: options?.isHindi,
+            isIndiaRegional: options?.isIndiaRegional,
+            maxItems: 6,
+          }),
+          1950,
+          [],
+        )
+      : Promise.resolve([]),
+    wantsTechHn ? withBudget(fetchHackerNewsLive(cleanWebQuery, 3), 1750, []) : Promise.resolve([]),
   ]);
 
   const backupRssItems: LiveSearchResultItem[] = [];
@@ -841,8 +873,8 @@ export async function runLiveInternetSearchPipeline(
       ? 'https://feeds.bbci.co.uk/news/technology/rss.xml'
       : 'https://feeds.bbci.co.uk/news/world/rss.xml';
     const [bbcRes, nprRes] = await Promise.all([
-      fetchWithTimeout(bbcUrl, 2600, { Accept: 'application/rss+xml, text/xml' }, 'bbc_rss'),
-      fetchWithTimeout('https://feeds.npr.org/1001/rss.xml', 2600, { Accept: 'application/rss+xml, text/xml' }, 'npr_rss'),
+      fetchWithTimeout(bbcUrl, 1600, { Accept: 'application/rss+xml, text/xml' }, 'bbc_rss'),
+      fetchWithTimeout('https://feeds.npr.org/1001/rss.xml', 1600, { Accept: 'application/rss+xml, text/xml' }, 'npr_rss'),
     ]);
     const parseFallbackFeed = async (
       resp: Response | null,

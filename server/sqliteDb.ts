@@ -556,6 +556,104 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS idx_training_jobs_created ON training_jobs(created_at DESC);
     `,
   },
+  {
+    version: 12,
+    name: 'vesper_platform_intelligence_tables',
+    sql: `
+      CREATE TABLE IF NOT EXISTS knowledge_timeline_snapshots (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        period_label TEXT NOT NULL,
+        effective_date TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        conclusion TEXT NOT NULL,
+        origin_kind TEXT NOT NULL DEFAULT 'verified_information',
+        source_title TEXT NOT NULL,
+        source_url TEXT,
+        confidence TEXT NOT NULL DEFAULT 'medium',
+        is_current INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_ktm_owner_topic ON knowledge_timeline_snapshots(owner_id, topic, effective_date DESC);
+
+      CREATE TABLE IF NOT EXISTS research_records (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        question TEXT NOT NULL,
+        discoveries_json TEXT NOT NULL DEFAULT '[]',
+        sources_json TEXT NOT NULL DEFAULT '[]',
+        technical_specs_json TEXT NOT NULL DEFAULT '[]',
+        unresolved_questions_json TEXT NOT NULL DEFAULT '[]',
+        confidence TEXT NOT NULL DEFAULT 'medium',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_research_owner_updated ON research_records(owner_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS project_decisions (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        context TEXT NOT NULL DEFAULT '',
+        decision TEXT NOT NULL,
+        rationale TEXT NOT NULL DEFAULT '',
+        alternatives_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_decisions_owner_project ON project_decisions(owner_id, project_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS predictive_findings (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        project_id TEXT,
+        target_label TEXT NOT NULL,
+        category TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        title TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        likelihood TEXT NOT NULL DEFAULT 'medium',
+        mitigation TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'potential',
+        detected_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_predictive_owner_status ON predictive_findings(owner_id, status, detected_at DESC);
+
+      CREATE TABLE IF NOT EXISTS answer_workspaces (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        source_message_id TEXT,
+        source_conversation_id TEXT,
+        architecture_notes TEXT NOT NULL DEFAULT '',
+        feature_specs TEXT NOT NULL DEFAULT '',
+        code_notes TEXT NOT NULL DEFAULT '',
+        testing_notes TEXT NOT NULL DEFAULT '',
+        tasks_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workspaces_owner_updated ON answer_workspaces(owner_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS knowledge_gap_log (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT,
+        domain_id TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        severity TEXT NOT NULL DEFAULT 'medium',
+        resolved INTEGER NOT NULL DEFAULT 0,
+        occurrences INTEGER NOT NULL DEFAULT 1,
+        last_seen_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_gap_log_domain ON knowledge_gap_log(domain_id, resolved, last_seen_at DESC);
+    `,
+  },
 ];
 
 export function resolveDefaultSqlitePath(): string {
@@ -3155,4 +3253,553 @@ export function listTrainingJobLogs(limit = 50): SqlTrainingJobRow[] {
     completedAt: r.completed_at ? String(r.completed_at) : undefined,
   }));
 }
+
+// --- Vesper Platform Intelligence Persistence (Migration 12) ---
+
+function safeParseJsonArray<T>(raw: unknown): T[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export interface SqlKnowledgeSnapshotRow {
+  id: string;
+  ownerId: string;
+  topic: string;
+  periodLabel: string;
+  effectiveDate: string;
+  summary: string;
+  conclusion: string;
+  originKind: string;
+  sourceTitle: string;
+  sourceUrl?: string;
+  confidence: 'high' | 'medium' | 'low';
+  isCurrent: boolean;
+  createdAt: string;
+}
+
+export function insertKnowledgeTimelineSnapshot(row: SqlKnowledgeSnapshotRow): SqlKnowledgeSnapshotRow {
+  getDb()
+    .prepare(
+      `INSERT INTO knowledge_timeline_snapshots (
+        id, owner_id, topic, period_label, effective_date, summary, conclusion,
+        origin_kind, source_title, source_url, confidence, is_current, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.ownerId,
+      row.topic,
+      row.periodLabel,
+      row.effectiveDate,
+      row.summary,
+      row.conclusion,
+      row.originKind,
+      row.sourceTitle,
+      row.sourceUrl ?? null,
+      row.confidence,
+      row.isCurrent ? 1 : 0,
+      row.createdAt,
+    );
+  return row;
+}
+
+export function listKnowledgeTimelineSnapshots(
+  ownerId: string,
+  topic?: string,
+  limit = 100,
+): SqlKnowledgeSnapshotRow[] {
+  const rows = topic?.trim()
+    ? (getDb()
+        .prepare(
+          `SELECT * FROM knowledge_timeline_snapshots
+           WHERE owner_id = ? AND lower(topic) LIKE ?
+           ORDER BY effective_date ASC, created_at ASC
+           LIMIT ?`,
+        )
+        .all(ownerId, `%${topic.trim().toLowerCase()}%`, limit) as Record<string, unknown>[])
+    : (getDb()
+        .prepare(
+          `SELECT * FROM knowledge_timeline_snapshots
+           WHERE owner_id = ?
+           ORDER BY effective_date DESC, created_at DESC
+           LIMIT ?`,
+        )
+        .all(ownerId, limit) as Record<string, unknown>[]);
+  return rows.map((r) => ({
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    topic: String(r.topic),
+    periodLabel: String(r.period_label),
+    effectiveDate: String(r.effective_date),
+    summary: String(r.summary),
+    conclusion: String(r.conclusion),
+    originKind: String(r.origin_kind),
+    sourceTitle: String(r.source_title),
+    sourceUrl: r.source_url ? String(r.source_url) : undefined,
+    confidence: (String(r.confidence) as 'high' | 'medium' | 'low') || 'medium',
+    isCurrent: Number(r.is_current) === 1,
+    createdAt: String(r.created_at),
+  }));
+}
+
+export function deleteKnowledgeTimelineSnapshot(ownerId: string, id: string): boolean {
+  const result = getDb()
+    .prepare(`DELETE FROM knowledge_timeline_snapshots WHERE id = ? AND owner_id = ?`)
+    .run(id, ownerId);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export interface SqlResearchRecordRow {
+  id: string;
+  ownerId: string;
+  topic: string;
+  question: string;
+  discoveries: string[];
+  sources: Array<{ title: string; url?: string; date?: string }>;
+  technicalSpecs: string[];
+  unresolvedQuestions: string[];
+  confidence: 'high' | 'medium' | 'low';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function upsertResearchRecord(row: SqlResearchRecordRow): SqlResearchRecordRow {
+  getDb()
+    .prepare(
+      `INSERT INTO research_records (
+        id, owner_id, topic, question, discoveries_json, sources_json,
+        technical_specs_json, unresolved_questions_json, confidence, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        topic = excluded.topic,
+        question = excluded.question,
+        discoveries_json = excluded.discoveries_json,
+        sources_json = excluded.sources_json,
+        technical_specs_json = excluded.technical_specs_json,
+        unresolved_questions_json = excluded.unresolved_questions_json,
+        confidence = excluded.confidence,
+        updated_at = excluded.updated_at
+      WHERE research_records.owner_id = excluded.owner_id`,
+    )
+    .run(
+      row.id,
+      row.ownerId,
+      row.topic,
+      row.question,
+      JSON.stringify(row.discoveries),
+      JSON.stringify(row.sources),
+      JSON.stringify(row.technicalSpecs),
+      JSON.stringify(row.unresolvedQuestions),
+      row.confidence,
+      row.createdAt,
+      row.updatedAt,
+    );
+  return row;
+}
+
+export function listResearchRecords(ownerId: string, limit = 80): SqlResearchRecordRow[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM research_records WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?`,
+    )
+    .all(ownerId, limit) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    topic: String(r.topic),
+    question: String(r.question),
+    discoveries: safeParseJsonArray<string>(r.discoveries_json),
+    sources: safeParseJsonArray<{ title: string; url?: string; date?: string }>(r.sources_json),
+    technicalSpecs: safeParseJsonArray<string>(r.technical_specs_json),
+    unresolvedQuestions: safeParseJsonArray<string>(r.unresolved_questions_json),
+    confidence: (String(r.confidence) as 'high' | 'medium' | 'low') || 'medium',
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function deleteResearchRecord(ownerId: string, id: string): boolean {
+  const info = getDb()
+    .prepare('DELETE FROM research_records WHERE id = ? AND owner_id = ?')
+    .run(id, ownerId);
+  return Number(info.changes ?? 0) > 0;
+}
+
+export interface SqlProjectDecisionRow {
+  id: string;
+  ownerId: string;
+  projectId: string;
+  title: string;
+  context: string;
+  decision: string;
+  rationale: string;
+  alternatives: string[];
+  status: 'active' | 'superseded' | 'reverted' | 'proposed';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function insertProjectDecision(row: SqlProjectDecisionRow): SqlProjectDecisionRow {
+  getDb()
+    .prepare(
+      `INSERT INTO project_decisions (
+        id, owner_id, project_id, title, context, decision, rationale,
+        alternatives_json, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.ownerId,
+      row.projectId,
+      row.title,
+      row.context,
+      row.decision,
+      row.rationale,
+      JSON.stringify(row.alternatives),
+      row.status,
+      row.createdAt,
+      row.updatedAt,
+    );
+  return row;
+}
+
+export function listProjectDecisions(
+  ownerId: string,
+  projectId?: string,
+  limit = 100,
+): SqlProjectDecisionRow[] {
+  const rows = projectId
+    ? (getDb()
+        .prepare(
+          `SELECT * FROM project_decisions WHERE owner_id = ? AND project_id = ? ORDER BY updated_at DESC LIMIT ?`,
+        )
+        .all(ownerId, projectId, limit) as Record<string, unknown>[])
+    : (getDb()
+        .prepare(
+          `SELECT * FROM project_decisions WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?`,
+        )
+        .all(ownerId, limit) as Record<string, unknown>[]);
+  return rows.map((r) => ({
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    projectId: String(r.project_id),
+    title: String(r.title),
+    context: String(r.context ?? ''),
+    decision: String(r.decision),
+    rationale: String(r.rationale ?? ''),
+    alternatives: safeParseJsonArray<string>(r.alternatives_json),
+    status: (String(r.status) as SqlProjectDecisionRow['status']) || 'active',
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function updateProjectDecisionStatus(
+  ownerId: string,
+  id: string,
+  status: SqlProjectDecisionRow['status'],
+): boolean {
+  const info = getDb()
+    .prepare(
+      'UPDATE project_decisions SET status = ?, updated_at = ? WHERE id = ? AND owner_id = ?',
+    )
+    .run(status, new Date().toISOString(), id, ownerId);
+  return Number(info.changes ?? 0) > 0;
+}
+
+export interface SqlPredictiveFindingRow {
+  id: string;
+  ownerId: string;
+  projectId?: string;
+  targetLabel: string;
+  category: 'dependency' | 'configuration' | 'api_interface' | 'database' | 'security' | 'performance';
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  title: string;
+  evidence: string;
+  likelihood: string;
+  mitigation: string;
+  status: 'potential' | 'verified' | 'resolved' | 'dismissed';
+  detectedAt: string;
+  updatedAt: string;
+}
+
+export function insertPredictiveFindings(rows: SqlPredictiveFindingRow[]): SqlPredictiveFindingRow[] {
+  const db = getDb();
+  const stmt = db.prepare(
+    `INSERT INTO predictive_findings (
+      id, owner_id, project_id, target_label, category, severity, title,
+      evidence, likelihood, mitigation, status, detected_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const row of rows) {
+    stmt.run(
+      row.id,
+      row.ownerId,
+      row.projectId ?? null,
+      row.targetLabel,
+      row.category,
+      row.severity,
+      row.title,
+      row.evidence,
+      row.likelihood,
+      row.mitigation,
+      row.status,
+      row.detectedAt,
+      row.updatedAt,
+    );
+  }
+  return rows;
+}
+
+export function listPredictiveFindings(
+  ownerId: string,
+  projectId?: string,
+  limit = 120,
+): SqlPredictiveFindingRow[] {
+  const rows = projectId
+    ? (getDb()
+        .prepare(
+          `SELECT * FROM predictive_findings WHERE owner_id = ? AND project_id = ? ORDER BY detected_at DESC LIMIT ?`,
+        )
+        .all(ownerId, projectId, limit) as Record<string, unknown>[])
+    : (getDb()
+        .prepare(
+          `SELECT * FROM predictive_findings WHERE owner_id = ? ORDER BY detected_at DESC LIMIT ?`,
+        )
+        .all(ownerId, limit) as Record<string, unknown>[]);
+  return rows.map((r) => ({
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    projectId: r.project_id ? String(r.project_id) : undefined,
+    targetLabel: String(r.target_label),
+    category: String(r.category) as SqlPredictiveFindingRow['category'],
+    severity: String(r.severity) as SqlPredictiveFindingRow['severity'],
+    title: String(r.title),
+    evidence: String(r.evidence),
+    likelihood: String(r.likelihood ?? 'medium'),
+    mitigation: String(r.mitigation),
+    status: String(r.status) as SqlPredictiveFindingRow['status'],
+    detectedAt: String(r.detected_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function updatePredictiveFindingStatus(
+  ownerId: string,
+  id: string,
+  status: SqlPredictiveFindingRow['status'],
+): boolean {
+  const info = getDb()
+    .prepare(
+      'UPDATE predictive_findings SET status = ?, updated_at = ? WHERE id = ? AND owner_id = ?',
+    )
+    .run(status, new Date().toISOString(), id, ownerId);
+  return Number(info.changes ?? 0) > 0;
+}
+
+export interface SqlAnswerWorkspaceRow {
+  id: string;
+  ownerId: string;
+  title: string;
+  sourceMessageId?: string;
+  sourceConversationId?: string;
+  architectureNotes: string;
+  featureSpecs: string;
+  codeNotes: string;
+  testingNotes: string;
+  tasks: Array<{
+    id: string;
+    title: string;
+    status: 'not_started' | 'in_progress' | 'completed' | 'failed' | 'awaiting_approval';
+    evidence?: string;
+  }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function upsertAnswerWorkspace(row: SqlAnswerWorkspaceRow): SqlAnswerWorkspaceRow {
+  getDb()
+    .prepare(
+      `INSERT INTO answer_workspaces (
+        id, owner_id, title, source_message_id, source_conversation_id,
+        architecture_notes, feature_specs, code_notes, testing_notes, tasks_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        title = excluded.title,
+        architecture_notes = excluded.architecture_notes,
+        feature_specs = excluded.feature_specs,
+        code_notes = excluded.code_notes,
+        testing_notes = excluded.testing_notes,
+        tasks_json = excluded.tasks_json,
+        updated_at = excluded.updated_at
+      WHERE answer_workspaces.owner_id = excluded.owner_id`,
+    )
+    .run(
+      row.id,
+      row.ownerId,
+      row.title,
+      row.sourceMessageId ?? null,
+      row.sourceConversationId ?? null,
+      row.architectureNotes,
+      row.featureSpecs,
+      row.codeNotes,
+      row.testingNotes,
+      JSON.stringify(row.tasks),
+      row.createdAt,
+      row.updatedAt,
+    );
+  return row;
+}
+
+export function listAnswerWorkspaces(ownerId: string, limit = 60): SqlAnswerWorkspaceRow[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM answer_workspaces WHERE owner_id = ? ORDER BY updated_at DESC LIMIT ?`,
+    )
+    .all(ownerId, limit) as Record<string, unknown>[];
+  return rows.map((r) => ({
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    title: String(r.title),
+    sourceMessageId: r.source_message_id ? String(r.source_message_id) : undefined,
+    sourceConversationId: r.source_conversation_id ? String(r.source_conversation_id) : undefined,
+    architectureNotes: String(r.architecture_notes ?? ''),
+    featureSpecs: String(r.feature_specs ?? ''),
+    codeNotes: String(r.code_notes ?? ''),
+    testingNotes: String(r.testing_notes ?? ''),
+    tasks: safeParseJsonArray<SqlAnswerWorkspaceRow['tasks'][number]>(r.tasks_json),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export function getAnswerWorkspaceById(ownerId: string, id: string): SqlAnswerWorkspaceRow | null {
+  const r = getDb()
+    .prepare('SELECT * FROM answer_workspaces WHERE id = ? AND owner_id = ? LIMIT 1')
+    .get(id, ownerId) as Record<string, unknown> | undefined;
+  if (!r) return null;
+  return {
+    id: String(r.id),
+    ownerId: String(r.owner_id),
+    title: String(r.title),
+    sourceMessageId: r.source_message_id ? String(r.source_message_id) : undefined,
+    sourceConversationId: r.source_conversation_id ? String(r.source_conversation_id) : undefined,
+    architectureNotes: String(r.architecture_notes ?? ''),
+    featureSpecs: String(r.feature_specs ?? ''),
+    codeNotes: String(r.code_notes ?? ''),
+    testingNotes: String(r.testing_notes ?? ''),
+    tasks: safeParseJsonArray<SqlAnswerWorkspaceRow['tasks'][number]>(r.tasks_json),
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  };
+}
+
+export function deleteAnswerWorkspace(ownerId: string, id: string): boolean {
+  const info = getDb()
+    .prepare('DELETE FROM answer_workspaces WHERE id = ? AND owner_id = ?')
+    .run(id, ownerId);
+  return Number(info.changes ?? 0) > 0;
+}
+
+export interface SqlKnowledgeGapLogRow {
+  id: string;
+  ownerId?: string;
+  domainId: string;
+  topic: string;
+  reason: string;
+  severity: 'high' | 'medium' | 'low';
+  resolved: boolean;
+  occurrences: number;
+  lastSeenAt: string;
+}
+
+export function recordKnowledgeGap(input: {
+  ownerId?: string;
+  domainId: string;
+  topic: string;
+  reason: string;
+  severity?: 'high' | 'medium' | 'low';
+}): SqlKnowledgeGapLogRow {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const normalizedTopic = input.topic.trim().slice(0, 140);
+  const existing = db
+    .prepare(
+      'SELECT * FROM knowledge_gap_log WHERE lower(domain_id) = ? AND lower(topic) = ? AND resolved = 0 LIMIT 1',
+    )
+    .get(input.domainId.toLowerCase(), normalizedTopic.toLowerCase()) as
+    | Record<string, unknown>
+    | undefined;
+  if (existing) {
+    const nextOccurrences = Number(existing.occurrences ?? 1) + 1;
+    db.prepare(
+      'UPDATE knowledge_gap_log SET occurrences = ?, reason = ?, last_seen_at = ? WHERE id = ?',
+    ).run(nextOccurrences, input.reason.slice(0, 320), now, String(existing.id));
+    return {
+      id: String(existing.id),
+      ownerId: existing.owner_id ? String(existing.owner_id) : undefined,
+      domainId: String(existing.domain_id),
+      topic: String(existing.topic),
+      reason: input.reason.slice(0, 320),
+      severity: (String(existing.severity) as 'high' | 'medium' | 'low') || 'medium',
+      resolved: false,
+      occurrences: nextOccurrences,
+      lastSeenAt: now,
+    };
+  }
+  const id = `gap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const severity = input.severity ?? 'medium';
+  db.prepare(
+    `INSERT INTO knowledge_gap_log (
+      id, owner_id, domain_id, topic, reason, severity, resolved, occurrences, last_seen_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?)`,
+  ).run(id, input.ownerId ?? null, input.domainId, normalizedTopic, input.reason.slice(0, 320), severity, now);
+  return {
+    id,
+    ownerId: input.ownerId,
+    domainId: input.domainId,
+    topic: normalizedTopic,
+    reason: input.reason.slice(0, 320),
+    severity,
+    resolved: false,
+    occurrences: 1,
+    lastSeenAt: now,
+  };
+}
+
+export function listKnowledgeGapLogs(limit = 80, includeResolved = false): SqlKnowledgeGapLogRow[] {
+  const rows = includeResolved
+    ? (getDb()
+        .prepare('SELECT * FROM knowledge_gap_log ORDER BY occurrences DESC, last_seen_at DESC LIMIT ?')
+        .all(limit) as Record<string, unknown>[])
+    : (getDb()
+        .prepare(
+          'SELECT * FROM knowledge_gap_log WHERE resolved = 0 ORDER BY occurrences DESC, last_seen_at DESC LIMIT ?',
+        )
+        .all(limit) as Record<string, unknown>[]);
+  return rows.map((r) => ({
+    id: String(r.id),
+    ownerId: r.owner_id ? String(r.owner_id) : undefined,
+    domainId: String(r.domain_id),
+    topic: String(r.topic),
+    reason: String(r.reason),
+    severity: (String(r.severity) as 'high' | 'medium' | 'low') || 'medium',
+    resolved: Number(r.resolved) === 1,
+    occurrences: Number(r.occurrences ?? 1),
+    lastSeenAt: String(r.last_seen_at),
+  }));
+}
+
+export function resolveKnowledgeGap(id: string): boolean {
+  const info = getDb()
+    .prepare('UPDATE knowledge_gap_log SET resolved = 1 WHERE id = ?')
+    .run(id);
+  return Number(info.changes ?? 0) > 0;
+}
+
 

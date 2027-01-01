@@ -436,7 +436,7 @@ export const modelRegistryModule: VesperCoreModule = {
   getHealth: () => ({
     ok: true,
     status: 'healthy',
-    detail: `${REGISTRY_MODELS.length} models registered across 7 provider adapters (primary: ${PRIMARY_MODEL}).`,
+    detail: `${REGISTRY_MODELS.length} optional provider entries cataloged; core chat runs independently with zero LLM API keys.`,
     checkedAt: new Date().toISOString(),
   }),
 };

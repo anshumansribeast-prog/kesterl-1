@@ -102,6 +102,10 @@ function loadTrainedCorpusFacts(): VerifiedFact[] {
   }
 }
 
+export function warmIndependentEngineCorpus(): number {
+  return loadTrainedCorpusFacts().length;
+}
+
 function extractEmbeddedMathSubclause(userText: string): {
   expression: string;
   formattedResult: string;
@@ -564,9 +568,30 @@ export async function runIndependentAdaptiveTurn(
     );
   const isCodeAnswer = nativeResult.replyText.includes('```');
 
-  // 5. Always-On Live Internet Pipeline: fetch fresh public web evidence EVERY turn when enabled
-  const shouldLookupWeb = Boolean(input.internetLookupEnabled);
+  // 5. Adaptive Live Internet Pipeline:
+  // - Pure code answers return immediately (<10ms) unless time-sensitive, explicit web search, or deep mode.
+  // - Fast reasoning skips web lookup when a strong local match (score >= 0.56) exists.
+  // - Always-On Live Internet runs on balanced/deep factual queries, using a tight 950ms budget when a
+  //   strong local answer is already ready (2600ms normal / 4200ms deep when external web is required).
+  const internetAllowed = Boolean(input.internetLookupEnabled);
   const isTimeSensitiveQuery = isTimeSensitiveLiveQuery(effectiveQuery);
+  const wantsExplicitWebSearch =
+    /\b(search|browse|look\s*up|internet|web|website|source|cite|citation|latest|current|recent|today|now|live|price|weather|forecast|news|score|who\s+won|release|version|2025|2026|2027)\b/i.test(
+      effectiveQuery,
+    );
+  const hasStrongLocalAnswer = !isGenericFallback && topScore >= 0.56;
+  const skipForCode =
+    isCodeAnswer &&
+    !isTimeSensitiveQuery &&
+    !wantsExplicitWebSearch &&
+    input.reasoningMode !== 'deep';
+  const skipForFastLocal =
+    input.reasoningMode === 'fast' &&
+    hasStrongLocalAnswer &&
+    !isTimeSensitiveQuery &&
+    !wantsExplicitWebSearch &&
+    !isComparisonRequest;
+  const shouldLookupWeb = internetAllowed && !skipForCode && !skipForFastLocal;
 
   type EvidenceResult = {
     contextText: string;
@@ -578,6 +603,12 @@ export async function runIndependentAdaptiveTurn(
   };
 
   const fetchEvidence = input.fetchEvidence ?? fetchWikipediaAndGoogleEvidence;
+  const webTimeoutMs =
+    input.reasoningMode === 'deep'
+      ? 4200
+      : hasStrongLocalAnswer && !isTimeSensitiveQuery && !wantsExplicitWebSearch && !isComparisonRequest
+        ? 950
+        : 2600;
   const evidence: EvidenceResult = shouldLookupWeb
     ? await Promise.race([
         fetchEvidence(effectiveQuery).catch((): EvidenceResult => ({
@@ -585,7 +616,7 @@ export async function runIndependentAdaptiveTurn(
           sources: [],
         })),
         new Promise<EvidenceResult>((resolve) =>
-          setTimeout(() => resolve({ contextText: '', sources: [] }), 7500),
+          setTimeout(() => resolve({ contextText: '', sources: [] }), webTimeoutMs),
         ),
       ])
     : { contextText: '', sources: [] };

@@ -7,7 +7,9 @@ export type WorkspaceView =
   | 'lab'
   | 'studio'
   | 'settings'
-  | 'backend';
+  | 'backend'
+  | 'control'
+  | 'timeMachine';
 
 export type ChatProviderUsed =
   | 'gemini'
@@ -1132,3 +1134,153 @@ export interface AssistantStateSnapshot {
   pendingApprovalsCount?: number;
   activeAgentsCount?: number;
 }
+
+export type VerifiedTaskStatus =
+  | 'not_started'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'awaiting_approval';
+
+export type ExplanationLevel =
+  | 'quick'
+  | 'detailed'
+  | 'technical'
+  | 'evidence'
+  | 'step_by_step';
+
+export type ProvenanceOriginKind =
+  | 'internal_knowledge'
+  | 'uploaded_document'
+  | 'external_website'
+  | 'external_ai'
+  | 'calculated_result'
+  | 'verified_information'
+  | 'historical_record';
+
+export interface KnowledgeTimelineSnapshot {
+  id: string;
+  ownerId: string;
+  topic: string;
+  periodLabel: string;
+  effectiveDate: string;
+  summary: string;
+  conclusion: string;
+  originKind: ProvenanceOriginKind;
+  sourceTitle: string;
+  sourceUrl?: string;
+  confidence: 'high' | 'medium' | 'low';
+  isCurrent: boolean;
+  createdAt: string;
+}
+
+export interface ResearchRecord {
+  id: string;
+  ownerId: string;
+  topic: string;
+  question: string;
+  discoveries: string[];
+  sources: Array<{ title: string; url?: string; date?: string }>;
+  technicalSpecs: string[];
+  unresolvedQuestions: string[];
+  confidence: 'high' | 'medium' | 'low';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DecisionStatus = 'active' | 'superseded' | 'reverted' | 'proposed';
+
+export interface ProjectDecisionRecord {
+  id: string;
+  ownerId: string;
+  projectId: string;
+  title: string;
+  context: string;
+  decision: string;
+  rationale: string;
+  alternatives: string[];
+  status: DecisionStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ProblemCategory =
+  | 'dependency'
+  | 'configuration'
+  | 'api_interface'
+  | 'database'
+  | 'security'
+  | 'performance';
+
+export type ProblemSeverity = 'critical' | 'high' | 'medium' | 'low';
+export type ProblemFindingStatus = 'potential' | 'verified' | 'resolved' | 'dismissed';
+
+export interface PredictiveProblemFinding {
+  id: string;
+  ownerId: string;
+  projectId?: string;
+  targetLabel: string;
+  category: ProblemCategory;
+  severity: ProblemSeverity;
+  title: string;
+  evidence: string;
+  likelihood: string;
+  mitigation: string;
+  status: ProblemFindingStatus;
+  detectedAt: string;
+  updatedAt: string;
+}
+
+export interface AlternativeSolutionOption {
+  id: string;
+  title: string;
+  summary: string;
+  scores: {
+    simplicity: number;
+    reliability: number;
+    performance: number;
+    maintenance: number;
+    cost: number;
+    scalability: number;
+  };
+  weightedTotal: number;
+  pros: string[];
+  tradeOffs: string[];
+  bestWhen: string;
+  recommended: boolean;
+}
+
+export interface WorkspaceTaskItem {
+  id: string;
+  title: string;
+  status: VerifiedTaskStatus;
+  evidence?: string;
+}
+
+export interface AnswerWorkspace {
+  id: string;
+  ownerId: string;
+  title: string;
+  sourceMessageId?: string;
+  sourceConversationId?: string;
+  architectureNotes: string;
+  featureSpecs: string;
+  codeNotes: string;
+  testingNotes: string;
+  tasks: WorkspaceTaskItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeGapLogEntry {
+  id: string;
+  ownerId?: string;
+  domainId: string;
+  topic: string;
+  reason: string;
+  severity: 'high' | 'medium' | 'low';
+  resolved: boolean;
+  occurrences: number;
+  lastSeenAt: string;
+}
+

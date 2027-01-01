@@ -38,13 +38,16 @@ export function TopBar({
     studio: 'Video Studio',
     settings: 'Settings',
     backend: 'Backend & Developer API Console',
+    control: 'Vesper Control Centre',
+    timeMachine: 'Knowledge Time Machine',
   };
 
   const adminOnly =
     activeView === 'audits' ||
     activeView === 'greetings' ||
     activeView === 'lab' ||
-    activeView === 'backend';
+    activeView === 'backend' ||
+    activeView === 'control';
   const effectiveView: WorkspaceView = adminOnly && !isAdmin ? 'chat' : activeView;
 
   return (

@@ -23,6 +23,8 @@ import { SettingsView } from './components/SettingsView';
 import { Sidebar, type WorkspaceView } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { VideoStudioView } from './components/VideoStudioView';
+import { VesperControlCentreView } from './components/VesperControlCentreView';
+import { KnowledgeTimeMachinePanel } from './components/KnowledgeTimeMachinePanel';
 import { VesperIntelligenceLabView } from './components/VesperIntelligenceLabView';
 import { BackendConsoleView } from './components/BackendConsoleView';
 import { syncSnapshotToOfflineCache } from './offline/offlineRuntime';
@@ -1125,9 +1127,9 @@ export default function App() {
           forceRoute: resolvedRoute,
           reasoningMode: options?.reasoningMode ?? 'balanced',
           imageAspectRatio: options?.imageAspectRatio ?? '1:1',
-          extraVerifiedFacts: cloudFacts.slice(0, 20),
-          extraGreetingQuotes: cloudGreetings.slice(0, 30),
-          attachments: attachments?.slice(0, 4),
+          ...(cloudFacts.length > 0 ? { extraVerifiedFacts: cloudFacts.slice(0, 20) } : {}),
+          ...(cloudGreetings.length > 0 ? { extraGreetingQuotes: cloudGreetings.slice(0, 30) } : {}),
+          ...(attachments && attachments.length > 0 ? { attachments: attachments.slice(0, 4) } : {}),
         }),
       });
 
@@ -1194,16 +1196,23 @@ export default function App() {
       }
 
       cancelScheduledDeltaFlush();
+      const applyCompactSnapshot = (incoming: AssistantStateSnapshot) => {
+        setSnapshot((prev) => ({
+          ...incoming,
+          verifiedFacts: incoming.verifiedFacts ?? prev?.verifiedFacts,
+          greetingQuotes: incoming.greetingQuotes ?? prev?.greetingQuotes,
+        }));
+      };
       const isCurrentRequest = chatAbortRef.current === abortController;
       if (isCurrentRequest) {
         // Apply final snapshot and clear streaming state together in one render batch to avoid handoff flicker
         chatAbortRef.current = null;
-        setSnapshot(finalPayload.snapshot);
+        applyCompactSnapshot(finalPayload.snapshot);
         setIsSending(false);
         setPendingUserText(null);
         setStreamingReplyText(null);
       } else {
-        setSnapshot(finalPayload.snapshot);
+        applyCompactSnapshot(finalPayload.snapshot);
       }
 
       if (isFirebaseUser && snapshot?.user) {
@@ -2026,6 +2035,20 @@ export default function App() {
               element={<ProjectCentreView authFetch={authFetch} />}
             />
             <Route path="/memory" element={memoryViewElement} />
+            <Route
+              path="/time-machine"
+              element={<KnowledgeTimeMachinePanel authFetch={authFetch} standalone />}
+            />
+            <Route
+              path="/control"
+              element={
+                isAdmin ? (
+                  <VesperControlCentreView authFetch={authFetch} />
+                ) : (
+                  <Navigate to={chatPath} replace />
+                )
+              }
+            />
             <Route
               path="/studio"
               element={<VideoStudioView authFetch={authFetch} />}

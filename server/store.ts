@@ -297,17 +297,74 @@ function ensureLoaded(): PersistedStore {
   return cachedStore;
 }
 
+let pendingPersistTimer: NodeJS.Timeout | null = null;
+let persistInFlight = false;
+let persistDirtyAfterInFlight = false;
+
 export function persistStore(): void {
   if (!cachedStore) return;
+  if (pendingPersistTimer) {
+    clearTimeout(pendingPersistTimer);
+    pendingPersistTimer = null;
+  }
+  persistDirtyAfterInFlight = false;
   fs.mkdirSync(DATA_DIR, { recursive: true });
   // Same-directory temp + rename prevents crashes from leaving a partial JSON file.
   const tempPath = `${STORE_PATH}.${process.pid}.${crypto.randomUUID()}.tmp`;
   try {
-    fs.writeFileSync(tempPath, JSON.stringify(cachedStore, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(tempPath, JSON.stringify(cachedStore), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tempPath, STORE_PATH);
   } catch (err) {
     try { if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); } catch { /* keep original error */ }
     throw err;
+  }
+}
+
+async function flushDeferredStoreAsync(): Promise<void> {
+  if (!cachedStore) return;
+  if (persistInFlight) {
+    persistDirtyAfterInFlight = true;
+    return;
+  }
+  persistInFlight = true;
+  const snapshotJson = JSON.stringify(cachedStore);
+  const tempPath = `${STORE_PATH}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.promises.mkdir(DATA_DIR, { recursive: true });
+    await fs.promises.writeFile(tempPath, snapshotJson, { encoding: 'utf8', mode: 0o600 });
+    await fs.promises.rename(tempPath, STORE_PATH);
+  } catch {
+    try {
+      await fs.promises.unlink(tempPath);
+    } catch {
+      // Ignore cleanup error
+    }
+  } finally {
+    persistInFlight = false;
+    if (persistDirtyAfterInFlight) {
+      persistDirtyAfterInFlight = false;
+      void flushDeferredStoreAsync();
+    }
+  }
+}
+
+export function persistStoreDeferred(delayMs = 150): void {
+  if (!cachedStore) return;
+  if (pendingPersistTimer) {
+    clearTimeout(pendingPersistTimer);
+  }
+  pendingPersistTimer = setTimeout(() => {
+    pendingPersistTimer = null;
+    void flushDeferredStoreAsync();
+  }, Math.max(25, delayMs));
+  if (typeof pendingPersistTimer.unref === 'function') {
+    pendingPersistTimer.unref();
+  }
+}
+
+export function flushPendingStoreWritesSync(): void {
+  if (pendingPersistTimer || persistDirtyAfterInFlight) {
+    persistStore();
   }
 }
 
@@ -525,16 +582,24 @@ function stripEmbeddingsFromFact(fact: VerifiedFact): VerifiedFact {
   };
 }
 
-export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
+export function getSnapshotForUser(
+  user: AuthUser,
+  options?: { compact?: boolean },
+): AssistantStateSnapshot {
   const store = ensureLoaded();
+  const compact = options?.compact === true;
   const userConversations = store.conversations.filter(
     (c) => c.ownerId === user.id,
   );
   const userMemoryNotes = store.memoryNotes.filter(
     (m) => m.ownerId === user.id,
   );
-  const publicFacts = store.verifiedFacts.slice(0, 200).map(stripEmbeddingsFromFact);
-  const publicGreetings = store.greetingQuotes.slice(0, 60);
+  const publicFacts = compact
+    ? undefined
+    : store.verifiedFacts.slice(0, 200).map(stripEmbeddingsFromFact);
+  const publicGreetings = compact
+    ? undefined
+    : store.greetingQuotes.slice(0, 60);
 
   const subscription = getUserSubscription(user.id);
   const preferences = getUserPreferences(user.id);
@@ -549,8 +614,8 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
       user: enrichedUser,
       conversations: userConversations,
       memoryNotes: userMemoryNotes,
-      greetingQuotes: publicGreetings,
-      verifiedFacts: publicFacts,
+      ...(publicGreetings ? { greetingQuotes: publicGreetings } : {}),
+      ...(publicFacts ? { verifiedFacts: publicFacts } : {}),
       projectProfiles: store.projectProfiles,
       trainingState: {
         ...store.trainingState,
@@ -571,8 +636,8 @@ export function getSnapshotForUser(user: AuthUser): AssistantStateSnapshot {
     user: enrichedUser,
     conversations: userConversations,
     memoryNotes: userMemoryNotes,
-    greetingQuotes: publicGreetings,
-    verifiedFacts: publicFacts,
+    ...(publicGreetings ? { greetingQuotes: publicGreetings } : {}),
+    ...(publicFacts ? { verifiedFacts: publicFacts } : {}),
     subscription,
     usage,
     preferences,
@@ -698,7 +763,7 @@ export function upsertConversationMessage(
     conv,
     ...store.conversations.filter((c) => c.id !== conv!.id),
   ];
-  persistStore();
+  persistStoreDeferred();
   return conv;
 }
 

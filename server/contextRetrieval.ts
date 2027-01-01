@@ -136,7 +136,11 @@ export function tokenizeForRetrieval(text: string): string[] {
     .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
 }
 
+const bridgeSynonymCache = new Map<string, string[]>();
+
 export function getBridgeSynonymsForToken(token: string): string[] {
+  const cached = bridgeSynonymCache.get(token);
+  if (cached) return cached;
   const synonyms = new Set<string>();
   for (const [hiWord, enList] of BILINGUAL_CONCEPT_PAIRS) {
     if (token === hiWord || token.includes(hiWord)) {
@@ -147,7 +151,11 @@ export function getBridgeSynonymsForToken(token: string): string[] {
       if (hiWord !== token) synonyms.add(hiWord);
     }
   }
-  return Array.from(synonyms);
+  const result = Array.from(synonyms);
+  if (bridgeSynonymCache.size < 2000) {
+    bridgeSynonymCache.set(token, result);
+  }
+  return result;
 }
 
 export function expandBilingualTokens(tokens: string[]): {
@@ -228,8 +236,12 @@ const IRREGULAR_STEM_PAIRS: Record<string, string[]> = {
   feet: ['foot'],
 };
 
+const stemVariantsCache = new Map<string, string[]>();
+
 function getTokenStemVariants(token: string): string[] {
   const lower = token.toLowerCase();
+  const cached = stemVariantsCache.get(lower);
+  if (cached) return cached;
   const variants = new Set<string>([lower]);
   if (IRREGULAR_STEM_PAIRS[lower]) {
     for (const v of IRREGULAR_STEM_PAIRS[lower]) variants.add(v);
@@ -247,8 +259,14 @@ function getTokenStemVariants(token: string): string[] {
     variants.add(lower.slice(0, -3));
     variants.add(`${lower.slice(0, -3)}e`);
   }
-  return Array.from(variants);
+  const result = Array.from(variants);
+  if (stemVariantsCache.size < 4000) {
+    stemVariantsCache.set(lower, result);
+  }
+  return result;
 }
+
+const exactStemRegexCache = new Map<string, RegExp>();
 
 function containsWholeOrStemToken(haystack: string, token: string): boolean {
   if (/[^\x00-\x7f]/.test(token)) {
@@ -257,7 +275,13 @@ function containsWholeOrStemToken(haystack: string, token: string): boolean {
   const variants = getTokenStemVariants(token);
   for (const variant of variants) {
     if (!haystack.includes(variant)) continue;
-    const exactRe = new RegExp(`\\b${escapeRegExp(variant)}(?:s|es|ed|ing|al|ic|s)?\\b`, 'i');
+    let exactRe = exactStemRegexCache.get(variant);
+    if (!exactRe) {
+      exactRe = new RegExp(`\\b${escapeRegExp(variant)}(?:s|es|ed|ing|al|ic|s)?\\b`, 'i');
+      if (exactStemRegexCache.size < 4000) {
+        exactStemRegexCache.set(variant, exactRe);
+      }
+    }
     if (exactRe.test(haystack)) return true;
   }
   return false;
@@ -422,22 +446,63 @@ export function retrieveContextChunks(input: {
   const reliabilityEnabled = input.enableReliabilityBoost ?? true;
   const candidates: KnowledgeChunk[] = [];
 
-  for (const fact of hasScopedDocs ? [] : input.verifiedFacts) {
-    const taxonomy = classifyKnowledgeTaxonomy({
-      title: fact.topic,
-      summary: fact.summary,
-      rawCategory: fact.category,
-    });
-    if (input.domainFilter && taxonomy.domainId !== input.domainFilter) continue;
-    if (input.layerFilter && taxonomy.layer !== input.layerFilter) continue;
+  // Precompute all lexical candidate substrings once so non-matching facts skip chunking/taxonomy/reliability in microseconds
+  const prefilterNeedles = new Set<string>();
+  for (const qt of queryTokens) {
+    for (const v of getTokenStemVariants(qt)) prefilterNeedles.add(v);
+    for (const syn of getBridgeSynonymsForToken(qt)) {
+      for (const v of getTokenStemVariants(syn)) prefilterNeedles.add(v);
+    }
+  }
+  for (const bt of combinedBridgeTokens) {
+    for (const v of getTokenStemVariants(bt)) prefilterNeedles.add(v);
+  }
+  const needleList = Array.from(prefilterNeedles);
 
-    const reliability = assessSourceReliability(fact.sourceUrls);
+  for (const fact of hasScopedDocs ? [] : input.verifiedFacts) {
     const semanticScore =
       hasEmbedding &&
       Array.isArray(fact.embedding) &&
       fact.embedding.length > 0
         ? cosineSimilarity(input.queryEmbedding!, fact.embedding)
         : 0;
+    const calibratedSemantic =
+      semanticScore > 0.58 ? (semanticScore - 0.58) / 0.42 : 0;
+
+    if (calibratedSemantic === 0 && needleList.length > 0) {
+      const quickHay = `${fact.topic} ${fact.summary} ${(fact.sourceTitles || []).join(' ')}`.toLowerCase();
+      let anyHit = false;
+      for (let i = 0; i < needleList.length; i++) {
+        if (quickHay.includes(needleList[i])) {
+          anyHit = true;
+          break;
+        }
+      }
+      if (!anyHit) continue;
+    }
+
+    let taxonomyCache: ReturnType<typeof classifyKnowledgeTaxonomy> | null = null;
+    const getTaxonomy = () => {
+      if (!taxonomyCache) {
+        taxonomyCache = classifyKnowledgeTaxonomy({
+          title: fact.topic,
+          summary: fact.summary,
+          rawCategory: fact.category,
+        });
+      }
+      return taxonomyCache;
+    };
+
+    if (input.domainFilter && getTaxonomy().domainId !== input.domainFilter) continue;
+    if (input.layerFilter && getTaxonomy().layer !== input.layerFilter) continue;
+
+    let reliabilityCache: ReturnType<typeof assessSourceReliability> | null = null;
+    const getReliability = () => {
+      if (!reliabilityCache) {
+        reliabilityCache = assessSourceReliability(fact.sourceUrls);
+      }
+      return reliabilityCache;
+    };
 
     const pieces = chunkText(fact.summary);
     pieces.forEach((piece, idx) => {
@@ -454,8 +519,6 @@ export function retrieveContextChunks(input: {
             )
           : 0;
 
-      const calibratedSemantic =
-        semanticScore > 0.58 ? (semanticScore - 0.58) / 0.42 : 0;
       const baseCombined =
         calibratedSemantic > 0
           ? lexicalScore > 0
@@ -468,6 +531,8 @@ export function retrieveContextChunks(input: {
       // Subtle rerank tie-breakers (never rescues irrelevant records)
       let adjustedScore = baseCombined;
       if (baseCombined >= minScore && reliabilityEnabled) {
+        const taxonomy = getTaxonomy();
+        const reliability = getReliability();
         const reliabilityBoost = (reliability.score - 0.5) * 0.08; // -0.02..+0.037
         const domainBoost =
           input.preferredDomainId && taxonomy.domainId === input.preferredDomainId
@@ -481,6 +546,8 @@ export function retrieveContextChunks(input: {
       }
 
       if (adjustedScore >= minScore) {
+        const taxonomy = getTaxonomy();
+        const reliability = getReliability();
         candidates.push({
           id: `${fact.id}-c${idx}`,
           sourceId: fact.id,

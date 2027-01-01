@@ -236,7 +236,7 @@ async function fetchFeed(
   maxItems = 6,
 ): Promise<ParsedNewsItem[]> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4200);
+  const timer = setTimeout(() => controller.abort(), 1750);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
@@ -725,7 +725,7 @@ async function fetchStackOverflowEvidence(
   }
 }
 
-const LIVE_EVIDENCE_CACHE_TTL_MS = 45 * 1000;
+const LIVE_EVIDENCE_CACHE_TTL_MS = 300 * 1000;
 const LIVE_EVIDENCE_CACHE_MAX = 120;
 const liveEvidenceCache = new Map<
   string,
@@ -742,7 +742,10 @@ const liveEvidenceCache = new Map<
   }
 >();
 
-export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
+export async function fetchWikipediaAndGoogleEvidence(
+  query: string,
+  options?: { maxTimeoutMs?: number },
+): Promise<{
   contextText: string;
   sources: { title: string; uri: string; publishedAt?: string; fetchedAt?: string }[];
   fetchedAt?: string;
@@ -791,7 +794,7 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
   };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6800);
+  const timer = setTimeout(() => controller.abort(), options?.maxTimeoutMs ?? 2400);
 
   const rawKeywords = tokenize(query).filter(
     (t) =>
@@ -807,12 +810,19 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
 
   const codingSearchQuery = plan.englishTechnicalQuery || cleanQuery;
   const liveSearchQuery = query.trim().length >= 2 && isTimeSensitive ? query.trim() : cleanQuery;
+  const isDirectRealtimeQuery =
+    /\b(weather|forecast|temperature|temp|raining|humidity|climate\s+today)\b/i.test(query) ||
+    /\b(usd|eur|gbp|inr|jpy|cny|cad|aud|chf|sgd|aed|dollars?|rupees?|euros?|pounds?|yen|dirhams?|yuan|rmb)\b(?:\s+(?:to|in|into|=|vs\.?)\s+|\s*\/\s*)\b(usd|eur|gbp|inr|jpy|cny|cad|aud|chf|sgd|aed|dollars?|rupees?|euros?|pounds?|yen|dirhams?|yuan|rmb)\b/i.test(query) ||
+    (/\b(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|xrp|ripple|cardano|ada|bnb|litecoin|ltc)\b/i.test(query) &&
+      /\b(price|value|worth|cost|rate|trading|market|usd|inr|eur|gbp|today|now|live|current)\b/i.test(query));
 
   try {
     const enWikiQueries =
-      comparisonEntities.length >= 2
-        ? comparisonEntities
-        : [plan.hasHindiScript ? plan.englishTechnicalQuery || '' : cleanQuery];
+      isDirectRealtimeQuery
+        ? []
+        : comparisonEntities.length >= 2
+          ? comparisonEntities
+          : [plan.hasHindiScript ? plan.englishTechnicalQuery || '' : cleanQuery];
 
     const [
       livePipelineRes,
@@ -837,7 +847,7 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
         fromCache: false,
         directAnswer: undefined as LiveDirectAnswer | undefined,
       })),
-      plan.hasHindiScript
+      plan.hasHindiScript && !isDirectRealtimeQuery
         ? fetchWikipediaSummaryNotes({
             wikiHost: 'hi.wikipedia.org',
             searchQuery: cleanQuery,
@@ -857,10 +867,10 @@ export async function fetchWikipediaAndGoogleEvidence(query: string): Promise<{
             }),
           ),
       ),
-      plan.isCodingQuery
+      plan.isCodingQuery && !isDirectRealtimeQuery
         ? fetchMdnDocsEvidence(codingSearchQuery, controller.signal)
         : Promise.resolve([]),
-      plan.isCodingQuery
+      plan.isCodingQuery && !isDirectRealtimeQuery
         ? fetchStackOverflowEvidence(codingSearchQuery, controller.signal)
         : Promise.resolve([]),
     ]);

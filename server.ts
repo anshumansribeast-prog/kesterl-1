@@ -52,6 +52,7 @@ import {
   getLiveProviderHealthSnapshot,
   runLiveInternetSearchPipeline,
 } from './server/liveInternetPipeline.ts';
+import { registerPlatformRoutes } from './server/platformRoutes.ts';
 import {
   pgDeleteModelProviderConfig,
   pgExportSanitizedBackup,
@@ -88,6 +89,7 @@ import {
   deleteVerifiedFact,
   findUserByEmail,
   findUserById,
+  flushPendingStoreWritesSync,
   getAdminAccessOverview,
   getAdminAuthStatus,
   getAdminPasscodeHash,
@@ -112,6 +114,7 @@ import {
   upsertVerifiedFact,
   listAllVerifiedFacts,
 } from './server/store.ts';
+import { warmIndependentEngineCorpus } from './server/independentEngine.ts';
 import {
   AUDIT_FOCUS_OPTIONS,
   runLiveWebsiteAudit,
@@ -183,6 +186,7 @@ import {
   listUserTokenEventsSince,
   listCategorizedMemories,
   listEvaluationBenchmarkRuns,
+  listAuthorizedKnowledgeChunks,
   listImprovementProposals,
   listModelUsageLogs,
   listPaymentMethods,
@@ -398,6 +402,9 @@ function requireHeadAdmin(
 
 async function createApp() {
   initSqliteDb();
+  getStore();
+  listAuthorizedKnowledgeChunks(ADMIN_USER_ID, undefined, 1);
+  warmIndependentEngineCorpus();
   const app = express();
   app.set('trust proxy', 1);
 
@@ -1496,6 +1503,9 @@ async function createApp() {
     });
   });
 
+  // Vesper Intelligence Platform APIs (Control Centre, Time Machine, Gap Radar, Predictive Problems, Workspaces)
+  registerPlatformRoutes(app, { requireAuth, requireAdmin });
+
   app.get('/api/plans', (_req, res) => {
     res.json({ plans: KESTREL_SUBSCRIPTION_PLANS });
   });
@@ -1987,7 +1997,7 @@ async function createApp() {
         assistantMessage: outcome.assistantMessage,
         extractedMemories: outcome.extractedMemories,
         updatedProjectProfiles: outcome.updatedProjectProfiles,
-        snapshot: outcome.snapshot,
+        snapshot: getSnapshotForUser(authUser, { compact: true }),
       });
     } catch (err) {
       refundDailyQuota(authUser.id, isImageRequest ? 'image' : 'message');
@@ -2111,6 +2121,9 @@ async function createApp() {
       }
     };
 
+    // Immediately flush an SSE frame so browsers transition out of waiting TTFB right away
+    writeSseRaw(': connected\n\n');
+
     const heartbeatTimer = setInterval(() => {
       if (!writeSseRaw(': keep-alive\n\n')) {
         clearInterval(heartbeatTimer);
@@ -2227,7 +2240,7 @@ async function createApp() {
               assistantMessage: outcome.assistantMessage,
               extractedMemories: outcome.extractedMemories,
               updatedProjectProfiles: outcome.updatedProjectProfiles,
-              snapshot: outcome.snapshot,
+              snapshot: getSnapshotForUser(authUser, { compact: true }),
             },
           })}\n\n`,
         );
@@ -4145,6 +4158,11 @@ export class ErrorOverlay extends HTMLElement {}
 
   const gracefulShutdown = (signal: string) => {
     logger.info('server', `Received ${signal}; shutting down gracefully.`);
+    try {
+      flushPendingStoreWritesSync();
+    } catch {
+      // Best-effort flush on exit
+    }
     httpServer.close(() => {
       process.exit(0);
     });

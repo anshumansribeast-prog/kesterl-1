@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FolderGit2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { FolderGit2, Pencil, Plus, ShieldAlert, Trash2 } from 'lucide-react';
 import type {
   CategorizedMemoryRecord,
+  PredictiveProblemFinding,
   ProjectContinuityState,
   ProjectRecord,
 } from '../types/assistant';
@@ -30,6 +31,8 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scanningProjectId, setScanningProjectId] = useState<string | null>(null);
+  const [risksByProject, setRisksByProject] = useState<Record<string, PredictiveProblemFinding[]>>({});
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -325,6 +328,40 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
                       </span>
                       <button
                         type="button"
+                        disabled={scanningProjectId === proj.projectId}
+                        onClick={async () => {
+                          setScanningProjectId(proj.projectId);
+                          try {
+                            const res = await authFetch('/api/platform/problems/scan', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({
+                                projectId: proj.projectId,
+                                targetLabel: proj.projectName,
+                              }),
+                            });
+                            const data = await safeParseJsonResponse<{ findings?: PredictiveProblemFinding[] }>(
+                              res,
+                              'Risk scan failed.',
+                            );
+                            if (res.ok) {
+                              setRisksByProject((prev) => ({
+                                ...prev,
+                                [proj.projectId]: data.findings ?? [],
+                              }));
+                            }
+                          } finally {
+                            setScanningProjectId(null);
+                          }
+                        }}
+                        aria-label={`Scan risks for ${proj.projectName}`}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-amber-700 hover:bg-amber-500/10 disabled:opacity-50 dark:text-amber-300"
+                      >
+                        <ShieldAlert className="h-3 w-3" />
+                        <span>{scanningProjectId === proj.projectId ? 'Scanning…' : 'Risk Scan'}</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleEditContinuity(proj)}
                         aria-label={`Edit project continuity: ${proj.projectName}`}
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#7C3AED] hover:bg-[#8B5CF6]/10 dark:text-[#B9A2FF]"
@@ -394,6 +431,24 @@ export function ProjectCentreView({ authFetch }: ProjectCentreViewProps) {
                     <div className="rounded-xl bg-zinc-50 p-3 text-xs text-zinc-700 dark:bg-zinc-950 dark:text-zinc-300">
                       <span className="font-semibold">Decisions (ADRs):</span>{' '}
                       {proj.decisions.join(' · ')}
+                    </div>
+                  )}
+                  {risksByProject[proj.projectId] && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/25 dark:text-amber-100">
+                      <p className="font-semibold">
+                        Predictive Risk Scan ({risksByProject[proj.projectId].length} potential issue(s))
+                      </p>
+                      {risksByProject[proj.projectId].length === 0 ? (
+                        <p className="mt-1 text-[11px] opacity-80">No obvious architectural risks detected in current metadata.</p>
+                      ) : (
+                        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px]">
+                          {risksByProject[proj.projectId].map((risk) => (
+                            <li key={risk.id}>
+                              <strong className="uppercase">[{risk.severity} · potential]</strong> {risk.title} — {risk.mitigation}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
                     </div>
                   )}
                 </article>
